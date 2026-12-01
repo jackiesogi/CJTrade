@@ -561,7 +561,3 @@ class TestWerkzeugAccessFilter:
         assert bss._WerkzeugAccessFilter().filter(record) is True
         assert record.msg == '"GET /health" 200 -'
         assert record.args is None
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

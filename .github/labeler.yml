@@ -96,7 +96,7 @@ shell:
   - changed-files:
       - any-glob-to-any-file:
           - 'src/cjtrade/apps/CJShell/**'
-          - 'tests/test_cjtrade_integration*.sh'
+          - 'tests/integration/cjshell/**'
           - 'tests/*.sh'
 
 analytics:
@@ -140,11 +140,12 @@ dependencies:
 
 # Code on the path to a real order: the Sinopac adapter, ArenaX's real
 # backend (which forwards to it), the system that can drive either, and the
-# pre-commit test that places real odd-lot orders.
+# tests that place real odd-lot orders.
 real-money:
   - changed-files:
       - any-glob-to-any-file:
           - 'src/cjtrade/pkgs/brokers/sinopac/**'
           - 'src/cjtrade/apps/ArenaX/real_backend.py'
           - 'src/cjtrade/apps/CJTrade/**'
-          - 'tests/test_cjtrade_integration.sh'
+          - 'tests/integration/cjshell/**'
+          - 'tests/manual/**'

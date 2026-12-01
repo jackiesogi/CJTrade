@@ -144,7 +144,3 @@ class TestPlacedStageIsReservedToo:
         _hold(b, qty=20)
         b.account_state.orders_placed.append(_order(action=OrderAction.SELL, qty=20))
         assert b.available_to_sell("2317") == 0
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

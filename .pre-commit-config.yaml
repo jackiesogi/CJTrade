@@ -40,12 +40,12 @@ repos:
         pass_filenames: false
       - id: "integration-cjshell-arenax"
         name: "Run the CJShell integration tests on ArenaX"
-        entry: bash tests/test_cjtrade_integration_arenax.sh --broker=arenax --group=all
+        entry: uv run pytest tests/integration/cjshell -q
         language: system
         pass_filenames: false
       # Logs in to the real Sinopac account and places real odd-lot orders.
       - id: "integration-cjshell-sinopac"
         name: "Run the CJShell integration tests on Sinopac (real orders)"
-        entry: bash tests/test_cjtrade_integration.sh --broker=sinopac --group=all
+        entry: uv run pytest tests/integration/cjshell -q --cjshell-broker=sinopac
         language: system
         pass_filenames: false

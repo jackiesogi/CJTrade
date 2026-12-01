@@ -1,20 +1,19 @@
 """Unit tests for SinopacBrokerAPI and sinopac internal conversion functions.
 
 Patterns demonstrated:
-  - patch("shioaji.Shioaji") prevents any real Shioaji initialisation.
-  - Replace broker.api with a MagicMock *after* construction for fine-grained control.
-  - Use types.SimpleNamespace to build fake Shioaji return objects cheaply.
-  - Pure-function tests (_from_sinopac_kbar) need no mock at all.
+  - monkeypatch sj.Shioaji before construction, so no real Shioaji starts.
+  - Use types.SimpleNamespace to build fake Shioaji objects cheaply.
+  - Pure-function tests (_from_sinopac_kbar) need no fake at all.
 
 To run only this file:
     pytest tests/unit/pkgs/brokers/sinopac/test_sinopac_broker_api.py
 """
 import types
 from datetime import datetime
-from unittest.mock import MagicMock
-from unittest.mock import patch
 
 import pytest
+import shioaji as sj
+from cjtrade.pkgs.brokers.sinopac import sinopac_broker_api
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_kbar
 from cjtrade.pkgs.brokers.sinopac.sinopac_broker_api import SinopacBrokerAPI
 from cjtrade.pkgs.db.db_api import connect_sqlite
@@ -54,13 +53,12 @@ def sample_order():
 
 
 @pytest.fixture
-def broker(tmp_db):
-    """SinopacBrokerAPI wired to a mock Shioaji and a temp DB, pre-connected."""
-    with patch("shioaji.Shioaji"):          # stop real Shioaji from initialising
-        b = SinopacBrokerAPI(
-            api_key="k", secret_key="s", ca_path="p", ca_passwd="pw"
-        )
-    b.api = MagicMock()                    # replace with controllable mock
+def broker(tmp_db, monkeypatch):
+    """SinopacBrokerAPI over a do-nothing Shioaji and a temp DB, pre-connected."""
+    monkeypatch.setattr(sj, "Shioaji", lambda **kw: types.SimpleNamespace())
+    b = SinopacBrokerAPI(
+        api_key="k", secret_key="s", ca_path="p", ca_passwd="pw"
+    )
     b.db = tmp_db
     b._connected = True
     return b
@@ -121,9 +119,14 @@ class TestNotConnectedGuards:
 # ── SinopacBrokerAPI: place_order exception path ─────────────────────────────
 
 class TestPlaceOrder:
-    def test_shioaji_exception_returns_rejected_result(self, broker, sample_order):
+    def test_shioaji_exception_returns_rejected_result(self, broker, sample_order, monkeypatch):
         """Any exception from the Shioaji layer must be caught and returned as REJECTED."""
-        broker.api.place_order.side_effect = RuntimeError("Shioaji connection dropped")
+        def dropped(*args):
+            raise RuntimeError("Shioaji connection dropped")
+
+        monkeypatch.setattr(sinopac_broker_api, "_to_sinopac_product", lambda api, product: object())
+        monkeypatch.setattr(sinopac_broker_api, "_to_sinopac_order", lambda api, order: object())
+        broker.api.place_order = dropped
 
         result = broker.place_order(sample_order)
 

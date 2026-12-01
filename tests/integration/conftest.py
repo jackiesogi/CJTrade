@@ -2,11 +2,13 @@
 #
 # Shared fixtures for all integration tests.
 # tests/integration/arenax skips itself when no arenaxd is on :8801;
-# tests/integration/cjtrade starts its own server.
+# tests/integration/cjshell starts one on :8801 if needed;
+# tests/integration/cjtrade starts its own server on :8802.
 #
 # Run commands:
 #   pytest tests/integration/           # all integration tests
 #   pytest tests/integration/arenax/   # ArenaX-specific only
+#   pytest tests/integration/cjshell/  # every CJShell command, as a subprocess
 #   pytest tests/integration/cjtrade/  # the trading engine, offline
 import pytest
 from cjtrade.pkgs.brokers.account_client import AccountClient

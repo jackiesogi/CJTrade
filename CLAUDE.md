@@ -59,19 +59,19 @@ uv run finhub                             # web UI on http://127.0.0.1:8000
 uv run backtest --symbol=2330             # one-shot vectorised backtest
 uv run preload-prices --price-db exp.db --symbols 2330 --start 2026-10-01
 uv run insight                            # diagnose the latest run
-bash tests/test_cjtrade_integration_arenax.sh --broker=arenax --group=all  # shell smoke test (ArenaX)
+uv run pytest tests/integration/cjshell   # every CJShell command on ArenaX (starts arenaxd :8801 if needed)
 CJ_CHECK_NO_SMOKE=1 uv run python scripts/check_readme_examples.py      # README examples
 uv run --group docs mkdocs build --strict -d /tmp/site                  # docs site
 ```
 
-Never run `bash tests/test_cjtrade_integration.sh --broker=sinopac` (the
-`integration-cjshell-sinopac` pre-commit hook) on your own: it places **real** odd-lot
-orders on the user's account. Commit with `SKIP=integration-cjshell-sinopac git commit ...`
+Never run `uv run pytest tests/integration/cjshell --cjshell-broker=sinopac` (the
+`integration-cjshell-sinopac` pre-commit hook) or `uv run pytest tests/manual --manual`
+on your own: they place **real** odd-lot orders on the user's account. Commit with `SKIP=integration-cjshell-sinopac git commit ...`
 unless the user asks for it. `/verify` (`.claude/commands/verify.md`) runs
 the safe checks in CI order.
 
-`testpaths` is `tests/unit` + `tests/integration`; `tests/manual/` is never
-collected because its scripts read credentials at import time.
+`testpaths` is `tests/unit` + `tests/integration`; `tests/manual/` is left out
+and skips itself unless pytest gets `--manual`.
 
 Lint (not in CI, but keep it clean):
 
@@ -109,7 +109,7 @@ src/cjtrade/
     CJEdit/ CJNews/ smaller apps
     oneshot_backtest.py, insight.py, preload_prices.py, strategy_tool.py
 poc/                scratch space: poc/backtest.sh, experiments/ (research scripts)
-tests/              unit / integration / manual, plus the shell test scripts
+tests/              unit / integration / manual (all pytest), plus runner scripts
 ref/                developer notes; ref/TOOLS.md lists every entry point
 scripts/            config generators, README checker, price-db report
 doc/                the docs site (mkdocs, en + zh-TW); images in doc/assets/img
@@ -217,8 +217,9 @@ env vars  >  ./.env  >  ./**/*.cjconf (depth, then alpha)  >  <user config dir>/
 |---|---|---|
 | `tests/unit/` | pure, no network, no disk | nothing |
 | `tests/integration/arenax/` | real HTTP against ArenaX | `arenaxd` on :8801 (auto-skips if absent) |
+| `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | starts `arenaxd` :8801 if absent; `--cjshell-broker=sinopac` places real orders |
 | `tests/integration/cjtrade/` | `arenaxd` + `cjtrade` on 10 recorded days of 2357, fills compared exactly | ports 8802/5555/5556/8898 free (skips if not) |
-| `tests/manual/` | scripts a human runs | credentials; not in `testpaths` |
+| `tests/manual/` | pytest tests a human runs with `--manual` | real Sinopac credentials or `arenaxd` on :8801; not in `testpaths` |
 
 Conventions in `tests/unit/`: mirror the source tree
 (`tests/unit/pkgs/brokers/arenax/test_arenax_middleware.py`), one `class
@@ -227,9 +228,11 @@ TestX:` per unit under test, `@pytest.fixture` for setup, plain `assert`.
 `client` fixture with per-test `tmp_path`
 isolation, a `make_order()` factory, and `likely_fill_*_price()` helpers.
 
-Markers: `unit`, `integration`, applied by directory in `tests/conftest.py`
-(no need to decorate). `pytest -m "not integration"` skips anything needing a
-service.
+Fakes go through `monkeypatch` (no `unittest.mock`), and files have no
+`if __name__ == "__main__"` block: run one with `uv run pytest <file>`.
+Markers: `unit`, `integration`, `manual`, applied by directory in
+`tests/conftest.py` (no need to decorate). `pytest -m "not integration"`
+skips anything needing a service.
 
 Naming: name a test after the behaviour it checks, as a sentence
 (`test_cancelling_a_filled_order_is_rejected`). No running numbers or

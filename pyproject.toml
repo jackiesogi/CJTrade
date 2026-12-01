@@ -86,13 +86,15 @@ finhub = "cjtrade.apps.FinHub.main:cli"
 
 
 [tool.pytest.ini_options]
-# tests/manual holds scripts that need a real broker and read credentials at
-# import time, so it is never collected.
+# tests/manual needs a real broker, so it is left out here and skips itself
+# unless pytest gets --manual (see tests/conftest.py).
 testpaths = ["tests/unit", "tests/integration"]
 addopts = "-v --tb=short"
+# Added from the directory by tests/conftest.py; no file declares them.
 markers = [
     "unit: Pure unit tests, no external dependencies",
     "integration: Requires running external services (ArenaX server, real broker)",
+    "manual: Run by hand with --manual; real Sinopac account or a running arenaxd",
 ]
 
 [tool.coverage.run]

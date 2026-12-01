@@ -260,7 +260,3 @@ class TestKillSwitch:
         g.halt("operator stopped trading")
         assert g.halted is True
         assert "operator" in g.check("Bot_A", "2317", "BUY", 1, 1.0)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

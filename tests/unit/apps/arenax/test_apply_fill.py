@@ -129,7 +129,3 @@ class TestEveryBackendSharesIt:
         base = ArenaX_BackendBase._apply_fill
         assert ArenaX_Backend_PaperTrade._apply_fill is base
         assert ArenaX_Backend_RealTrade._apply_fill is base
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

@@ -3,7 +3,6 @@ from datetime import datetime
 from datetime import timedelta
 
 import pandas as pd
-import pytest
 from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
 from cjtrade.pkgs.models.order import OrderAction
 
@@ -104,7 +103,3 @@ class TestFindFillTime:
         assert b._find_fill_time("2317", day.replace(hour=9, minute=0),
                                  day.replace(hour=9, minute=1),
                                  OrderAction.SELL, 20.0) == day.replace(hour=9, minute=1)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])
