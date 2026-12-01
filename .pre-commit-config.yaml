@@ -30,7 +30,7 @@ repos:
         pass_filenames: false
       - id: "integration-arenax"
         name: "Run the ArenaX API integration tests"
-        entry: bash tests/run_broker_stability_tests.sh --broker=arenax --coverage
+        entry: uv run pytest tests/integration/arenax -q --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
         language: system
         pass_filenames: false
       - id: "integration-engine"

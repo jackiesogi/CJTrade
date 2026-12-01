@@ -40,12 +40,15 @@ AX_HOST_PORT = 8803
 # AX_STATE_FILE is the account-state snapshot to RESUME FROM — not where
 # state is kept. Leave it unset (the default) to start from a fresh
 # account; every run writes its own snapshot to
-# data/account_states/<uuid>.json regardless.
+# <data dir>/account_states/<uuid>.json regardless. The data dir is
+# ~/Library/Application Support/cjtrade on macOS, ~/.local/share/cjtrade
+# on Linux, %LOCALAPPDATA%\cjtrade on Windows, or $CJTRADE_HOME/data.
 #
 # It used to point at a fixed file that each run read and then overwrote,
 # so every run silently started where the previous one ended. Set it only
 # when you deliberately want to continue from a specific snapshot.
-# AX_STATE_FILE = paper_account_state.json
+# To resume, point it at one of those snapshots by its full path (no ~):
+# AX_STATE_FILE = /Users/you/Library/Application Support/cjtrade/account_states/0718c69002ab4dc29cb67ce4cc6f9099.json
 AX_SKIP_NON_TRADING_HOURS = n
 AX_SKIP_DATA_PRELOAD = n
 # ===========================================================================================================

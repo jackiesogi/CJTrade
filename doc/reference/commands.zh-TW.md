@@ -146,7 +146,7 @@ cjshell --broker=arenax|sinopac|fubon|yuanta [COMMAND [ARGS...]]
 |---|---|
 | `bash scripts/gen_config.sh arenax|sinopac|fubon|yuanta` | 為 CJShell 寫出設定檔 |
 | `bash poc/backtest.sh` | 以表單操作的一次性回測（oneshot）工具；必要時會啟動 `arenaxd` |
-| `bash tests/run_broker_stability_tests.sh --broker=arenax` | ArenaX 整合測試 |
+| `uv run pytest tests/integration/arenax` | ArenaX 整合測試 |
 | `uv run pytest tests/unit` | 單元測試 |
 
 開發者筆記

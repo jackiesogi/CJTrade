@@ -113,14 +113,12 @@ jobs:
           enable-cache: true
       - run: uv sync
       # Starts arenaxd (demo backend, prices from yfinance) and stops it again.
-      - run: bash tests/run_broker_stability_tests.sh --broker=arenax --coverage
+      - run: uv run pytest tests/integration/arenax -v --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: integration-arenax
-          path: |
-            htmlcov/integration_arenax
-            LAST_BROKER_STABILITY_TEST.log
+          path: htmlcov/integration_arenax
           if-no-files-found: ignore
 
   # Starts its own arenaxd on 8802 with prices from a file in the repo; no

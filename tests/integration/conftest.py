@@ -1,8 +1,8 @@
 # tests/integration/conftest.py
 #
 # Shared fixtures for all integration tests.
-# tests/integration/arenax skips itself when no arenaxd is on :8801;
-# tests/integration/cjshell starts one on :8801 if needed;
+# tests/integration/arenax and tests/integration/cjshell use the arenaxd on
+# :8801, starting one (demo backend) for the session when none is running;
 # tests/integration/cjtrade starts its own server on :8802.
 #
 # Run commands:
@@ -10,7 +10,13 @@
 #   pytest tests/integration/arenax/   # ArenaX-specific only
 #   pytest tests/integration/cjshell/  # every CJShell command, as a subprocess
 #   pytest tests/integration/cjtrade/  # the trading engine, offline
+import subprocess
+import sys
+import time
+from pathlib import Path
+
 import pytest
+import requests
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.brokers.account_client import BrokerType
 from cjtrade.pkgs.models.order import Order
@@ -21,6 +27,49 @@ from cjtrade.pkgs.models.order import PriceType
 from cjtrade.pkgs.models.product import Exchange
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.models.product import ProductType
+
+
+# ── ArenaX server on :8801 ────────────────────────────────────────────────────
+
+REPO = Path(__file__).resolve().parents[2]
+ARENAX_HEALTH = "http://127.0.0.1:8801/health"
+
+
+def arenax_running() -> bool:
+    try:
+        return requests.get(ARENAX_HEALTH, timeout=3).json().get("running") is True
+    except (requests.RequestException, ValueError):
+        return False
+
+
+@pytest.fixture(scope="session")
+def arenax_server(tmp_path_factory):
+    """Make sure an arenaxd (demo backend) answers on :8801.
+
+    One already running is reused and left alone; otherwise one is started
+    from the repo root and stopped when the session ends. Its log goes to a
+    temp file named in the failure message.
+    """
+    if arenax_running():
+        yield
+        return
+    log = tmp_path_factory.mktemp("arenax") / "arenaxd.log"
+    with open(log, "w") as out:
+        server = subprocess.Popen([Path(sys.executable).parent / "arenaxd"], cwd=REPO,
+                                  stdout=out, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 60
+        while not arenax_running():
+            if server.poll() is not None or time.monotonic() > deadline:
+                pytest.fail(f"arenaxd did not come up; see {log}")
+            time.sleep(1)
+        yield
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            server.kill()
 
 
 # ── Client fixture ────────────────────────────────────────────────────────────

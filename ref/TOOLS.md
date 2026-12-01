@@ -141,8 +141,6 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 
 證交稅寫死：股票 0.3%、ETF（代號 0 開頭）0.1%，只在賣出時收。
 
-`configs/parse_cjsys_config.sh <file>` 是開發輔助，把檔案裡的 `AX_` key 印成 Python list。
-
 ### HTTP 路由（`brokerside_server.py`）
 
 時間一律是 naive Asia/Taipei ISO 8601。backend 還沒啟動時，除了 `/health`、`/api/v1/backend`、`/docs`、`/openapi.json` 之外都回 503。
@@ -551,12 +549,11 @@ bash poc/backtest.sh --renderer=cli --watch-list 2330 --fund 1000000 --start 202
 
 | 腳本 | 用法 | 說明 |
 |---|---|---|
-| `gen_config.sh` / `gen_config.bat` | `bash scripts/gen_config.sh {arenax\|sinopac}` | 在目前目錄產生 `<template>_system.cjconf`；檔案已存在時會互動詢問是否覆蓋 |
-| `gen_init_account.sh` / `.bat` | `bash scripts/gen_init_account.sh <broker> [balance]` | 產生 `<broker>_<USERNAME>.json` 帳戶快照（balance 預設 10000）；需要 `jq` |
+| `gen_config.sh` / `gen_config.bat` | `bash scripts/gen_config.sh {arenax\|sinopac\|fubon\|yuanta}` | 在目前目錄產生 `<template>_system.cjconf`；檔案已存在時會互動詢問是否覆蓋 |
 | `gen_todos_report.sh` | `bash scripts/gen_todos_report.sh` | 用 `git grep TODO` 產生 `todos_report_for_<tag 或 commit>.md` 到 repo 根目錄 |
 | `check_readme_examples.py` | 見下方 | README 範例檢查 |
 | `price_db_report.py` | 見下方 | 價格快取報告 |
-| `quick_imports.py` | 在 REPL 裡 `exec(open('scripts/quick_imports.py').read())`（repo 根目錄） | 匯入常用模組並提供 `get_client()`；只支援永豐，且 `simulation` 寫死 False |
+| `quick_imports.py` | 在 REPL 裡 `exec(open('scripts/quick_imports.py').read())`（repo 根目錄） | 匯入常用模組並提供 `get_client()`；只支援永豐，預設連模擬環境（`SINOPAC_SIMULATION=n` 才連正式帳戶） |
 
 ### `scripts/check_readme_examples.py`
 
@@ -606,13 +603,13 @@ uv run python scripts/price_db_report.py --db exp.db
 
 ### 測試
 
-`pyproject.toml` 設定 `testpaths = ["tests/unit", "tests/integration"]`、`addopts = "-v --tb=short"`。所有測試都是 pytest（原生 `assert`、fixture、`monkeypatch`），不再用 exit code 或印出結果來判斷。`tests/manual/` 不在 testpaths，且沒給 `--manual` 時全部 skip（需要真券商）。`tests/conftest.py` 依所在目錄自動加上 `unit`、`integration` 或 `manual` marker。`tests/integration/arenax` 在 `localhost:8801` 沒有服務時會自動 skip；`tests/integration/cjshell` 在 8801 沒有服務時會自己起 arenaxd，逐一以子行程執行 CJShell 指令並要求 exit code 為 0；`tests/integration/cjtrade` 會自己起 arenaxd（8802，offline），用 repo 內 2357 的 10 天 1m 資料跑 `cjtrade`，逐筆比對成交，約 45 秒。
+`pyproject.toml` 設定 `testpaths = ["tests/unit", "tests/integration"]`、`addopts = "-v --tb=short"`。所有測試都是 pytest（原生 `assert`、fixture、`monkeypatch`），不再用 exit code 或印出結果來判斷。`tests/manual/` 不在 testpaths，且沒給 `--manual` 時全部 skip（需要真券商）。`tests/conftest.py` 依所在目錄自動加上 `unit`、`integration` 或 `manual` marker。`tests/integration/arenax` 與 `tests/integration/cjshell` 共用 8801 上的 arenaxd，沒有服務時由 `tests/integration/conftest.py` 的 `arenax_server` fixture 起一個（demo），測完關掉；cjshell 逐一以子行程執行 CJShell 指令並要求 exit code 為 0；`tests/integration/cjtrade` 會自己起 arenaxd（8802，offline），用 repo 內 2357 的 10 天 1m 資料跑 `cjtrade`，逐筆比對成交，約 45 秒。
 
 ```sh
 uv run pytest                                       # unit + integration
 uv run pytest -m "not integration"
 uv run pytest tests/unit/ --cov=src/cjtrade --cov-report=term-missing
-bash tests/run_broker_stability_tests.sh --broker=arenax --coverage
+uv run pytest tests/integration/arenax --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
 uv run pytest tests/integration/cjtrade             # 引擎端到端，不需網路
 uv run pytest tests/integration/cjshell             # 每個 CJShell 指令（ArenaX）
 uv run pytest tests/integration/cjshell -k trading  # 只跑某一組
@@ -620,14 +617,13 @@ uv run pytest tests/integration/cjshell -k trading  # 只跑某一組
 
 | 指令 | 說明 |
 |---|---|
-| `bash tests/run_broker_stability_tests.sh [--broker=arenax] [--coverage]` | 在 repo 根目錄覆寫 `backtest_account_state.json` 與 `demo_account_state.json`，必要時起 `uv run arenaxd`（demo），跑 `tests/integration/<broker>`；輸出 `LAST_BROKER_STABILITY_TEST.log`、`htmlcov/integration_<broker>`；需要 `jq` |
+| `uv run pytest tests/integration/arenax` | 必要時起 `arenaxd`（demo，8801），對它跑真的 HTTP：一般流程、邊界情況、壓力測試、DB 狀態；yfinance 需網路 |
 | `uv run pytest tests/integration/cjshell [--cjshell-broker=arenax\|sinopac]` | 預設 arenax：必要時起 `arenaxd`（demo，8801），逐一執行 `cjshell.py` 的指令。`sinopac` 改跑 `cjshell_legacy.py`，會**下真單**；沒有 `SINOPAC_SIMULATION=y` 時就是正式帳戶，所以只有明確指定才會跑 |
 | `uv run pytest tests/manual --manual` | 手動測試：永豐正式帳戶（下單測試會**下真單**）與 8801 上的 arenaxd K 線。沒給 `--manual` 全部 skip |
 | `bash tests/find_bad_commit.sh --good <sha> --bad <sha> --script <cmd>` | `git bisect run` 包裝；缺參數會互動詢問 |
 
 CJShell 測試的 id 是 `<group>-<command>`（group：system、trading、query、market、news），用 `-k` 挑選；失敗時 pytest 會印出該指令的輸出。
 
-`src/cjtrade/apps/ArenaX/tests/`（`test_server_time.sh`、`price_downloader.py`）是手動腳本，會自己起伺服器，不在 CI 中。
 
 ### pre-commit（`.pre-commit-config.yaml`）
 
@@ -639,7 +635,7 @@ CJShell 測試的 id 是 `<group>-<command>`（group：system、trading、query�
 | `reorder-python-imports` | v3.16.0 |
 | `docs-readme` | `uv run python scripts/check_readme_examples.py`（smoke 模式會啟動範例，需網路） |
 | `unit` | `uv run pytest tests/unit/ --tb=short -q --cov=src/cjtrade --cov-report=term-missing --cov-report=html:htmlcov/unit` |
-| `integration-arenax` | `bash tests/run_broker_stability_tests.sh --broker=arenax --coverage`（會起 arenaxd，yfinance 需網路） |
+| `integration-arenax` | `uv run pytest tests/integration/arenax -q --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax`（必要時起 arenaxd，yfinance 需網路） |
 | `integration-engine` | `uv run pytest tests/integration/cjtrade -q`（起 arenaxd 8802，offline） |
 | `integration-cjshell-arenax` | `uv run pytest tests/integration/cjshell -q` |
 | `integration-cjshell-sinopac` | `uv run pytest tests/integration/cjshell -q --cjshell-broker=sinopac`（會登入永豐並下**真單**） |

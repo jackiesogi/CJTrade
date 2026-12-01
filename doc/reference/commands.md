@@ -155,7 +155,7 @@ Settings are `FINHUB_*` environment variables; see the
 |---|---|
 | `bash scripts/gen_config.sh arenax|sinopac|fubon|yuanta` | writes a settings file for CJShell |
 | `bash poc/backtest.sh` | the oneshot backtester driven by a form; starts `arenaxd` if needed |
-| `bash tests/run_broker_stability_tests.sh --broker=arenax` | ArenaX integration tests |
+| `uv run pytest tests/integration/arenax` | ArenaX integration tests |
 | `uv run pytest tests/unit` | unit tests |
 
 The developer notes in
