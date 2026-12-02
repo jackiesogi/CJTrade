@@ -1,6 +1,7 @@
 import itertools
 import json
 import os
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,9 +30,7 @@ from cjtrade.apps.ArenaX.trading_calendar import TradingCalendar
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.logger import get_logger
-from cjtrade.pkgs.marketdata import Cached
-from cjtrade.pkgs.marketdata import MarketData
-from cjtrade.pkgs.marketdata import PriceCache
+from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata.base import closed
 from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.models.kbar import Kbar
@@ -61,11 +60,6 @@ PLEASE_DEFINE_THIS_PARAM_IN_SUBCLASS = None
 #      v
 # 3 kinds of ArenaX_Backend (for all necessary backend simulation)
 
-# backtest / paper / demo
-# mode = price_data_src + use_case
-# backtest: (real_account + playback_speed + state_file + num_days_preload) + start/stop
-# paper: (real_account + state_file) + start/stop
-# demo: (playback_speed + state_file + num_days_preload) + start/stop
 @dataclass
 class ArenaX_AccountState:
     balance: float = 0.0
@@ -88,6 +82,10 @@ class ArenaX_AccountState:
         self.fill_history = self.fill_history or []
 
 
+class ReplayDataError(RuntimeError):
+    """A replay with no bars to replay: arenaxd refuses to start."""
+
+
 # Starting cash when no snapshot is resumed and the caller passed no
 # initial_balance. Only a last resort: the launch form's "Initial Fund" is
 # plumbed through as initial_balance and wins over this.
@@ -97,43 +95,41 @@ DEFAULT_INITIAL_BALANCE = 100_000.0
 class ArenaX_BackendBase:
     def __init__(
         self,
-        state_file: Optional[str] = None,
+        account_start: str = "fresh",
         state_dir: Optional[str] = None,
         session_id: Optional[str] = None,
-        seed_from_live: bool = False,
         real_account: Optional[AccountClient] = None,
         playback_speed: float = 1.0,
         num_days_preload: int = 3,
         skip_data_preload: bool = False,
-        initial_balance: float = 0.0,
-        price_db_path: Optional[str] = None,
+        initial_balance: Optional[float] = None,
         cost_model: Optional[CostModel] = None,
-        market_data: Optional[MarketData] = None,
+        data: Optional[DataStack] = None,
         **kwargs,
     ) -> None:
+        """
+        Parameters
+        ----------
+        account_start : str
+            Where the account starts: ``"fresh"`` (empty, with
+            `initial_balance` cash), ``"live"`` (the real account's balance and
+            positions, read once at login) or the path of a snapshot an
+            earlier run wrote. arenaxd validates the combination before a
+            backend is built (settings.py); this only carries it out.
+        data : DataStack, optional
+            Where prices come from (``--data``). Defaults to the shared price
+            cache in front of the real account's broker, then yfinance.
+        """
         # ── Account state: snapshots in, a new snapshot out ───────────────────
-        # state_file is the snapshot to RESUME FROM, and None (the default) means
-        # a fresh account. It used to be a fixed path that login() read and
-        # logout() overwrote, which made every run start where the previous one
-        # ended -- so the same backtest produced different numbers each time,
-        # silently.
-        #
-        # Output always goes to a new uuid-named file and never touches
-        # state_in, so a snapshot you resumed from stays reusable and two runs
-        # from the same snapshot are comparable.
-        #
-        # Identical for backtest / paper / demo / real: which mode you are in
-        # does not change whether state should carry over.
-        self.state_in = state_file or None
+        # Output always goes to a new uuid-named file and never touches the
+        # snapshot resumed from, so it stays reusable and two runs from the
+        # same snapshot are comparable.
+        self.account_start = account_start or "fresh"
         self.session_id = session_id or uuid.uuid4().hex
         # Resolved here, not as a default argument: paths.* creates the
         # directory, and a default argument would do that at import time.
         self.state_dir = str(state_dir) if state_dir else str(paths.account_states_dir())
         self.state_out = os.path.join(self.state_dir, f"{self.session_id}.json")
-        # Reading the live account is a deliberate, non-reproducible choice, so
-        # it has to be asked for. It used to happen whenever the state file
-        # merely did not exist yet.
-        self.seed_from_live = seed_from_live
         self.real_account = real_account
         if self.real_account and not self.real_account.is_connected():
             self.real_account.connect()  # Early connection for fetching data
@@ -141,42 +137,98 @@ class ArenaX_BackendBase:
         self.num_days_preload = num_days_preload
         self.skip_data_preload = skip_data_preload
         self._connected = False
-        self._initial_balance_override = initial_balance  # stored for use in login()
+        self._initial_balance = initial_balance
         self.account_state = ArenaX_AccountState()
-        self.price_db_path = str(price_db_path) if price_db_path else str(paths.price_db_path())
         self._cost_model = cost_model if cost_model is not None else CostModel()
-        # ── Prices: a MarketData, cached on this machine ──────────────────────
-        # The simulated exchange fills against the same bars it serves, so
-        # there is exactly one source. real_account is no longer a price
-        # source unless no market_data is given, which keeps old callers
-        # reading Sinopac then yfinance as before.
-        self.market_data = (market_data if market_data is not None
-                            else default_market_data(real_account))
-        self.data = Cached(self.market_data, PriceCache(self.price_db_path))
+        # ── Prices ────────────────────────────────────────────────────────────
+        # data: everything in --data order, caches included, for bars.
+        # market_data: the downloading sources alone, for what must be current
+        # (live snapshots, today's bars). caches: the files, for the startup
+        # check that the replay has bars at all.
+        stack = data if data is not None else DataStack.around(default_market_data(real_account))
+        self.data_stack = stack
+        self.data = stack.data
+        self.market_data = stack.live
+        self.caches = stack.caches
 
-    # NOTE: login() affect whether the account state is synced and whether the flag _connected is set.
+    # ── Where a replay can start ──────────────────────────────────────────────
+
+    def has_bars_on(self, day: datetime) -> bool:
+        """Whether --data holds 1m bars on `day` for any symbol.
+
+        Asks the cache files first, which is a lookup; only when none has the
+        day and --data names a downloading source does it probe one through
+        the market (2330), which may reach the network.
+        """
+        day = day.replace(hour=0, minute=0, second=0, microsecond=0)
+        if any(c.has_bars("1m", day, day + timedelta(days=1)) for c in self.caches):
+            return True
+        if self.data_stack.has_downloading_source:
+            return self.market.fetching_available(day)
+        return False
+
+    def pick_replay_day(self, min_days_back: int, max_days_back: int) -> datetime:
+        """A random weekday between `max_days_back` and `min_days_back` days ago with bars.
+
+        Days the cache files already hold are chosen from directly, so an
+        offline run starts at once. Only when they hold none in the window
+        and --data downloads are random days probed, up to 30 of them.
+
+        Raises
+        ------
+        ReplayDataError
+            No day in the window has bars.
+        """
+        now = datetime.now()
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        lo = today - timedelta(days=max_days_back)
+        hi = today - timedelta(days=min_days_back) + timedelta(days=1)   # whole days
+        days = sorted({d for c in self.caches for d in c.days_with_bars("1m", lo, hi)
+                       if d.weekday() < 5})
+        if days:
+            return random.choice(days)
+        if self.data_stack.has_downloading_source:
+            for _ in range(30):
+                day = now - timedelta(days=random.randint(min_days_back, max_days_back))
+                if day.weekday() < 5 and self.market.fetching_available(day):
+                    return day
+        raise ReplayDataError(
+            f"--data={self.data_stack.spec} has no 1m bars between {lo.date()} and "
+            f"{(hi - timedelta(days=1)).date()}; fill a cache with preload-prices, or give --start-date "
+            "inside the data you have (backtest)")
+
+    def require_bars_on(self, day: datetime) -> None:
+        """Raise ReplayDataError unless --data has 1m bars on `day`."""
+        if not self.has_bars_on(day):
+            raise ReplayDataError(
+                f"--start-date={day.date()}: --data={self.data_stack.spec} has no 1m bars "
+                "that day; fill a cache with preload-prices or pick a day it holds")
+
+    @property
+    def snapshot_in(self) -> Optional[str]:
+        """The snapshot this session resumed from, or None."""
+        return None if self.account_start in ("fresh", "live") else self.account_start
+
     def login(self) -> bool:
         try:
             self._connected = True
 
-            if self.state_in:
-                log_state.info("resume from snapshot %s", self.state_in)
-                self._load_state_from(self.state_in)
-            elif self.seed_from_live and self.real_account:
-                log_state.warning("seeding from live account, run is NOT reproducible")
+            if self.account_start == "fresh":
+                log_state.info("account start: fresh")
+                self._init_fresh_state()
+            elif self.account_start == "live":
+                if not self.real_account:
+                    raise RuntimeError("account start live needs the Sinopac account")
+                log_state.warning("account start: live Sinopac account, run is NOT reproducible")
                 self._sync_with_real_account()
             else:
-                log_state.info("fresh account")
-                self._init_fresh_state()
+                log_state.info("account start: snapshot %s", self.account_start)
+                self._load_state_from(self.account_start)
             log_state.info("session %s, snapshot -> %s", self.session_id, self.state_out)
-
-            # Stamp initial_balance once per session (after state is loaded so we
-            # can fall back to the loaded balance when no explicit override is given).
-            if self._initial_balance_override > 0:
-                self.account_state.initial_balance = self._initial_balance_override
-            elif self.account_state.initial_balance == 0.0:
-                # First run: treat the starting cash as initial_balance
-                self.account_state.initial_balance = self.account_state.balance
+            log_state.info("balance %.0f, %d fills", self.account_state.balance,
+                           len(self.account_state.fill_history))
+            # The baseline returns are measured from: the cash the session began with.
+            self.account_state.initial_balance = self.account_state.balance
 
             log.info("sim env started")
             return True
@@ -195,7 +247,7 @@ class ArenaX_BackendBase:
     def _write_state_snapshot(self) -> None:
         """Persist the final state to this session's own file.
 
-        Never writes back to state_in: a snapshot is immutable once produced, so
+        Never writes back to the snapshot resumed from: it is immutable once produced, so
         resuming from it twice gives the same starting point both times. The
         metadata records where this run came from, which gives the snapshots a
         traceable lineage.
@@ -205,11 +257,11 @@ class ArenaX_BackendBase:
             data = self._serialize_state_to_json()
             data["_meta"] = {
                 "session_id": self.session_id,
-                "parent_session": self.state_in,
+                "parent_session": self.snapshot_in,
                 "created_at": datetime.now().isoformat(),
                 "backend": type(self).__name__,
                 "initial_balance": self.account_state.initial_balance,
-                "seeded_from_live": bool(self.seed_from_live and self.real_account),
+                "account_start": ("snapshot" if self.snapshot_in else self.account_start),
             }
             with open(self.state_out, "w") as f:
                 json.dump(data, f, indent=4)
@@ -224,10 +276,7 @@ class ArenaX_BackendBase:
         typed into the launch form is the number the run actually starts with.
         """
         self.account_state.balance = (
-            self._initial_balance_override
-            if self._initial_balance_override > 0
-            else DEFAULT_INITIAL_BALANCE
-        )
+            self._initial_balance if self._initial_balance else DEFAULT_INITIAL_BALANCE)
         self.account_state.positions = []
         self.account_state.orders_placed = []
         self.account_state.orders_committed = []

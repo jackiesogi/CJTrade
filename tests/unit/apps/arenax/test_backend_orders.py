@@ -10,6 +10,7 @@ from cjtrade.apps.ArenaX.backtest_backend import ArenaX_Backend_Historical
 from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
 from cjtrade.apps.ArenaX.base_backend import DEFAULT_INITIAL_BALANCE
 from cjtrade.pkgs.marketdata import Capabilities
+from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata import MarketData
 from cjtrade.pkgs.marketdata.base import in_window
 from cjtrade.pkgs.marketdata.base import to_window
@@ -61,7 +62,7 @@ class _Source(MarketData):
 
 
 class _FakeAccount:
-    """Just enough AccountClient for seed_from_live."""
+    """Just enough AccountClient for account_start="live"."""
     def __init__(self, balance=50_000.0, positions=()):
         self._balance, self._positions = balance, list(positions)
         self.connected = False
@@ -87,9 +88,8 @@ def make_backend(tmp_path):
     def make(balance=100_000.0, now=at(9, 30), **kw):
         kw.setdefault("initial_balance", balance)
         b = ArenaX_Backend_Historical(
-            market_data=_Source(), backtest_start_date=MON,
-            price_db_path=str(tmp_path / "price.db"), state_dir=str(tmp_path / "states"),
-            num_days_preload=3, **kw)
+            data=DataStack.around(_Source(), str(tmp_path / "price.db")), start_date=MON,
+            state_dir=str(tmp_path / "states"), num_days_preload=3, **kw)
         assert b.login()
         b.market.set_market_time(now)
         return b
@@ -383,9 +383,8 @@ class TestFreshLogin:
 
     def test_a_missing_snapshot_fails_the_login(self, tmp_path):
         b = ArenaX_Backend_Historical(
-            market_data=_Source(), backtest_start_date=MON,
-            price_db_path=str(tmp_path / "price.db"), state_dir=str(tmp_path),
-            state_file=str(tmp_path / "missing.json"))
+            data=DataStack.around(_Source(), str(tmp_path / "price.db")), start_date=MON,
+            state_dir=str(tmp_path), account_start=str(tmp_path / "missing.json"))
         assert b.login() is False
         assert b.is_connected() is False
 
@@ -410,7 +409,7 @@ class TestSnapshotRoundTrip:
         a.place_order(resting)
         a.logout()
 
-        b = make_backend(state_file=a.state_out, session_id="child", initial_balance=0.0)
+        b = make_backend(account_start=a.state_out, session_id="child", initial_balance=None)
         assert b.account_balance() == pytest.approx(a.account_balance())
         assert b.account_state.initial_balance == pytest.approx(a.account_balance())
         assert [p.quantity for p in b.list_positions()] == [10]
@@ -423,7 +422,7 @@ class TestSnapshotRoundTrip:
         a = make_backend(session_id="parent")
         a.logout()
         before = open(a.state_out).read()
-        b = make_backend(state_file=a.state_out, session_id="child")
+        b = make_backend(account_start=a.state_out, session_id="child", initial_balance=None)
         _buy_and_fill(b)
         b.logout()
         assert open(a.state_out).read() == before
@@ -432,7 +431,7 @@ class TestSnapshotRoundTrip:
     def test_an_unreadable_status_is_loaded_as_unknown(self, make_backend, tmp_path):
         path = tmp_path / "snap.json"
         path.write_text(json.dumps({"balance": 500.0, "all_order_status": {"x": "BOGUS"}}))
-        b = make_backend(state_file=str(path), initial_balance=0.0)
+        b = make_backend(account_start=str(path), initial_balance=None)
         assert b.account_balance() == 500.0
         assert b.account_state.all_order_status == {"x": OrderStatus.UNKNOWN}
 
@@ -448,12 +447,12 @@ class TestSnapshotRoundTrip:
         assert (o.id, o.action, o.created_at) == ("o", OrderAction.SELL, at(9, 30))
 
 
-class TestSeedFromLive:
+class TestAccountStartLive:
     def test_the_live_balance_and_holdings_seed_the_account(self, make_backend):
         live = _FakeAccount(balance=50_000.0, positions=[
             Position(symbol="2330", quantity=7, avg_cost=99.0,
                      current_price=99.0, market_value=693.0)])
-        b = make_backend(seed_from_live=True, real_account=live, initial_balance=0.0)
+        b = make_backend(account_start="live", real_account=live, initial_balance=None)
         assert live.connected
         assert b.account_balance() == 50_000.0
         assert b.account_state.fill_history[0]["order_id"] == "manual_sync"
@@ -461,14 +460,16 @@ class TestSeedFromLive:
         assert (pos.symbol, pos.quantity, pos.avg_cost) == ("2330", 7, 99.0)
 
     def test_an_empty_live_account_has_no_positions(self, make_backend):
-        b = make_backend(seed_from_live=True, real_account=_FakeAccount(),
-                         initial_balance=0.0)
+        b = make_backend(account_start="live", real_account=_FakeAccount(),
+                         initial_balance=None)
         assert b.account_state.positions == []
         assert b.account_balance() == 50_000.0
 
-    def test_seeding_is_ignored_without_a_live_account(self, make_backend):
-        b = make_backend(seed_from_live=True, balance=1_000.0)
-        assert b.account_balance() == 1_000.0
+    def test_live_without_a_live_account_fails_the_login(self, tmp_path):
+        b = ArenaX_Backend_Historical(
+            data=DataStack.around(_Source(), str(tmp_path / "price.db")), start_date=MON,
+            state_dir=str(tmp_path), account_start="live")
+        assert b.login() is False
 
 
 class TestKbars:

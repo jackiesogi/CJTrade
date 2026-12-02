@@ -26,30 +26,37 @@ and filled against prices from the configured data source on a simulated
 clock.
 
 ```sh
-arenaxd [--backend=demo|backtest|paper|real] [--port=N] [--data=SOURCES] [--price-db=FILE]
+arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM-DD]
+        [--account-start=fresh|live|PATH] [--initial-balance=TWD] [--speed=X] ...
 ```
 
-| Option | Default | Meaning |
-|---|---|---|
-| `--backend` | `demo` | which mode to run; see the table below |
-| `--port` | per backend | the port to listen on |
-| `--host` | `127.0.0.1` | only loopback addresses are accepted |
-| `--data` | per backend | price sources in order, comma-separated: `sinopac`, `finmind`, `yfinance`, `cache`, `offline` |
-| `--price-db` | the shared price cache | the SQLite price file to read and fill |
-
-| Backend | Port | Default `--data` | Clock | Orders |
+| Backend | Port | Preset `--data` | Clock | Orders |
 |---|---|---|---|---|
-| `demo` | 8801 | `yfinance` | starts 11-20 days back, 120× speed | ArenaX |
-| `backtest` | 8802 | `sinopac,yfinance` | starts where the client says | ArenaX |
-| `paper` | 8803 | `sinopac` | real time | ArenaX |
-| `real` | 8888 | `sinopac` | real time | **real Sinopac account**; refuses to start without `I_UNDERSTAND_REAL_TRADING_RISKS=y` |
+| `demo` | 8801 | `cache,yfinance` | a recent day it picks, 120× speed | ArenaX |
+| `backtest` | 8802 | `cache,sinopac,yfinance` | `--start-date`, or a random day with bars | ArenaX |
+| `paper` | 8803 | `cache,sinopac` | real time | ArenaX |
+| `real` | 8888 | `cache,sinopac` | real time | **real Sinopac account**; refuses to start without `I_UNDERSTAND_REAL_TRADING_RISKS=y` |
+
+| Option | For | Meaning |
+|---|---|---|
+| `--data` | all | where prices come from, in order: `sinopac`, `finmind`, `yfinance`, `cache` (the default price cache file), `cache:PATH` (another file), `offline` (nothing; last only) |
+| `--start-date` | backtest | first day of the replay |
+| `--account-start` | demo, backtest, paper | `fresh` (default), `live` (your Sinopac holdings; paper only) or a snapshot path |
+| `--initial-balance` | demo, backtest, paper | cash of a `fresh` account (default 100000) |
+| `--speed`, `--preload-days` | demo, backtest | clock speed, days of bars to load |
+| `--port`, `--host` | all | where to listen; only loopback addresses are accepted |
+
+Every option is also an `AX_` variable (`--start-date` is `AX_START_DATE`);
+`arenaxd --help` lists them all. A setting that does not apply to the
+backend, or a combination that cannot mean anything, stops arenaxd before it
+starts with the reason.
 
 While it runs, `http://127.0.0.1:<port>/docs` documents every endpoint and
 lets you call it:
 
 ![ArenaX's API page](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/arenax_api_docs.png)
 
-Other backend settings are the `AX_*` keys in
+Every setting, its default per backend and the common combinations are in
 [Configuration and paths](config.md#arenax-server-settings).
 
 ## `cjtrade` {#cjtrade}
@@ -84,8 +91,7 @@ missing from the file are fetched.
 | `--start` | required | first day, `YYYY-MM-DD` |
 | `--end` | tomorrow | day to stop before |
 | `--interval` | `1m,5m,1h,1d` | bar sizes |
-| `--data` | `finmind,yfinance` | sources in order; `sinopac` needs an account |
-| `--price-db` | the shared price cache | the file to fill |
+| `--data` | `cache,finmind,yfinance` | as for arenaxd: the cache file to fill first (`cache` or `cache:PATH`), then where to download from; `sinopac` needs an account |
 
 ## `insight` {#insight}
 

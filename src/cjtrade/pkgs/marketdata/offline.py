@@ -1,7 +1,8 @@
 """OfflineMarketData: a source that never has anything.
 
 Put it behind a cache to serve only what is already on disk:
-``Cached(OfflineMarketData(), PriceCache(path))``, or ``arenaxd --data=offline``.
+``Cached(OfflineMarketData(), PriceCache(path))``, which is what
+``arenaxd --data=cache:PATH`` builds: a cache with nothing after it.
 """
 from __future__ import annotations
 

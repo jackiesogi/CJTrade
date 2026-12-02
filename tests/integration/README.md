@@ -1,10 +1,10 @@
 # Integration tests
 
 - `arenax/`: real HTTP against an ArenaX server. The `arenax_server` fixture
-  in `conftest.py` starts `arenaxd --backend=backtest --data=offline` on
-  8810, loads `arenax/fixtures/prices_1m.csv.gz` (Sinopac 1m bars for 0050,
-  2330, 2317, 2454 and 2412, 2025-04-07 .. 2025-04-18) into a temp price file
-  and sets the clock to 2025-04-14 09:00. No network, same prices every run;
+  in `conftest.py` loads `arenax/fixtures/prices_1m.csv.gz` (Sinopac 1m bars
+  for 0050, 2330, 2317, 2454 and 2412, 2025-04-07 .. 2025-04-18) into a temp
+  price file and starts `arenaxd --backend=backtest --data=cache:<file>
+  --start-date=2025-04-14` on 8810. No network, same prices every run;
   a server you run yourself on 8801 is left alone. The real yfinance path is
   checked by hand with `pytest tests/manual --manual`.
 - `cjshell/`: runs every CJShell command as its own process and expects
@@ -12,10 +12,11 @@
   `--cjshell-broker=sinopac` runs the same commands on Sinopac with
   `cjshell_legacy.py` and places **real** odd-lot orders unless
   `SINOPAC_SIMULATION=y`. Pick a group with `-k`, e.g. `-k trading`.
-- `cjtrade/`: the trading engine end to end. Starts its own `arenaxd` on
-  8802 with `--data=offline`, loads `cjtrade/fixtures/2357_1m.csv.gz` (Sinopac
-  1m bars, 2024-04-29 .. 2024-05-24), replays 10 days and compares every
-  fill with a recorded run. No network; about 45 seconds. If a change is
+- `cjtrade/`: the trading engine end to end. Loads
+  `cjtrade/fixtures/2357_1m.csv.gz` (Sinopac 1m bars, 2024-04-29 ..
+  2024-05-24) into a temp price file, starts its own `arenaxd` on 8802 with
+  `--data=cache:<file> --start-date=2024-04-29`, replays 10 days and compares
+  every fill with a recorded run. No network; about 30 seconds. If a change is
   meant to alter how the engine trades, re-record the expected fills in
   `test_engine_backtest.py` and say why in the commit.
 

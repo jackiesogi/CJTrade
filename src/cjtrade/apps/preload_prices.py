@@ -3,9 +3,13 @@ apps/preload_prices.py
 ~~~~~~~~~~~~~~~~~~~~~~
 Download bars into a price cache file, so ArenaX can run on it offline.
 
-    preload-prices --price-db exp.db --symbols 2330,2317 \\
+    preload-prices --data cache:exp.db,sinopac --symbols 2330,2317 \\
                    --start 2025-09-01 --end 2025-10-01
-    arenaxd --backend backtest --data offline --price-db exp.db
+    arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-09-01
+
+``--data`` is spelled as for arenaxd: it must start with the cache file to
+fill (``cache`` for the default one, ``cache:PATH`` for another) and name at
+least one source that downloads after it.
 
 The window is half-open: ``--end 2025-10-01`` stops before 1 October.
 Only windows the file lacks are fetched, so running it again tops a file up
@@ -13,7 +17,7 @@ rather than downloading everything twice. Bars still forming are never
 stored, so a file filled during a session holds complete bars only.
 
 The file is the same SQLite format as the default cache
-(``paths.price_db_path()``); point ``--price-db`` at a new path to get a
+(``paths.price_db_path()``); name a new path in ``cache:PATH`` to get a
 clean one that holds exactly what was asked for.
 """
 from __future__ import annotations
@@ -25,16 +29,14 @@ from datetime import timedelta
 from typing import List
 from typing import Optional
 
-from cjtrade.pkgs import paths
 from cjtrade.pkgs.logger import get_console
 from cjtrade.pkgs.logger import setup_logging
-from cjtrade.pkgs.marketdata import Cached
-from cjtrade.pkgs.marketdata import PriceCache
 from cjtrade.pkgs.marketdata.base import INTERVALS
 from cjtrade.pkgs.marketdata.base import MarketDataError
 from cjtrade.pkgs.marketdata.base import to_window
-from cjtrade.pkgs.marketdata.factory import from_names
-from cjtrade.pkgs.marketdata.factory import parse_names
+from cjtrade.pkgs.marketdata.factory import build
+from cjtrade.pkgs.marketdata.factory import DataSpecError
+from cjtrade.pkgs.marketdata.factory import parse
 
 out = get_console("preload_prices")
 
@@ -51,16 +53,26 @@ def _sinopac_broker():
     return client
 
 
-def preload(price_db: str, data: str, symbols: List[str], start: str, end: str,
+def preload(data: str, symbols: List[str], start: str, end: str,
             intervals: List[str]) -> int:
-    """Fill `price_db` with `symbols`' bars in ``[start, end)``; returns how many are there."""
-    names = parse_names(data)
-    if "offline" in names or names == ["cache"]:
-        raise ValueError("preload needs a source that downloads: sinopac, finmind or yfinance")
-    sinopac = _sinopac_broker() if "sinopac" in names else None
-    store = PriceCache(price_db)
-    market = from_names(names, sinopac=sinopac, cache=False, cache_path=price_db)
-    cached = Cached(market, store)
+    """Fill the first cache in `data` with `symbols`' bars in ``[start, end)``.
+
+    Returns how many bars are there. Every cache in `data` keeps what it
+    fetches, as when arenaxd reads through the same spec.
+
+    Raises
+    ------
+    DataSpecError
+        `data` does not start with a cache, or names nothing that downloads.
+    """
+    entries = parse(data)
+    if entries[0].kind != "cache":
+        raise DataSpecError("must start with the cache file to fill, e.g. cache:exp.db,yfinance")
+    if not any(e.kind == "source" for e in entries):
+        raise DataSpecError("names nothing that downloads; add sinopac, finmind or yfinance")
+    sinopac = _sinopac_broker() if any(e.name == "sinopac" for e in entries) else None
+    stack = build(data, sinopac=sinopac)
+    cached = stack.data
     start_dt, end_dt = to_window(start, end)
     total = 0
     try:
@@ -77,7 +89,8 @@ def preload(price_db: str, data: str, symbols: List[str], start: str, end: str,
                         if bars else "none")
                 out.info(f"{symbol} {interval}: {len(bars)} bars over {days} days ({span})")
     finally:
-        store.close()
+        for cache in stack.caches:
+            cache.close()
         if sinopac is not None:
             sinopac.disconnect()
     return total
@@ -88,12 +101,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="preload-prices",
         description="Download bars into a price cache file for offline ArenaX runs.")
-    parser.add_argument("--price-db", default=None,
-                        help="SQLite file to fill (created if missing). "
-                             "Defaults to the shared cache file.")
-    parser.add_argument("--data", default="finmind,yfinance",
-                        help="Sources in order (sinopac, finmind, yfinance). "
-                             "Default: finmind,yfinance.")
+    parser.add_argument("--data", default="cache,finmind,yfinance",
+                        help="The cache file to fill, then where to download from, as "
+                             "for arenaxd: cache (the default file) or cache:PATH, then "
+                             "sinopac, finmind or yfinance. Default: cache,finmind,yfinance.")
     parser.add_argument("--symbols", required=True, help="Comma-separated, e.g. 2330,2317.")
     parser.add_argument("--start", required=True, help="First day, YYYY-MM-DD.")
     parser.add_argument("--end", default=None,
@@ -105,7 +116,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                              "An offline server only has what was preloaded.")
     args = parser.parse_args(argv)
 
-    price_db = args.price_db or str(paths.price_db_path())
     end = args.end or (date.today() + timedelta(days=1)).isoformat()
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
     intervals = [i.strip() for i in args.interval.split(",") if i.strip()]
@@ -113,10 +123,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if bad or not symbols:
         parser.error(f"unknown interval(s) {bad}" if bad else "no symbols given")
     try:
-        total = preload(price_db, args.data, symbols, args.start, end, intervals)
-    except ValueError as e:
-        parser.error(str(e))
-    out.info(f"{total} bars in {price_db}")
+        total = preload(args.data, symbols, args.start, end, intervals)
+    except DataSpecError as e:
+        parser.error(f"--data={args.data!r} {e}")
+    out.info(f"{total} bars in {parse(args.data)[0].path}")
     return 0
 
 

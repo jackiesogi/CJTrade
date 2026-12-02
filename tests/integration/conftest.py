@@ -38,20 +38,21 @@ from cjtrade.pkgs.models.product import ProductType
 
 # ── ArenaX server, offline, on recorded bars ──────────────────────────────────
 #
-# arenaxd --backend=backtest --data=offline replays arenax/fixtures/prices_1m.csv.gz
-# (Sinopac 1m bars for 0050, 2330, 2317, 2454, 2412, 2025-04-07 .. 2025-04-18,
-# Taipei time) from a temporary price file, with the clock set to
-# 2025-04-14 09:00. Nothing reaches the network, so a test gets the same
-# prices on every run.
+# arenaxd --backend=backtest --data=cache:<tmp>/prices.db --start-date=2025-04-14
+# replays arenax/fixtures/prices_1m.csv.gz (Sinopac 1m bars for 0050, 2330,
+# 2317, 2454, 2412, 2025-04-07 .. 2025-04-18, Taipei time) from a temporary
+# price file. Nothing reaches the network, so a test gets the same prices on
+# every run.
 #
 # Its own port, not 8801: a developer's arenaxd on 8801 serves other data
-# and must not be reused or disturbed. ARENAX_PORT points every client at it,
-# including the cjshell subprocesses, which inherit the environment.
+# and must not be reused or disturbed. Clients are pointed at it explicitly
+# (the client fixtures' arenax_port, ARENAX_PORT in a subprocess's env), never
+# through os.environ, which every later subprocess in the session inherits.
 
 REPO = Path(__file__).resolve().parents[2]
 PRICES = Path(__file__).parent / "arenax" / "fixtures" / "prices_1m.csv.gz"
 ARENAX_PORT = 8810
-CLOCK_ORIGIN = "2025-04-14T09:00:00"     # a Monday; the week before is history
+START_DATE = "2025-04-14"                 # a Monday; the week before is history
 ARENAX_SPEED = 120                        # 1 s of test time = 2 min of market time
 TZ = ZoneInfo("Asia/Taipei")
 
@@ -95,31 +96,22 @@ def arenax_server(tmp_path_factory):
     db = work / "prices.db"
     load_price_fixture(PRICES, db)
     env = {**os.environ, "CJTRADE_HOME": str(work / "home"), "CJTRADE_OFFLINE": "1",
-           "TZ": "Asia/Taipei", "AX_BACKTEST_PLAYBACK_SPEED": str(ARENAX_SPEED),
-           "AX_BACKTEST_DURATION_DAYS": "5"}
+           "TZ": "Asia/Taipei"}
     log = work / "arenaxd.log"
     with open(log, "w") as out:
         server = subprocess.Popen(
             [Path(sys.executable).parent / "arenaxd", "--backend=backtest",
-             f"--port={ARENAX_PORT}", "--data=offline", f"--price-db={db}"],
+             f"--port={ARENAX_PORT}", f"--data=cache:{db}", f"--start-date={START_DATE}",
+             f"--speed={ARENAX_SPEED}", "--preload-days=5"],
             cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT)
-    old_port = os.environ.get("ARENAX_PORT")
-    os.environ["ARENAX_PORT"] = str(ARENAX_PORT)
     try:
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 60
         while not _health(ARENAX_PORT).get("running"):
             if server.poll() is not None or time.monotonic() > deadline:
-                pytest.fail(f"arenaxd did not come up; see {log}")
-            time.sleep(1)
-        r = requests.put(f"http://127.0.0.1:{ARENAX_PORT}/api/v1/clock/origin",
-                         json={"mock_init_time": CLOCK_ORIGIN}, timeout=60)
-        assert r.ok and r.json().get("ok"), f"setting the clock failed: {r.text}; see {log}"
+                pytest.fail(f"arenaxd did not come up; see {log}:\n{log.read_text()[-2000:]}")
+            time.sleep(0.5)
         yield
     finally:
-        if old_port is None:
-            os.environ.pop("ARENAX_PORT", None)
-        else:
-            os.environ["ARENAX_PORT"] = old_port
         server.terminate()
         try:
             server.wait(timeout=20)
@@ -137,7 +129,7 @@ def client(tmp_path):
         "mirror_db_path": str(tmp_path / "test.db"),
         "speed": 120.0,
         "api_key": "testkey123",
-        "state_file": str(tmp_path / "state.json"),
+        "arenax_port": ARENAX_PORT,
     }
     c = AccountClient(BrokerType.ARENAX, **config)
     c.connect()
@@ -161,7 +153,7 @@ def bad_api_key_client(tmp_path):
         "mirror_db_path": str(tmp_path / "bad_key_test.db"),
         "speed": 120.0,
         "api_key": "INVALID_KEY_00000000",
-        "state_file": str(tmp_path / "state.json"),
+        "arenax_port": ARENAX_PORT,
     }
     return AccountClient(BrokerType.ARENAX, **config)
 

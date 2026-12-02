@@ -22,7 +22,9 @@ from cjtrade.pkgs.marketdata.base import UnsupportedRequest
 from cjtrade.pkgs.marketdata.cache import PriceCache
 from cjtrade.pkgs.marketdata.compose import Cached
 from cjtrade.pkgs.marketdata.compose import Fallback
-from cjtrade.pkgs.marketdata.factory import from_names
+from cjtrade.pkgs.marketdata.factory import build
+from cjtrade.pkgs.marketdata.factory import DataSpecError
+from cjtrade.pkgs.marketdata.factory import DataStack
 from cjtrade.pkgs.marketdata.finmind import FinMindMarketData
 from cjtrade.pkgs.marketdata.offline import OfflineMarketData
 from cjtrade.pkgs.marketdata.yfinance import YFinanceMarketData
@@ -32,5 +34,5 @@ __all__ = [
     "MarketDataError", "UnsupportedRequest", "MarketDataUnavailable",
     "Fallback", "Cached", "PriceCache",
     "FinMindMarketData", "YFinanceMarketData", "OfflineMarketData",
-    "aggregate", "bars_from_ticks", "from_names",
+    "aggregate", "bars_from_ticks", "build", "DataStack", "DataSpecError",
 ]

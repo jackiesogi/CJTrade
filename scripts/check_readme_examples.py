@@ -489,10 +489,10 @@ def _launch_env() -> dict:
     env["BROWSER"] = _browser_stub()
     # Belt and braces for anything that consults it before trading.
     env["SINOPAC_SIMULATION"] = "y"
-    # Stop a stale AX_* from a developer's shell deciding which backend the
-    # example talks to -- the same shadowing poc/backtest.sh unsets.
-    for key in ("AX_HOST_PORT", "AX_HOST_ADDRESS", "AX_LAUNCH_MODE", "AX_STATE_FILE"):
-        env.pop(key, None)
+    # Stop a stale AX_* from a developer's shell deciding how the example's
+    # arenaxd runs: it beats the .cjsys preset (option > environment > preset).
+    for key in [k for k in env if k.startswith("AX_")]:
+        env.pop(key)
     return env
 
 

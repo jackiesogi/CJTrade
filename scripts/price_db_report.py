@@ -62,11 +62,15 @@ out = get_console("scripts.price_db_report")
 
 
 def _default_db() -> str:
-    # The file arenaxd reads, when it was told one (AX_PRICE_DB_PATH).
-    if os.environ.get("AX_PRICE_DB_PATH"):
-        return os.environ["AX_PRICE_DB_PATH"]
+    # The first cache file arenaxd reads when AX_DATA names one, else the
+    # default cache file.
     try:
         from cjtrade.pkgs import paths
+        if os.environ.get("AX_DATA"):
+            from cjtrade.pkgs.marketdata.factory import parse
+            caches = [e.path for e in parse(os.environ["AX_DATA"]) if e.kind == "cache"]
+            if caches:
+                return caches[0]
         return str(paths.price_db_path())
     except Exception:                                # pragma: no cover
         return "arenax_price.db"

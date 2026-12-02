@@ -124,10 +124,9 @@ function ping_server_backend() {
 
 if ! ping_server_backend > /dev/null; then
     echo "Starting ArenaX broker server..."
-    # Unset AX_ env vars so load_dotenv(override=False) inside arenaxd picks up the
-    # correct backend config file (e.g. backtest.cjsys → port 8802) instead of being
-    # silently shadowed by stale values from a previous session.
-    unset AX_HOST_PORT AX_HOST_ADDRESS AX_STATE_FILE
+    # Drop every AX_ variable: one exported earlier (AX_PORT, AX_DATA, ...)
+    # beats the backend's .cjsys preset (e.g. backtest.cjsys → port 8802).
+    for v in $(compgen -v AX_); do unset "$v"; done
     uv run arenaxd --backend=$ARENAX_MODE > /dev/null 2>&1 &
     ARENAX_PID=$!
 

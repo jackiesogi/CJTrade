@@ -225,9 +225,9 @@ async def _watch_run() -> None:
                     log.info("run %s %s (exit %s)", run_id, run.status, exit_code)
             last_status, last_trips = {}, {}
             # Stops the leftover broker. Deliberate: a server reused across two
-            # runs hands the second one the first one's balance, because
-            # AX_STATE_FILE is commented out in every .cjsys and fresh state is
-            # per server process. Ending it here is what makes the next run
+            # runs hands the second one the first one's balance, because the
+            # account starts fresh once per server process (--account-start
+            # defaults to fresh). Ending it here is what makes the next run
             # start from a clean account.
             await supervisor.stop()
         except asyncio.CancelledError:

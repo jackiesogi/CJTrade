@@ -64,7 +64,7 @@ Fetch three weeks of 1-minute bars for 2357 into a file. This is the only
 step that needs the network:
 
 ```sh
-uv run preload-prices --price-db prices.db --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
+uv run preload-prices --data=cache:prices.db,yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
 ```
 
 The window must fall within the last 30 days, the limit of Yahoo Finance,
@@ -83,19 +83,19 @@ Expected output:
 In a separate terminal:
 
 ```sh
-CJTRADE_OFFLINE=1 AX_INITIAL_BALANCE=1000000 uv run arenaxd --backend=backtest --data=offline --price-db=prices.db
+CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:prices.db --start-date=2026-11-03 --initial-balance=1000000
 ```
 
 | Part | Meaning |
 |---|---|
 | `CJTRADE_OFFLINE=1` | no network; any download attempt fails |
-| `AX_INITIAL_BALANCE=1000000` | simulated account starts with NT$1,000,000 (default 100,000) |
 | `--backend=backtest` | replay mode; listens on port **8802**, which the engine expects |
-| `--data=offline --price-db=prices.db` | read prices only from the file |
+| `--data=cache:prices.db` | read prices only from the file |
+| `--start-date=2026-11-03` | the day the replay starts; it must have bars in the file |
+| `--initial-balance=1000000` | simulated account starts with NT$1,000,000 (default 100,000) |
 
-Wait for `sim env started` (about 20 seconds). A preceding
-`no fetchable history found in 30 attempts` line is expected: the server
-cannot pick a start day on its own and waits for the engine to set it.
+Wait for `sim env started` (a few seconds). If the file has no bars on the
+start date, arenaxd stops at once and says so instead.
 
 ## Step 3: run the engine
 

@@ -5,7 +5,6 @@ from typing import List
 from typing import Optional
 
 from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
-from cjtrade.apps.ArenaX.market_data import ArenaX_Market
 from cjtrade.apps.ArenaX.market_data import ArenaX_RealMarket
 from cjtrade.apps.ArenaX.time_in_force import policy_for
 from cjtrade.apps.ArenaX.trading_calendar import TradingCalendar
@@ -20,48 +19,23 @@ log = get_logger("ArenaX.backend.paper")
 
 
 class ArenaX_Backend_PaperTrade(ArenaX_BackendBase):
+	"""Live Sinopac quotes on the real clock, orders on a simulated account.
+
+	Prices come from the live broker one snapshot at a time (see snapshot()),
+	so there is no replay window: arenaxd refuses --speed, --preload-days and
+	the other replay settings for paper rather than ignoring them.
+	"""
+
 	def __init__(
 		self,
-		state_file: Optional[str] = None,   # snapshot to resume from; None = fresh
 		real_account: Optional[AccountClient] = None,
-		playback_speed: float = 1.0,
-		# Declared so they are absorbed from the config rather than landing in
-		# **kwargs. load_cjsys() puts num_days_preload and skip_data_preload in
-		# internal_config unconditionally, and the server passes the whole dict
-		# through, so leaving them out of this signature meant they arrived
-		# twice and `arenaxd --backend=paper` died in its constructor:
-		#     TypeError: ArenaX_BackendBase.__init__() got multiple values for
-		#                keyword argument 'skip_data_preload'
-		# The two sibling backends declare them, which is why only paper broke.
-		num_days_preload: int = 0,
-		skip_data_preload: bool = True,
 		**kwargs
 	) -> None:
-		# Accepted and then ignored, deliberately. Paper prices come from the
-		# live broker one snapshot at a time (see snapshot() below), so there is
-		# no historical window to preload and ArenaX_RealMarket has no
-		# create_historical_market to preload it with. Honouring the config's
-		# 365 days here would ask the broker for a year of bars nothing reads.
-		if num_days_preload or not skip_data_preload:
-			log.info("ignoring preload cfg (num_days_preload=%s, skip_data_preload=%s): "
-			         "paper reads prices live, nothing to preload",
-			         num_days_preload, skip_data_preload)
-		super().__init__(
-			state_file=state_file,
-			real_account=real_account,
-			playback_speed=playback_speed,
-			num_days_preload=0,
-			skip_data_preload=True,
-			**kwargs
-		)
-		if real_account:
-			self.market = ArenaX_RealMarket(real_account=real_account)
-		else:
-			self.market = ArenaX_Market(market_data=self.market_data, data=self.data)
-			if hasattr(self.market, "set_playback_speed"):
-				self.market.set_playback_speed(playback_speed)
-		if self.real_account and not self.real_account.is_connected():
-			self.real_account.connect()
+		if not real_account:
+			raise ValueError("real_account is required for ArenaX_Backend_PaperTrade")
+		super().__init__(real_account=real_account, num_days_preload=0,
+		                 skip_data_preload=True, **kwargs)
+		self.market = ArenaX_RealMarket(real_account=real_account)
 		self._kbar_buffer: Dict[str, List[Kbar]] = {}
 
 	def _sync_with_real_account(self) -> None:

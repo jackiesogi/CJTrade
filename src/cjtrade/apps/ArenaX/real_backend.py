@@ -45,24 +45,13 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
 
     def __init__(
         self,
-        state_file: Optional[str] = None,   # snapshot to resume from; None = fresh
         real_account: Optional[AccountClient] = None,
-        playback_speed: float = 1.0,
         **kwargs,
     ) -> None:
-        super().__init__(
-            state_file=state_file,
-            real_account=real_account,
-            playback_speed=playback_speed,
-            num_days_preload=0,
-            skip_data_preload=True,
-            # Named rather than **kwargs: the server passes the whole config,
-            # whose preload keys would collide with the fixed values above.
-            cost_model=kwargs.get("cost_model"),
-            market_data=kwargs.get("market_data"),
-        )
         if not real_account:
             raise ValueError("real_account is required for ArenaX_Backend_RealTrade")
+        super().__init__(real_account=real_account, num_days_preload=0,
+                         skip_data_preload=True, **kwargs)
 
         self.market = ArenaX_RealMarket(real_account=real_account)
 

@@ -116,11 +116,11 @@ class ShowConfigCommand(CommandBase):
 
     def execute(self, client: ArenaXMiddleWare, *args, **kwargs) -> None:
         response = client.get_config()
-        out.info("Server configuration:")
-        for key, value in response["server_config"].items():
-            out.info(f"  {key}: {value}")
-        out.info("Backend configuration:")
-        for key, value in response["backend_config"].items():
+        out.info(f"backend: {response.get('backend')}")
+        for name, entry in (response.get("settings") or {}).items():
+            out.info(f"  {name}: {entry['value']}  (from {entry['from']})")
+        out.info("credentials:")
+        for key, value in (response.get("credentials") or {}).items():
             out.info(f"  {key}: {value}")
 
 

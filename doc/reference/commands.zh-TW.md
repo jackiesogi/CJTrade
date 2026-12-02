@@ -23,29 +23,34 @@ CJTrade 安裝的所有指令及其用途和選項。在原始碼目錄中，每
 資料來源價格撮合。
 
 ```sh
-arenaxd [--backend=demo|backtest|paper|real] [--port=N] [--data=SOURCES] [--price-db=FILE]
+arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM-DD]
+        [--account-start=fresh|live|PATH] [--initial-balance=TWD] [--speed=X] ...
 ```
-
-| 選項 | 預設值 | 說明 |
-|---|---|---|
-| `--backend` | `demo` | 要執行的模式；見下表 |
-| `--port` | 依 backend 而定 | 要監聽的埠 |
-| `--host` | `127.0.0.1` | 只接受本機（127.0.0.1）位址 |
-| `--data` | 依 backend 而定 | 價格來源，依序以逗號分隔：`sinopac`、`finmind`、`yfinance`、`cache`、`offline` |
-| `--price-db` | 共用的價格快取 | 要讀取並補齊的 SQLite 價格檔 |
 
 | Backend | 埠 | 預設 `--data` | 時鐘 | 委託 |
 |---|---|---|---|---|
-| `demo` | 8801 | `yfinance` | 從 11-20 天前開始，120 倍速 | ArenaX |
-| `backtest` | 8802 | `sinopac,yfinance` | 從用戶端指定的時間開始 | ArenaX |
-| `paper` | 8803 | `sinopac` | 實際時間 | ArenaX |
-| `real` | 8888 | `sinopac` | 實際時間 | **Sinopac 正式帳戶**；沒有設定 `I_UNDERSTAND_REAL_TRADING_RISKS=y` 就拒絕啟動 |
+| `demo` | 8801 | `cache,yfinance` | 自己挑最近的一天，120 倍速 | ArenaX |
+| `backtest` | 8802 | `cache,sinopac,yfinance` | `--start-date`，或隨機挑有資料的一天 | ArenaX |
+| `paper` | 8803 | `cache,sinopac` | 實際時間 | ArenaX |
+| `real` | 8888 | `cache,sinopac` | 實際時間 | **Sinopac 正式帳戶**；沒有設定 `I_UNDERSTAND_REAL_TRADING_RISKS=y` 就拒絕啟動 |
+
+| 選項 | 適用 | 說明 |
+|---|---|---|
+| `--data` | 全部 | 價格依序從哪裡來：`sinopac`、`finmind`、`yfinance`、`cache`（預設價格快取檔）、`cache:PATH`（另一個檔案）、`offline`（沒有資料，只能放最後） |
+| `--start-date` | backtest | 回放的第一天 |
+| `--account-start` | demo、backtest、paper | `fresh`（預設）、`live`（帶入永豐持倉，僅 paper）或快照路徑 |
+| `--initial-balance` | demo、backtest、paper | `fresh` 帳戶的起始現金（預設 100000） |
+| `--speed`、`--preload-days` | demo、backtest | 時鐘速度、要載入幾天的 K 線 |
+| `--port`、`--host` | 全部 | 監聽位置；只接受 loopback 位址 |
+
+每個選項同時也是一個 `AX_` 變數（`--start-date` 就是 `AX_START_DATE`），`arenaxd --help` 會列出全部。
+設定不適用於該 backend，或組合沒有意義時，arenaxd 會在啟動前停下並說明原因。
 
 執行期間，`http://127.0.0.1:<port>/docs` 提供每個 API 端點的說明，並可直接呼叫：
 
 ![ArenaX 的 API 頁面](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/arenax_api_docs.png)
 
-backend 的其他設定見[設定與路徑](config.md#arenax-server-settings)中的 `AX_*` 鍵。
+每個設定、各 backend 的預設值和常用組合見[設定與路徑](config.md#arenax-server-settings)。
 
 ## `cjtrade` {#cjtrade}
 
@@ -77,8 +82,7 @@ backend 的其他設定見[設定與路徑](config.md#arenax-server-settings)中
 | `--start` | 必填 | 第一天，`YYYY-MM-DD` |
 | `--end` | 明天 | 結束日（不含當天） |
 | `--interval` | `1m,5m,1h,1d` | K 棒週期 |
-| `--data` | `finmind,yfinance` | 依序使用的來源；`sinopac` 需要帳戶 |
-| `--price-db` | 共用的價格快取 | 要補齊的檔案 |
+| `--data` | `cache,finmind,yfinance` | 寫法同 arenaxd：先寫要補齊的快取檔（`cache` 或 `cache:PATH`），再寫要從哪裡下載；`sinopac` 需要帳戶 |
 
 ## `insight` {#insight}
 

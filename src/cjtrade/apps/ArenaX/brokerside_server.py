@@ -34,11 +34,17 @@ from cjtrade.pkgs.logger import kv
 from cjtrade.pkgs.logger import one_line
 from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.marketdata import MarketData
-from cjtrade.pkgs.marketdata import from_names
+from cjtrade.pkgs.marketdata import build
+from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata.base import to_window
-from cjtrade.pkgs.marketdata.factory import parse_names
+from cjtrade.apps.ArenaX.base_backend import ReplayDataError
+from cjtrade.apps.ArenaX.settings import REPLAY
+from cjtrade.apps.ArenaX.settings import resolve
+from cjtrade.apps.ArenaX.settings import Settings
+from cjtrade.apps.ArenaX.settings import from_argv
+from cjtrade.apps.ArenaX.settings import SettingsError
+from cjtrade.apps.ArenaX.settings import SIMULATED
 from apiflask import APIFlask
-from dotenv import load_dotenv
 from flask import g
 from flask import jsonify
 from flask import request
@@ -47,7 +53,6 @@ from werkzeug.serving import make_server
 # from cjtrade.apps.ArenaX.arenax_account_client import *
 
 external_config = {}
-internal_config = {}
 
 # Substrings that mark a config value as a secret. Matched, not listed exactly,
 # so a key added later (another "*_api_key", a "token") is covered by default
@@ -83,16 +88,6 @@ class _WerkzeugAccessFilter(logging.Filter):
         return True
 
 
-def prepare_price_db(price_db_path: Optional[str]):
-    if not price_db_path:
-        return
-    # Placeholder for future price DB initialization
-    return
-
-def regular_sort_price_db(price_db_path: Optional[str]):
-    # Placeholder for scheduled maintenance
-    return
-
 # Statuses an order cannot leave. Used by GET /api/v1/orders?open_only=true.
 # Spelled out as values because that is what Trade.status carries over the wire.
 _FINISHED_ORDER_STATUSES = frozenset((
@@ -100,17 +95,6 @@ _FINISHED_ORDER_STATUSES = frozenset((
     OrderStatus.CANCELLED.value,
     OrderStatus.REJECTED.value,
 ))
-
-# Where each backend reads prices from unless told otherwise (--data or
-# AX_DATA_SOURCES). Tried in order. backtest keeps Sinopac first, which is
-# what it always did; naming only sources that need no account (finmind,
-# yfinance) lets it run without logging in to Sinopac at all.
-DEFAULT_DATA_SOURCES = {
-    "demo": "yfinance",
-    "backtest": "sinopac,yfinance",
-    "paper": "sinopac",
-    "real": "sinopac",
-}
 
 BROKER_KBAR_DATA_AVAILABILITY = {
     "sinopac": { "start": "2020-03-20", "end": "3000-12-31" },
@@ -126,12 +110,6 @@ def load_cjconf():
     for key in ('USERNAME', 'LLM_API_KEY', 'LLM_MODEL', 'GEMINI_API_KEY', 'NEWSAPI_API_KEY'):
         if os.environ.get(key):
             external_config[key.lower()] = os.environ[key]
-
-# CJSYS is for CJTrade System itself
-def _flag(value) -> bool:
-    """A y/yes/true/1 config value as a bool; anything else, or unset, is False."""
-    return str(value or "").strip().lower() in ("y", "yes", "true", "1")
-
 
 def _require_loopback(host: str) -> None:
     """Refuse to bind anywhere but this machine.
@@ -154,60 +132,6 @@ def _require_loopback(host: str) -> None:
                      f"(ssh -L 8801:127.0.0.1:8801 <host>) to reach it remotely.")
 
 
-def load_cjsys(backend_str: str = "demo"):
-    # Choose config file based on backend type
-    config_filename = f"{backend_str}.cjsys"
-    file_to_load = Path(__file__).parent / "configs" / config_filename
-
-    if not file_to_load.exists():
-        # Fallback to default if specific backend config doesn't exist
-        log.warning(f"Config file {config_filename} not found, using default")
-        file_to_load = Path(__file__).parent / "configs" / "demo.cjsys"
-
-    log.info(f"Loading config file {file_to_load}")
-
-    load_dotenv(file_to_load, override=False)
-    # Only keys something reads. AX_LAUNCH_MODE, AX_REAL_ACCOUNT_BROKER_TYPE,
-    # AX_AUTO_TIME_PROGRESS and AX_AUTO_START_BACKEND were listed here and
-    # read by nothing: --backend chooses the mode, and the broker is Sinopac.
-    keys = ['AX_BACKTEST_DURATION_DAYS', 'AX_BACKTEST_PLAYBACK_SPEED', 'AX_INITIAL_BALANCE',
-            'AX_HOST_ADDRESS', 'AX_HOST_PORT', 'AX_STATE_FILE', 'AX_SKIP_NON_TRADING_HOURS', 'AX_SKIP_DATA_PRELOAD',
-            'AX_COMMISSION_DISCOUNT', 'AX_SLIPPAGE_MODEL', 'AX_SLIPPAGE_PCT',
-            'AX_DATA_SOURCES', 'AX_PRICE_DB_PATH']
-    for key in keys:
-        if os.environ.get(key):
-            log.info(f"  {key}={os.environ[key]}")
-            # Remove 'AX_' prefix and store with snake_case
-            config_key = key[3:].lower()  # Strip 'AX_' and convert to lowercase
-            internal_config[config_key] = os.environ[key]
-
-    # Type conversions for specific keys
-    if 'backtest_playback_speed' in internal_config:
-        internal_config['playback_speed'] = float(internal_config['backtest_playback_speed'])
-    else:
-        internal_config['playback_speed'] = float(internal_config.get('playback_speed', 1.0))
-
-    if 'backtest_duration_days' in internal_config:
-        internal_config['backtest_duration_days'] = int(internal_config['backtest_duration_days'])
-    else:
-        internal_config['backtest_duration_days'] = int(internal_config.get('backtest_duration_days', 365))
-
-    # When enabled, the matching loop automatically jumps over non-trading hours
-    # (after 13:30 or weekends) to accelerate backtesting.
-    internal_config["skip_non_trading_hours"] = _flag(internal_config.get('skip_non_trading_hours'))
-    # A flag, not a string: "n" passed through as text was truthy, so
-    # AX_SKIP_DATA_PRELOAD = n switched the preload off.
-    internal_config["skip_data_preload"] = _flag(internal_config.get('skip_data_preload'))
-    # The starting cash of a fresh account. Unset keeps the backend default.
-    if internal_config.get('initial_balance'):
-        internal_config['initial_balance'] = float(internal_config['initial_balance'])
-
-    # For backward compatibility
-    internal_config['speed'] = internal_config['playback_speed']
-    internal_config['backtest_duration'] = internal_config['backtest_duration_days']
-    internal_config['num_days_preload'] = internal_config['backtest_duration_days']
-
-
 # Provide an interface for apps to:
 #   start / stop
 #   adjust market time / playback speed
@@ -221,78 +145,32 @@ class ArenaX_BrokerSideServer:
 
     def __init__(
         self,
-        price_db_path: Optional[str] = None,
-        backend_str: str = "demo",
+        settings: Optional[Settings] = None,
         backend: Optional[ArenaX_BackendBase] = None,
         host: str = "127.0.0.1",
         port: int = 8801,
         match_interval: float = 1.0,   # real seconds between matching sweeps
         market_data: Optional[MarketData] = None,
-        data_sources: Optional[str] = None,
     ):
         """
         Parameters
         ----------
+        settings : Settings, optional
+            Resolved by settings.resolve(); every value the backend is built
+            from. Defaults to the demo preset alone (no environment).
+        backend : ArenaX_BackendBase, optional
+            Use this backend instead of building one (tests).
         market_data : MarketData, optional
-            Where the simulated exchange reads prices from. Takes precedence
-            over `data_sources`.
-        data_sources : str, optional
-            Source names in order, e.g. ``"finmind,yfinance"``. Defaults to
-            the ``AX_DATA_SOURCES`` setting, then DEFAULT_DATA_SOURCES.
-            ``"offline"`` serves only what the price cache already holds.
-        price_db_path : str, optional
-            The price cache file. Defaults to the ``AX_PRICE_DB_PATH``
-            setting, then ``paths.price_db_path()``.
+            Use this as the downloading source, behind the first cache file
+            --data names (tests). Takes the place of --data's sources.
         """
-        price_db_path = price_db_path or internal_config.get('price_db_path') or None
+        self.settings = settings if settings is not None else (
+            Settings(backend="demo") if backend is not None else resolve("demo", env={}))
         if backend is not None:
             self.backend = backend
             self.real = getattr(backend, "real_account", None)
         else:
-            # Redacted, and through the logger rather than print(). This used
-            # to print external_config verbatim, so every start wrote the live
-            # Sinopac api_key, secret_key and CA password into the server log
-            # in plaintext. GET /api/v1/config was fixed to redact; the log was
-            # still handing the same values out.
-            log.info("internal_config: %s", kv(_redact_secrets(internal_config)))
-            log.info("external_config: %s", kv(_redact_secrets(external_config)))
-            cost_model = CostModel(
-                commission_discount=float(internal_config.get('commission_discount', 1.0)),
-                slippage_model=internal_config.get('slippage_model', 'none'),
-                slippage_pct=float(internal_config.get('slippage_pct', 0.0005)),
-            )
-            if backend_str not in DEFAULT_DATA_SOURCES:
-                raise ValueError(f"Unsupported backend_str: {backend_str}")
-            sources = parse_names(data_sources or internal_config.get('data_sources')
-                                  or DEFAULT_DATA_SOURCES[backend_str])
-            # Sinopac is logged in to only when something needs it: the
-            # account itself (paper and real trade on it) or its prices.
-            needs_account = backend_str in ("paper", "real")
-            needs_sinopac_data = market_data is None and "sinopac" in sources
-            if backend_str == "real" and not os.environ.get(
-                    "I_UNDERSTAND_REAL_TRADING_RISKS", "n").lower() in ("y", "yes", "true", "1"):
-                raise ValueError("Real trading backend is currently disabled for safety reasons. Please enable it by setting the environment variable I_UNDERSTAND_REAL_TRADING_RISKS=y")
-            self.real = (AccountClient(broker_type=BrokerType.SINOPAC, **external_config)
-                         if needs_account or needs_sinopac_data else None)
-            if needs_sinopac_data:
-                self.real.connect()
-            if market_data is None:
-                # No cache here: the backend puts its own in front.
-                market_data = from_names(sources, sinopac=self.real, cache=False,
-                                         cache_path=price_db_path)
-            log.info("market data: %s", market_data.name)
-            log.info("price cache: %s", price_db_path or paths.price_db_path())
-            config = {k: v for k, v in internal_config.items() if k != 'price_db_path'}
-            common = dict(cost_model=cost_model, market_data=market_data,
-                          price_db_path=price_db_path, **config)
-            if backend_str == "backtest":
-                self.backend = ArenaX_Backend_Historical(real_account=self.real, **common)
-            elif backend_str == "paper":
-                self.backend = ArenaX_Backend_PaperTrade(real_account=self.real, **common)
-            elif backend_str == "demo":
-                self.backend = ArenaX_Backend_None(**common)
-            else:
-                self.backend = ArenaX_Backend_RealTrade(real_account=self.real, **common)
+            self.backend, self.real = self._build_backend(self.settings, market_data)
         self.host = host
         self.port = port
         self._match_interval = match_interval
@@ -304,7 +182,7 @@ class ArenaX_BrokerSideServer:
         self._valid_api_keys = set()            # Placeholder for API key management
         self._valid_api_keys.add('testkey123')  # hardcoded API key for testing
         self._data_readiness = DataReadiness.NONE
-        self._backend_str = backend_str  # stored to skip keepalive in backtest mode
+        self._backend_str = self.settings.backend  # stored to skip keepalive in backtest mode
         # Guards every touch of self.backend, taken by the request threads and
         # by the matching loop. Re-entrant because the backend calls itself:
         # place_order -> _is_within_trading_limit -> list_trades ->
@@ -313,10 +191,61 @@ class ArenaX_BrokerSideServer:
 
         # When enabled, the matching loop automatically jumps over non-trading hours
         # (after 13:30 or weekends) to accelerate backtesting.
-        self._skip_non_trading_hours = internal_config.get('skip_non_trading_hours', False)
-
-        prepare_price_db(price_db_path)
+        self._skip_non_trading_hours = bool(self.settings.get("skip_non_trading_hours", False))
         self._app = self._create_app()
+
+    @staticmethod
+    def _build_backend(settings: Settings, market_data: Optional[MarketData] = None):
+        """The backend `settings` describe, and the Sinopac account it uses (or None).
+
+        Only the settings that apply to the backend are passed; settings.py has
+        already refused the rest, so nothing is accepted and then ignored.
+        """
+        b = settings.backend
+        log.info("settings: %s", kv(settings.public()["settings"]))
+        log.info("credentials: %s", kv(_redact_secrets(external_config)))
+        if b == "real" and os.environ.get("I_UNDERSTAND_REAL_TRADING_RISKS", "n").lower() not in (
+                "y", "yes", "true", "1"):
+            raise ValueError("Real trading backend is currently disabled for safety reasons. "
+                             "Please enable it by setting the environment variable "
+                             "I_UNDERSTAND_REAL_TRADING_RISKS=y")
+        names = [n.split(":")[0] for n in settings.data.split(",")]
+        # Sinopac is logged in to only when something needs it: the account
+        # itself (paper and real trade on it, live seeds from it) or its prices.
+        needs_account = b in ("paper", "real") or settings.account_start == "live"
+        needs_sinopac_data = market_data is None and "sinopac" in names
+        real = (AccountClient(broker_type=BrokerType.SINOPAC, **external_config)
+                if needs_account or needs_sinopac_data else None)
+        if needs_sinopac_data:
+            real.connect()
+        if market_data is None:
+            stack = build(settings.data, sinopac=real)
+        else:
+            first_cache = next((e[len("cache:"):] for e in settings.data.split(",")
+                                if e.startswith("cache:")), None)
+            stack = DataStack.around(market_data, first_cache)
+        log.info("market data: %s%s", stack.spec, "" if stack.caches else " (no cache)")
+
+        kwargs = dict(data=stack, real_account=real)
+        if b in SIMULATED:
+            kwargs.update(
+                account_start=settings.account_start,
+                initial_balance=settings.initial_balance,
+                cost_model=CostModel(
+                    commission_discount=settings.get("commission_discount", 1.0),
+                    slippage_model=settings.get("slippage_model", "none"),
+                    slippage_pct=settings.get("slippage_pct", 0.0005)))
+        if b in REPLAY:
+            kwargs.update(playback_speed=settings.get("speed", 1.0),
+                          num_days_preload=settings.get("preload_days", 3),
+                          skip_data_preload=settings.get("skip_data_preload", False))
+        if b == "backtest":
+            return ArenaX_Backend_Historical(start_date=settings.start_date, **kwargs), real
+        if b == "demo":
+            return ArenaX_Backend_None(**kwargs), real
+        if b == "paper":
+            return ArenaX_Backend_PaperTrade(**kwargs), real
+        return ArenaX_Backend_RealTrade(**kwargs), real
 
 ################################ HTTP Interface ##################################
 
@@ -609,8 +538,8 @@ class ArenaX_BrokerSideServer:
             all the admin shell ever displayed them for.
             """
             return jsonify({
-                "internal_config": _redact_secrets(internal_config),
-                "external_config": _redact_secrets(external_config),
+                **self.settings.public(),
+                "credentials": _redact_secrets(external_config),
             })
 
         @app.post("/api/v1/session")
@@ -1167,30 +1096,17 @@ def main():
     if _legacy:
         log.warning(_legacy)
 
-    parser = argparse.ArgumentParser(description="Run the ArenaX BrokerSide Server.")
-    parser.add_argument("--host", type=str, default=None, help="Loopback address to bind (CLI > config file > 127.0.0.1); anything else is refused.")
-    parser.add_argument("--port", type=int, default=None, help="Port to bind the server (CLI override > config file > default 8801).")
-    parser.add_argument("--backend", type=str, choices=["backtest", "paper", "demo", "real"], default="demo", help="Backend type to use.")
-    parser.add_argument("--data", type=str, default=None,
-                        help="Price sources in order, e.g. 'finmind,yfinance' "
-                             "(sinopac, finmind, yfinance, cache, offline). "
-                             "CLI > AX_DATA_SOURCES > the backend's default.")
-    parser.add_argument("--price-db", type=str, default=None,
-                        help="Price cache file (SQLite). CLI > AX_PRICE_DB_PATH > "
-                             "the default cache file.")
-    args = parser.parse_args()
-
     load_cjconf()
-    load_cjsys(backend_str=args.backend)
-
-    # Priority: CLI option > config file > hardcoded default
-    host = args.host or internal_config.get('host_address', '127.0.0.1')
-    _require_loopback(host)
-    port = args.port or int(internal_config.get('host_port', 8801))
-
-    server = ArenaX_BrokerSideServer(host=host, port=port, backend_str=args.backend,
-                                     data_sources=args.data, price_db_path=args.price_db)
-    log.info("starting on %s:%s, backend=%s", host, port, args.backend)
+    try:
+        settings = from_argv()
+        _require_loopback(settings.host)
+        server = ArenaX_BrokerSideServer(settings=settings, host=settings.host,
+                                         port=settings.port)
+    except (ValueError, ReplayDataError) as e:   # SettingsError and DataSpecError are ValueErrors
+        log.error("%s", e)
+        raise SystemExit(2)
+    host, port = settings.host, settings.port
+    log.info("starting on %s:%s, backend=%s", host, port, settings.backend)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

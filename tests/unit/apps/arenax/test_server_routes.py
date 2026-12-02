@@ -11,7 +11,10 @@ from cjtrade.apps.ArenaX import brokerside_server as bss
 from cjtrade.apps.ArenaX.backtest_backend import ArenaX_Backend_Historical
 from cjtrade.apps.ArenaX.brokerside_server import ArenaX_BrokerSideServer
 from cjtrade.apps.ArenaX.brokerside_server import DataReadiness
+from cjtrade.apps.ArenaX.settings import resolve
+from cjtrade.apps.ArenaX.settings import SettingsError
 from cjtrade.pkgs.marketdata import Capabilities
+from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata import MarketData
 from cjtrade.pkgs.marketdata.base import in_window
 from cjtrade.pkgs.marketdata.base import to_window
@@ -85,9 +88,8 @@ def _server(backend, running=True):
 @pytest.fixture
 def backend(tmp_path):
     b = ArenaX_Backend_Historical(
-        market_data=_Source(), backtest_start_date=MON, initial_balance=100_000.0,
-        price_db_path=str(tmp_path / "price.db"), state_dir=str(tmp_path / "states"),
-        num_days_preload=3)
+        data=DataStack.around(_Source(), str(tmp_path / "price.db")), start_date=MON,
+        initial_balance=100_000.0, state_dir=str(tmp_path / "states"), num_days_preload=3)
     assert b.login()
     b.market.set_market_time(at(9, 30))
     return b
@@ -185,7 +187,7 @@ class TestConfigRoute:
     def test_secrets_in_the_config_are_withheld(self, client, monkeypatch):
         monkeypatch.setitem(bss.external_config, "api_key", "live-key")
         body = client.get("/api/v1/config").get_json()
-        assert body["external_config"]["api_key"] == "<redacted>"
+        assert body["credentials"]["api_key"] == "<redacted>"
         assert "live-key" not in str(body)
 
 
@@ -514,16 +516,14 @@ class TestMatchingLoop:
 
 
 class TestServerConstruction:
-    def test_an_unknown_backend_name_is_refused(self, tmp_path):
-        with pytest.raises(ValueError, match="Unsupported backend_str"):
-            ArenaX_BrokerSideServer(backend_str="nope", market_data=_Source(),
-                                    price_db_path=str(tmp_path / "p.db"))
+    def test_an_unknown_backend_name_is_refused(self):
+        with pytest.raises(SettingsError, match="--backend='nope'"):
+            resolve("nope", env={})
 
     def test_the_real_backend_needs_an_explicit_risk_acknowledgement(self, tmp_path, monkeypatch):
         monkeypatch.delenv("I_UNDERSTAND_REAL_TRADING_RISKS", raising=False)
         with pytest.raises(ValueError, match="I_UNDERSTAND_REAL_TRADING_RISKS"):
-            ArenaX_BrokerSideServer(backend_str="real", market_data=_Source(),
-                                    price_db_path=str(tmp_path / "p.db"))
+            ArenaX_BrokerSideServer(settings=resolve("real", env={}), market_data=_Source())
 
     def test_a_given_backend_is_used_as_is(self, backend):
         srv = ArenaX_BrokerSideServer(backend=backend, port=0)
@@ -541,16 +541,6 @@ class TestRequireLoopback:
     def test_anything_else_is_refused(self, host):
         with pytest.raises(SystemExit, match="refusing to listen"):
             bss._require_loopback(host)
-
-
-class TestFlag:
-    @pytest.mark.parametrize("value", ["y", "YES", " true ", "1"])
-    def test_truthy_spellings(self, value):
-        assert bss._flag(value) is True
-
-    @pytest.mark.parametrize("value", ["n", "no", "0", "", None, "maybe"])
-    def test_everything_else_is_false(self, value):
-        assert bss._flag(value) is False
 
 
 class TestWerkzeugAccessFilter:

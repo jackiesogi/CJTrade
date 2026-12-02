@@ -15,6 +15,9 @@ in order; the **first** value found wins:
 4. `*.cjconf` files in the user config directory (see [Paths](#paths)),
 5. the defaults shipped with CJTrade (`*.cjsys` files).
 
+For arenaxd, a command-line option beats all of these; see
+[ArenaX server settings](#arenax-server-settings).
+
 An exported variable therefore overrides any file, and a project file
 overrides one in the user config directory.
 
@@ -70,21 +73,54 @@ arguments: `AccountClient(BrokerType.FUBON, **fubon_config())`.
 
 ## ArenaX server settings (`AX_*`) {#arenax-server-settings}
 
-Per-backend defaults live in `src/cjtrade/apps/ArenaX/configs/<backend>.cjsys`;
-set the variable to override.
+Every arenaxd setting is an option and an `AX_` variable with the same name
+and the same text: `--start-date=2025-04-14` is `AX_START_DATE=2025-04-14`.
+First hit wins: the command line, the environment (which includes `AX_`
+keys in `.env` and `*.cjconf` files), the backend's preset
+`src/cjtrade/apps/ArenaX/configs/<backend>.cjsys`, the built-in default.
 
-| Variable | Default (demo) | Meaning |
-|---|---|---|
-| `AX_HOST_PORT` | 8801 | port (backtest 8802, paper 8803, real 8888) |
-| `AX_DATA_SOURCES` | `yfinance` | price sources, as `--data` |
-| `AX_PRICE_DB_PATH` | shared cache | price file, as `--price-db` |
-| `AX_INITIAL_BALANCE` | 100000 | starting cash of a fresh account |
-| `AX_STATE_FILE` | | account snapshot to resume from instead of a fresh account |
-| `AX_BACKTEST_DURATION_DAYS` | 11 (backtest 300) | days of prices to load from the start date |
-| `AX_BACKTEST_PLAYBACK_SPEED` | 120 | market seconds per real second |
-| `AX_SKIP_NON_TRADING_HOURS` | `y` | jump over nights and weekends |
-| `AX_COMMISSION_DISCOUNT` | 1.0 | commission multiplier; 0.6 is a 六折 discount |
-| `AX_SLIPPAGE_MODEL`, `AX_SLIPPAGE_PCT` | `none`, 0.0005 | slippage model and size (not yet applied to ArenaX fills) |
+| Option | Variable | Backends | demo / backtest / paper / real preset | Meaning |
+|---|---|---|---|---|
+| `--host` | `AX_HOST` | all | `127.0.0.1` | loopback address to bind |
+| `--port` | `AX_PORT` | all | 8801 / 8802 / 8803 / 8888 | port to listen on |
+| `--data` | `AX_DATA` | all | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | where prices come from, in order |
+| `--start-date` | `AX_START_DATE` | backtest | random day with bars | first day of the replay |
+| `--speed` | `AX_SPEED` | demo, backtest | 120 / 30000 | simulated seconds per real second |
+| `--preload-days` | `AX_PRELOAD_DAYS` | demo, backtest | 11 / 300 | days of bars loaded from the start |
+| `--skip-non-trading-hours` | `AX_SKIP_NON_TRADING_HOURS` | demo, backtest | `y` | jump over nights and weekends |
+| `--skip-data-preload` | `AX_SKIP_DATA_PRELOAD` | demo, backtest | `n` | load bars when first asked for |
+| `--account-start` | `AX_ACCOUNT_START` | demo, backtest, paper | `fresh` | `fresh`, `live` (paper only) or a snapshot path |
+| `--initial-balance` | `AX_INITIAL_BALANCE` | demo, backtest, paper | 100000 | cash of a `fresh` account |
+| `--commission-discount` | `AX_COMMISSION_DISCOUNT` | demo, backtest, paper | 1.0 | commission multiplier; 0.6 is a 六折 discount |
+| `--slippage-model` | `AX_SLIPPAGE_MODEL` | demo, backtest, paper | `none` | `none`, `fixed_pct`, `fixed_tick` (not yet applied to ArenaX fills) |
+| `--slippage-pct` | `AX_SLIPPAGE_PCT` | demo, backtest, paper | | per-side slippage, `fixed_pct` only |
+
+`--data` entries: `sinopac`, `finmind`, `yfinance` download; `cache` is the
+default price cache file and `cache:PATH` another one; `offline` is nothing
+and only allowed last. Each entry covers everything to its right, so
+`cache:exp.db` reads only that file and `cache:a.db,cache:b.db,yfinance`
+reads a.db, then b.db, then yfinance, keeping what it downloads in both.
+
+Common combinations:
+
+| Command | Use it to |
+|---|---|
+| `arenaxd` | try ArenaX with no account: a recent day from yfinance |
+| `arenaxd --backend=backtest --start-date=2025-04-14` | backtest a chosen period, caching what it downloads |
+| `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | rerun an experiment on a file filled by `preload-prices`, offline |
+| `arenaxd --backend=backtest --account-start=<snapshot> --start-date=...` | backtest in stages, or continue a run |
+| `arenaxd --backend=paper` | paper trade on live quotes with play money |
+| `arenaxd --backend=paper --account-start=live` | try a strategy on your real holdings, no real orders |
+| `arenaxd --backend=paper --account-start=<snapshot>` | continue an earlier paper session |
+| `arenaxd --backend=real` | trade for real (needs `I_UNDERSTAND_REAL_TRADING_RISKS=y`) |
+
+A setting that does not apply to the backend, a combination that cannot
+mean anything (`--account-start=live` on a replay, `--initial-balance` with
+a snapshot, paper without `sinopac`), an unknown `AX_` variable, and a
+replay with no bars to replay all stop arenaxd before it starts, with every
+problem listed and where each value came from. The
+[ArenaX README](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/ArenaX/README.md#modes)
+has the full list.
 
 ## FinHub settings (`FINHUB_*`)
 

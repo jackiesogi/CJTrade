@@ -115,7 +115,7 @@ env      直接設定的環境變數                    最高
 2 ./.env
 3 ./**/*.cjconf      ← 這一層內部的順序是「未定義」的
 4 <user config>/*.cjconf
-5 套件內建 *.cjsys   ← 最低（load_cjsys 在 load_cjconf 之後跑）
+5 套件內建 *.cjsys   ← 最低（arenaxd 的 settings.py 在環境變數之後才讀；arenaxd 參數則高於 1）
 ```
 
 第 3 層的問題：`load_supported_config_files()` 對 CWD 用 `p.rglob(pattern)`，而

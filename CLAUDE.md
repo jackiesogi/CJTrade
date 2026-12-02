@@ -36,9 +36,9 @@ ArenaX has four backends (`--backend=`):
 
 > A Sinopac price source **logs in to the real Sinopac account**. It never
 > places orders (only `real_backend.py` overrides `place_order`), but it burns
-> API quota. Choose sources with `--data` / `AX_DATA_SOURCES`:
-> `--data=finmind,yfinance` needs no account, and `--data=offline
-> --price-db=FILE` reads only a file filled by `preload-prices`.
+> API quota. Choose sources with `--data` / `AX_DATA`:
+> `--data=cache,finmind,yfinance` needs no account, and `--data=cache:FILE`
+> reads only a file filled by `preload-prices`.
 
 ---
 
@@ -51,15 +51,15 @@ source .venv/bin/activate
 uv run pytest                            # unit + integration (arenax/, cjshell/ share an offline arenaxd on :8810; cjtrade/ starts its own)
 uv run pytest tests/unit/ -q              # ~1,400 tests, ~65s, no network
 uv run pytest tests/integration/arenax  # real HTTP against an offline arenaxd on :8810, recorded bars
-uv run pytest tests/integration/cjtrade  # engine end to end, offline (~45s, starts arenaxd :8802)
+uv run pytest tests/integration/cjtrade  # engine end to end, offline (~30s, starts arenaxd :8802)
 uv run arenaxd --backend=demo             # ArenaX broker-side server (demo :8801, backtest :8802)
 uv run cjshell --broker=arenax            # interactive shell (CJShell)
 uv run cjtrade --broker=arenax --mode=backtest  # the trading app (engine + bots)
 uv run finhub                             # web UI on http://127.0.0.1:8000
 uv run backtest --symbol=2330             # one-shot vectorised backtest
-uv run preload-prices --price-db exp.db --symbols 2330 --start 2026-10-01
+uv run preload-prices --data=cache:exp.db,yfinance --symbols 2330 --start 2026-10-01
 uv run insight                            # diagnose the latest run
-uv run pytest tests/integration/cjshell   # every CJShell command on ArenaX (starts arenaxd :8801 if needed)
+uv run pytest tests/integration/cjshell   # every CJShell command on the offline arenaxd (:8810)
 CJ_CHECK_NO_SMOKE=1 uv run python scripts/check_readme_examples.py      # README examples
 uv run --group docs mkdocs build --strict -d /tmp/site                  # docs site
 ```
@@ -149,8 +149,7 @@ sources and the simulated clock for ArenaX's kbars route. Do not add a
 "current bar" method; a forming bar is not data. Ticks are the finest level
 (`aggregate.bars_from_ticks` makes 1m), and coarser bars come from 1m.
 `CJTRADE_OFFLINE=1` makes network sources raise `MarketDataUnavailable`;
-`arenaxd --data=offline --price-db=FILE` serves only a file filled by
-`preload-prices`.
+`arenaxd --data=cache:FILE` serves only a file filled by `preload-prices`.
 
 **No print(); log through `cjtrade.pkgs.logger`.** `log = get_logger("brokers.sinopac")`,
 named for the path below `pkgs/` (or below `apps/`; the trading engine is
@@ -205,9 +204,18 @@ env vars  >  ./.env  >  ./**/*.cjconf (depth, then alpha)  >  <user config dir>/
 ```
 
 `config_sources()` / `describe_sources()` tell you where a key came from.
-`*.cjconf` = secrets and user config. `*.cjsys` = app/server settings
-(dotenv format, `AX_*` for the ArenaX server). FinHub's settings are
-`FINHUB_*` env vars or `<config dir>/finhub.env`.
+`*.cjconf` = secrets and user config. `*.cjsys` = the four arenaxd presets
+(dotenv format, `AX_*` keys only). FinHub's settings are `FINHUB_*` env vars or
+`<config dir>/finhub.env`.
+
+**arenaxd settings** (`apps/ArenaX/settings.py`): one table, where every
+setting is an option and an `AX_` variable with the same name and parser
+(`--start-date` / `AX_START_DATE`). First hit wins: option > environment
+(.env / .cjconf land here) > `configs/<backend>.cjsys` > built-in default.
+A setting that does not apply to the backend, a meaningless combination, an
+unknown `AX_` name, or a replay with no bars stops arenaxd before it starts,
+listing every problem. Add a setting by adding a row to `SETTINGS`; never read
+`os.environ["AX_..."]` anywhere else.
 
 ---
 
@@ -217,7 +225,7 @@ env vars  >  ./.env  >  ./**/*.cjconf (depth, then alpha)  >  <user config dir>/
 |---|---|---|
 | `tests/unit/` | pure, no network, no disk | nothing |
 | `tests/integration/arenax/` | real HTTP against ArenaX | port 8810 free; starts its own offline `arenaxd` on recorded bars |
-| `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | starts `arenaxd` :8801 if absent; `--cjshell-broker=sinopac` places real orders |
+| `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | the same offline `arenaxd` on :8810; `--cjshell-broker=sinopac` places real orders |
 | `tests/integration/cjtrade/` | `arenaxd` + `cjtrade` on 10 recorded days of 2357, fills compared exactly | ports 8802/5555/5556/8898 free (skips if not) |
 | `tests/manual/` | pytest tests a human runs with `--manual` | real Sinopac credentials or `arenaxd` on :8801; not in `testpaths` |
 
@@ -518,12 +526,12 @@ class BalanceCommand(CommandBase):
 - ArenaX fills every order in full at its limit price: no partial fills,
   `PriceType.MKT` is matched as a limit, and the slippage setting is never
   applied.
-- `AX_INITIAL_BALANCE` sets ArenaX's starting cash for a fresh account
-  (no `AX_STATE_FILE`); FinHub sets it from the run's fund. The engine's
-  `--fund` cannot change the server's balance, and only warns when they
-  differ. Otherwise you get `DEFAULT_INITIAL_BALANCE = 100_000.0`.
-- `seed_from_live` is never passed by any caller, so paper/real do **not**
-  seed from the real account despite what the scripts' comments claim.
+- `--initial-balance` (`AX_INITIAL_BALANCE`) sets ArenaX's starting cash for
+  a `--account-start=fresh` account; FinHub passes it from the run's fund. The
+  engine's `--fund` cannot change the server's balance, and only warns when
+  they differ. Otherwise you get `DEFAULT_INITIAL_BALANCE = 100_000.0`.
+- `--account-start=live` (paper only) seeds the simulated account from the
+  Sinopac balance and positions once, at login; nothing re-syncs it later.
 - Integration tests run against a random simulated start date. An order
   priced off a fixed number can fill or not depending on where the clock
   lands; price it from the market (`unlikely_fill_buy_price` and friends).

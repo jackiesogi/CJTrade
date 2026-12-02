@@ -35,7 +35,7 @@ class FakeMiddleware:
         self.origin = kw
 
     def get_config(self):
-        return {"internal_config": {"backtest_duration_days": self.days}}
+        return {"settings": {"preload_days": {"value": self.days, "from": "--preload-days"}}}
 
 
 class FakeTime:
@@ -94,7 +94,7 @@ class TestAssertServerDataCovers:
         with pytest.raises(RuntimeError) as err:
             engine._assert_server_data_covers(FakeMiddleware(days=1), stamps)
         assert "--days=1 or lower" in str(err.value)
-        assert "AX_BACKTEST_DURATION_DAYS=2" in str(err.value)
+        assert "--preload-days=2" in str(err.value)
 
 
 class TestReplayClockForServer:

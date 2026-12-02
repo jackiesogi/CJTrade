@@ -94,50 +94,94 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 
 入口：`cjtrade.apps.ArenaX.brokerside_server:main`。本機 HTTP 伺服器，提供行情、撮合、帳戶。Swagger UI 在 `/docs`，OpenAPI 在 `/openapi.json`。
 
-### 選項
+### 選項與 `AX_*` 設定（`src/cjtrade/apps/ArenaX/settings.py`）
 
-| 選項 | 預設 | 說明 |
+所有設定都定義在 `settings.py` 的一張表裡：每個設定同時是一個參數和一個 `AX_` 變數，名稱相同、用同一個 parser（`--start-date` 就是 `AX_START_DATE`）。依序取值，先找到的為準：
+
+1. 命令列參數
+2. 環境變數（`load_cjconf()` 會把 `.env`、`*.cjconf` 載入環境，所以裡面的 `AX_` key 也算這一層）
+3. 該 backend 的預設檔 `configs/<backend>.cjsys`
+4. 內建預設值
+
+| 參數 / 變數 | 適用 | demo / backtest / paper / real 預設 | 說明 |
+|---|---|---|---|
+| `--backend` | | `demo` | 選 backend，同時決定讀哪個 `.cjsys` |
+| `--host` / `AX_HOST` | 全部 | `127.0.0.1` | 只接受 loopback，其他位址直接拒絕；遠端請用 `ssh -L 8801:127.0.0.1:8801 <host>` |
+| `--port` / `AX_PORT` | 全部 | 8801 / 8802 / 8803 / 8888 | |
+| `--data` / `AX_DATA` | 全部 | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | 價格依序從哪裡來，寫法見下 |
+| `--start-date` / `AX_START_DATE` | backtest | 隨機挑有資料的一天 | 回放第一天；週末會往後移到週一 |
+| `--speed` / `AX_SPEED` | demo、backtest | 120 / 30000 | 每實際一秒前進的模擬秒數 |
+| `--preload-days` / `AX_PRELOAD_DAYS` | demo、backtest | 11 / 300 | 從起點起載入幾天的 K 線 |
+| `--skip-non-trading-hours` / `AX_SKIP_NON_TRADING_HOURS` | demo、backtest | `y` | 跳過盤後與週末；只接受 `y`/`n`（`yes`/`true`/`1`、`no`/`false`/`0`） |
+| `--skip-data-preload` / `AX_SKIP_DATA_PRELOAD` | demo、backtest | `n` | 第一次被要求時才載入 K 線 |
+| `--account-start` / `AX_ACCOUNT_START` | demo、backtest、paper | `fresh` | `fresh`、`live`（僅 paper，登入時讀一次永豐餘額與持倉）或快照路徑 |
+| `--initial-balance` / `AX_INITIAL_BALANCE` | demo、backtest、paper | 100000 | `fresh` 帳戶的起始現金；FinHub 帶該 run 的 fund |
+| `--commission-discount` / `AX_COMMISSION_DISCOUNT` | demo、backtest、paper | 1.0 | 手續費乘數，最低 NT$20 |
+| `--slippage-model` / `AX_SLIPPAGE_MODEL` | demo、backtest、paper | `none` | `none`、`fixed_pct`、`fixed_tick`（尚未套用到 ArenaX 成交） |
+| `--slippage-pct` / `AX_SLIPPAGE_PCT` | demo、backtest、paper | | 只用於 `fixed_pct` |
+
+只有 `--data` 裡有 `sinopac`、backend 是 paper/real，或 `--account-start=live` 時才會登入永豐。客戶端用 `ARENAX_HOST` / `ARENAX_PORT` 找伺服器，arenaxd 本身不讀這兩個。舊名稱（`AX_HOST_ADDRESS`、`AX_HOST_PORT`、`AX_BACKTEST_PLAYBACK_SPEED`、`AX_BACKTEST_DURATION_DAYS`、`AX_DATA_SOURCES`、`AX_PRICE_DB_PATH`、`AX_STATE_FILE`）設定了會直接報錯並寫出新名稱。`GET /api/v1/config` 回傳每個設定的值和來源。
+
+### `--data` 寫法
+
+以逗號分隔，由左到右是「依序去哪裡找」：
+
+| 項目 | 意思 |
+|---|---|
+| `sinopac`、`finmind`、`yfinance` | 會下載資料的來源 |
+| `cache` | 預設價格快取檔（`<cache>/arenax_price.db`） |
+| `cache:PATH` | 另一個價格快取檔（`~` 會展開） |
+| `offline` | 沒有資料；只能放最後 |
+
+每一項包住它右邊剩下的部分：快取先讀自己的檔案，缺的時間窗才問右邊，問到的寫回檔案；來源失敗或回空才問右邊。
+
+| `--data` | 效果 |
+|---|---|
+| `cache,yfinance` | 先讀預設快取，缺的從 yfinance 補並寫回 |
+| `yfinance` | 每次都直接抓 yfinance，不存任何快取 |
+| `cache:exp.db` | 只讀 exp.db，等同 `cache:exp.db,offline` |
+| `cache:a.db,cache:b.db,yfinance` | 依序讀 a.db、b.db、yfinance；抓到的寫進 b.db 和 a.db |
+| `sinopac,cache:x.db` | 永豐優先；永豐失敗或沒資料才讀 x.db |
+| `offline` | 完全沒有資料 |
+
+回放（demo、backtest）啟動前會先檢查資料：有 `--start-date` 時那天必須有 1m K 棒；沒有時直接從快取檔裡有資料的日子隨機挑一天，快取檔沒有才用下載來源隨機試最多 30 天。找不到就以 exit code 2 結束並說明原因，不會帶著空市場啟動。
+
+### 組合與使用情境
+
+| # | 指令 | 用途 |
 |---|---|---|
-| `--backend {backtest,paper,demo,real}` | `demo` | 後端模式，決定載入哪個 `configs/<mode>.cjsys` |
-| `--host HOST` | cjsys 的 `AX_HOST_ADDRESS`，再退回 `127.0.0.1` | 只接受 loopback（`localhost` 或 loopback IP），其他位址直接拒絕並結束 |
-| `--port PORT` | cjsys 的 `AX_HOST_PORT`，再退回 8801 | |
-| `--data SOURCES` | `AX_DATA_SOURCES`，再退回該模式預設 | 價格來源，依序嘗試：`sinopac`、`finmind`、`yfinance`、`cache`、`offline` |
-| `--price-db FILE` | `AX_PRICE_DB_PATH`，再退回 `<cache>/arenax_price.db` | SQLite 價格快取 |
+| 1 | `arenaxd` | 不需要帳號：回放 yfinance 最近的一天 |
+| 2 | `arenaxd --backend=backtest --start-date=2025-04-14` | 回測指定期間，下載到的資料存進預設快取 |
+| 3 | `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | 用 `preload-prices` 建好的檔案離線重跑，結果可重現；CI 與整合測試用這組 |
+| 4 | `arenaxd --backend=backtest --account-start=<快照> --start-date=2025-05-01` | 分段回測（walk-forward），或接續中斷的那一段 |
+| 5 | `arenaxd --backend=paper` | 用模擬資金跟著即時報價練習（`--initial-balance` 指定資金） |
+| 6 | `arenaxd --backend=paper --account-start=live` | 用自己帳戶的真實持倉測策略，不會真的下單 |
+| 7 | `arenaxd --backend=paper --account-start=<快照>` | 接續之前的 paper session |
+| 8 | `I_UNDERSTAND_REAL_TRADING_RISKS=y arenaxd --backend=real` | 真實交易 |
 
-要從別台機器用，走 SSH：`ssh -L 8801:127.0.0.1:8801 <host>`。
+### 會被拒絕的設定
 
-### 模式
+arenaxd 啟動前檢查全部設定，一次列出所有問題，每一行都註明值來自哪裡（參數、環境變數或 `.cjsys`），以 exit code 2 結束：
 
-| 模式 | cjsys port | 預設 `--data` | 登入永豐? | 說明 |
-|---|---|---|---|---|
-| `demo` | 8801 | `yfinance` | 否 | 回測 11 天、120x，新手用 |
-| `backtest` | 8802 | `sinopac,yfinance` | 是（因為 sinopac 在來源裡） | 回測 300 天、30000x；`--data=finmind,yfinance` 就不需登入 |
-| `paper` | 8803 | `sinopac` | 是 | 即時行情模擬下單 |
-| `real` | 8888 | `sinopac` | 是 | 真實下單；需 `I_UNDERSTAND_REAL_TRADING_RISKS=y` |
+| 設定 | 原因 |
+|---|---|
+| demo 搭配 `--start-date` | demo 自己挑最近的一天；要指定日期用 backtest |
+| paper、real 搭配 `--speed`、`--preload-days`、`--skip-*` | 跑在真實時鐘上 |
+| real 搭配 `--account-start`、`--initial-balance`、成本設定 | 帳戶、現金與成本由永豐決定 |
+| demo、backtest 搭配 `--account-start=live` | 回放會把今天的持倉放到過去 |
+| `--initial-balance` 搭配 `live` 或快照 | 兩者都有自己的現金 |
+| `--slippage-pct` 但模型不是 `fixed_pct` | 沒有其他模型會用到 |
+| paper、real 的 `--data` 沒有 `sinopac` | 只有永豐提供即時報價 |
+| `offline` 不在最後、同一項出現兩次、不認得的名稱 | 清單沒有意義 |
+| 回放在 `--start-date` 或整個時間窗都沒有 1m K 棒 | 沒有東西可以回放 |
+| 不認得的 `AX_` 變數 | 通常是打錯字或舊名稱；訊息會寫出新名稱 |
 
-只有 `sinopac` 出現在來源裡，或模式是 paper/real 時才會登入永豐。
-
-### `AX_*` 設定（`src/cjtrade/apps/ArenaX/configs/*.cjsys`）
-
-先跑 `load_cjconf()`，再讀 `<mode>.cjsys`，同樣「先設定者勝」，所以環境變數會蓋過 cjsys。
-
-| Key | demo / backtest / paper / real | 說明 |
-|---|---|---|
-| `AX_BACKTEST_DURATION_DAYS` | 11 / 300 / — / — | 回測天數（程式預設 365） |
-| `AX_BACKTEST_PLAYBACK_SPEED` | 120 / 30000 / — / — | 播放倍速（程式預設 1.0） |
-| `AX_INITIAL_BALANCE` | 註解掉（全新帳戶 100000） | 全新帳戶的起始現金。FinHub 會設成該 run 的 fund。有 `AX_STATE_FILE` 時只覆寫報表用的 `initial_balance`，不改現金 |
-| `AX_HOST_ADDRESS` | 127.0.0.1 | 非 loopback 會被拒絕 |
-| `AX_HOST_PORT` | 8801 / 8802 / 8803 / 8888 | |
-| `AX_STATE_FILE` | 預設註解掉 | 要「接續」的帳戶快照；不設就是全新帳戶。每次執行都另存 `<data>/account_states/<uuid>.json` |
-| `AX_SKIP_NON_TRADING_HOURS` | y / y / n / n | 自動跳過盤後與週末 |
-| `AX_SKIP_DATA_PRELOAD` | n | 以 bool 解析（`y`/`yes`/`true`/`1` 為真） |
-| `AX_COMMISSION_DISCOUNT` | 註解（1.0） | 手續費折扣，最低 NT$20 |
-| `AX_SLIPPAGE_MODEL` | 註解（none） | `none`、`fixed_pct`、`fixed_tick` |
-| `AX_SLIPPAGE_PCT` | 註解（0.0005） | 只用於 `fixed_pct` |
-| `AX_DATA_SOURCES` | 未列在檔案中 | 同 `--data` |
-| `AX_PRICE_DB_PATH` | 未列在檔案中 | 同 `--price-db` |
-
-`AX_LAUNCH_MODE`、`AX_REAL_ACCOUNT_BROKER_TYPE`、`AX_AUTO_TIME_PROGRESS`、`AX_AUTO_START_BACKEND` 已從 cjsys 檔移除。
+```text
+$ uv run arenaxd --backend=demo --start-date=2025-04-14 --slippage-pct=0.1
+arenaxd cannot start:
+  - --start-date does not apply to --backend=demo: demo replays a recent day it picks itself; use --backend=backtest to choose the day
+  - --slippage-pct is only used by --slippage-model=fixed_pct, and the model is 'none'
+```
 
 證交稅寫死：股票 0.3%、ETF（代號 0 開頭）0.1%，只在賣出時收。
 
@@ -169,11 +213,11 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 ### 離線使用
 
 ```sh
-uv run preload-prices --price-db exp.db --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
-CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=offline --price-db=exp.db
+uv run preload-prices --data=cache:exp.db,sinopac --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
+CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-09-01
 ```
 
-`--data=offline` 只回快取已有的資料；`CJTRADE_OFFLINE=1` 額外保證任何網路來源都不會被呼叫。
+`--data=cache:exp.db` 只讀這個檔案；`CJTRADE_OFFLINE=1` 額外保證任何網路來源都不會被呼叫。
 
 ### 典型指令
 
@@ -389,7 +433,7 @@ uv run cjtrade --roster=/tmp/roster.json \
 | `--port N` | 8000 | 固定綁 `127.0.0.1`，沒有改 host 的選項 |
 | `--reload` | — | 程式碼變動時重啟（開發用） |
 
-開 <http://127.0.0.1:8000>，註冊帳號後登入。開新 run 時，FinHub 先看 ArenaX port（預設 8802）有沒有伺服器在跑：沒有就用 `python -m cjtrade.apps.ArenaX.brokerside_server --backend=<mode> --port=<port>` 起一個（帶 `AX_BACKTEST_PLAYBACK_SPEED`、`AX_BACKTEST_DURATION_DAYS=days+1`、`AX_INITIAL_BALANCE=fund`），有就直接沿用；再用 `python -m cjtrade.apps.CJTrade.main` 帶齊七個表單旗標（有自選策略時加 `--roster=`）起引擎，並設 `CJ_ENGINE_STATUS_PORT`、`ARENAX_PORT`、隨機產生的 `CJ_ENGINE_CONTROL_TOKEN`。run 的 mode 只能是 backtest、paper、demo。一次只能跑一個 run（ZMQ port 固定）。
+開 <http://127.0.0.1:8000>，註冊帳號後登入。開新 run 時，FinHub 先看 ArenaX port（預設 8802）有沒有伺服器在跑：沒有就用 `python -m cjtrade.apps.ArenaX.brokerside_server --backend=<mode> --port=<port>` 起一個（帶 `--initial-balance=fund`；backtest/demo 再加 `--speed`、`--preload-days=days+1`；backtest 有指定起始日時加 `--start-date`），有就直接沿用；再用 `python -m cjtrade.apps.CJTrade.main` 帶齊七個表單旗標（有自選策略時加 `--roster=`）起引擎，並設 `CJ_ENGINE_STATUS_PORT`、`ARENAX_PORT`、隨機產生的 `CJ_ENGINE_CONTROL_TOKEN`。run 的 mode 只能是 backtest、paper、demo。一次只能跑一個 run（ZMQ port 固定）。
 
 要從別台機器用：`ssh -L 8000:127.0.0.1:8000 <host>`。
 
@@ -411,7 +455,7 @@ uv run cjtrade --roster=/tmp/roster.json \
 ArenaX 子程序繼承 FinHub 的環境，所以 `AX_*` 可直接傳：
 
 ```sh
-AX_DATA_SOURCES=offline AX_PRICE_DB_PATH=exp.db uv run finhub
+AX_DATA=cache:exp.db uv run finhub
 ```
 
 ### 頁面與 API
@@ -463,11 +507,10 @@ uv run backtest --symbol 2330 --show-params --interval 1d
 | `--start` | 必填 | `YYYY-MM-DD` |
 | `--end` | 明天 | 不含當日（半開區間） |
 | `--interval` | `1m,5m,1h,1d` | 可選 `1m,5m,15m,30m,1h,1d` |
-| `--data` | `finmind,yfinance` | 含 `sinopac` 時會登入永豐；不接受 `offline`／只有 `cache` |
-| `--price-db` | `<cache>/arenax_price.db` | |
+| `--data` | `cache,finmind,yfinance` | 寫法同 arenaxd，但第一項必須是要補齊的快取檔（`cache` 或 `cache:PATH`），後面至少一個下載來源；含 `sinopac` 時會登入永豐 |
 
 ```sh
-uv run preload-prices --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01 --price-db exp.db
+uv run preload-prices --data=cache:exp.db,finmind,yfinance --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
 ```
 
 ## `insight`
@@ -589,7 +632,7 @@ uv run python scripts/check_readme_examples.py
 | `--months` | — | 加月表 |
 | `--days` | — | 列出每一天 |
 | `--min-bars` | 243（270 的 90%） | 1m 一天少於此算不足 |
-| `--db` | `AX_PRICE_DB_PATH`，再退回 `<cache>/arenax_price.db` | |
+| `--db` | `AX_DATA` 的第一個快取檔，再退回 `<cache>/arenax_price.db` | |
 
 ```sh
 uv run python scripts/price_db_report.py
@@ -603,7 +646,7 @@ uv run python scripts/price_db_report.py --db exp.db
 
 ### 測試
 
-`pyproject.toml` 設定 `testpaths = ["tests/unit", "tests/integration"]`、`addopts = "-v --tb=short"`。所有測試都是 pytest（原生 `assert`、fixture、`monkeypatch`），不再用 exit code 或印出結果來判斷。`tests/manual/` 不在 testpaths，且沒給 `--manual` 時全部 skip（需要真券商）。`tests/conftest.py` 依所在目錄自動加上 `unit`、`integration` 或 `manual` marker。`tests/integration/arenax` 與 `tests/integration/cjshell` 共用 `tests/integration/conftest.py` 的 `arenax_server`：在 8810 起 `arenaxd --backend=backtest --data=offline`，讀 repo 內 5 檔股票兩週的 1m 資料，時鐘設在 2025-04-14 09:00，測完關掉，不需網路，也不碰 8801；cjshell 逐一以子行程執行 CJShell 指令並要求 exit code 為 0；`tests/integration/cjtrade` 會自己起 arenaxd（8802，offline），用 repo 內 2357 的 10 天 1m 資料跑 `cjtrade`，逐筆比對成交，約 45 秒。
+`pyproject.toml` 設定 `testpaths = ["tests/unit", "tests/integration"]`、`addopts = "-v --tb=short"`。所有測試都是 pytest（原生 `assert`、fixture、`monkeypatch`），不再用 exit code 或印出結果來判斷。`tests/manual/` 不在 testpaths，且沒給 `--manual` 時全部 skip（需要真券商）。`tests/conftest.py` 依所在目錄自動加上 `unit`、`integration` 或 `manual` marker。`tests/integration/arenax` 與 `tests/integration/cjshell` 共用 `tests/integration/conftest.py` 的 `arenax_server`：把 repo 內 5 檔股票兩週的 1m 資料載入暫存價格檔，在 8810 起 `arenaxd --backend=backtest --data=cache:<檔案> --start-date=2025-04-14`，測完關掉，不需網路，也不碰 8801；cjshell 逐一以子行程執行 CJShell 指令並要求 exit code 為 0；`tests/integration/cjtrade` 會自己起 arenaxd（8802，offline），用 repo 內 2357 的 10 天 1m 資料跑 `cjtrade`，逐筆比對成交，約 30 秒。
 
 ```sh
 uv run pytest                                       # unit + integration
@@ -750,17 +793,17 @@ uv run backtest --symbol 2330 --duration 180
 ### 用網頁跑回測（FinHub）
 
 ```sh
-AX_DATA_SOURCES=finmind,yfinance uv run finhub
+AX_DATA=cache,finmind,yfinance uv run finhub
 ```
 
-開 <http://127.0.0.1:8000>，註冊、登入，在 Runs → New Run 開始。不設 `AX_DATA_SOURCES` 的話，FinHub 起的 backtest 伺服器會用預設的 `sinopac,yfinance`，需要永豐登入。
+開 <http://127.0.0.1:8000>，註冊、登入，在 Runs → New Run 開始。不設 `AX_DATA` 的話，FinHub 起的 backtest 伺服器會用預設的 `cache,sinopac,yfinance`，需要永豐登入。
 
 ### 離線實驗
 
 ```sh
-uv run preload-prices --price-db exp.db --symbols 2317 --start 2025-09-01 --end 2025-10-01
+uv run preload-prices --data=cache:exp.db,sinopac --symbols 2317 --start 2025-09-01 --end 2025-10-01
 uv run python scripts/price_db_report.py --db exp.db -s 2317
-CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=offline --price-db=exp.db &
+CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-09-01 &
 ```
 
 要完全和預設資料隔離，再加上 `CJTRADE_HOME=/tmp/cj-exp`。
@@ -848,7 +891,7 @@ SKIP=integration-cjshell-sinopac git commit -m "..."
 
 ## 仍待處理
 
-1. **FinHub 起的 backtest 伺服器預設要登入永豐。** 這是 `arenaxd --backend=backtest` 本身的預設資料來源（`sinopac,yfinance`），FinHub 與 `poc/backtest.sh` 沿用它。不想登入時設 `AX_DATA_SOURCES=finmind,yfinance`，或離線用 `AX_DATA_SOURCES=offline AX_PRICE_DB_PATH=<檔案>`。
+1. **FinHub 起的 backtest 伺服器預設要登入永豐。** 這是 `arenaxd --backend=backtest` 本身的預設資料來源（`sinopac,yfinance`），FinHub 與 `poc/backtest.sh` 沿用它。不想登入時設 `AX_DATA=cache,finmind,yfinance`，或離線用 `AX_DATA=cache:<檔案>`。
 2. **沿用已在跑的伺服器時，這次的 fund 與天數不會生效。** 伺服器的現金與預載範圍在它啟動時決定；FinHub 的 Runs 頁面顯示引擎實際拿到的餘額。要套用新的值，先停掉該伺服器。
 3. **FinHub 與 `mkdocs serve` 都預設 8000。** 同時開時，其中一個要換 port（`uv run finhub --port 8010`）。
 4. **CJEdit 的 `project_type` 欄位沒有作用；backend 選 `--` 時產生的檔案沒有建立 client。**
