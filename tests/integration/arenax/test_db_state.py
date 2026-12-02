@@ -14,7 +14,7 @@ class TestDbState:
 
     def test_placed_orders_persist_in_the_db(self, client):
         """Three placed orders must all appear in the local DB with matching symbols."""
-        symbols = ["0050", "0051", "0052"]
+        symbols = ["0050", "2317", "2454"]
         orders = []
         for sym in symbols:
             order = make_order(symbol=sym)

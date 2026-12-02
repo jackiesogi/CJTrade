@@ -112,7 +112,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
       - run: uv sync
-      # Starts arenaxd (demo backend, prices from yfinance) and stops it again.
+      # Starts an offline arenaxd on recorded bars (no network) and stops it again.
       - run: uv run pytest tests/integration/arenax -v --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
       - uses: actions/upload-artifact@v7
         if: always()

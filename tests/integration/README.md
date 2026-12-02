@@ -1,8 +1,12 @@
 # Integration tests
 
-- `arenax/`: real HTTP against an ArenaX server on `127.0.0.1:8801`. The
-  `arenax_server` fixture in `conftest.py` reuses one that is running, or
-  starts one (demo backend, prices from yfinance) and stops it afterwards.
+- `arenax/`: real HTTP against an ArenaX server. The `arenax_server` fixture
+  in `conftest.py` starts `arenaxd --backend=backtest --data=offline` on
+  8810, loads `arenax/fixtures/prices_1m.csv.gz` (Sinopac 1m bars for 0050,
+  2330, 2317, 2454 and 2412, 2025-04-07 .. 2025-04-18) into a temp price file
+  and sets the clock to 2025-04-14 09:00. No network, same prices every run;
+  a server you run yourself on 8801 is left alone. The real yfinance path is
+  checked by hand with `pytest tests/manual --manual`.
 - `cjshell/`: runs every CJShell command as its own process and expects
   exit code 0, against the same `arenax_server`.
   `--cjshell-broker=sinopac` runs the same commands on Sinopac with

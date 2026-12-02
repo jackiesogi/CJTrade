@@ -2,8 +2,9 @@
 
 The broker comes from ``--cjshell-broker`` (default ``arenax``):
 
-- ``arenax`` runs ``cjshell.py`` against the arenaxd on :8801
-  (``arenax_server`` in tests/integration/conftest.py starts one if absent).
+- ``arenax`` runs ``cjshell.py`` against the offline arenaxd that
+  ``arenax_server`` in tests/integration/conftest.py starts (recorded bars,
+  clock at 2025-04-14 09:00).
 - ``sinopac`` runs ``cjshell_legacy.py``, which logs in to Sinopac and places
   real odd-lot orders unless ``SINOPAC_SIMULATION=y``. It is never the
   default, so it only runs when asked for by name.

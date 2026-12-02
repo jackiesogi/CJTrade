@@ -48,9 +48,9 @@ ArenaX has four backends (`--backend=`):
 uv sync                                   # install
 source .venv/bin/activate
 
-uv run pytest                            # unit + integration (arenax/, cjshell/ start arenaxd :8801 if absent; cjtrade/ starts its own)
+uv run pytest                            # unit + integration (arenax/, cjshell/ share an offline arenaxd on :8810; cjtrade/ starts its own)
 uv run pytest tests/unit/ -q              # ~1,400 tests, ~65s, no network
-uv run pytest tests/integration/arenax  # real HTTP against arenaxd :8801 (started if absent)
+uv run pytest tests/integration/arenax  # real HTTP against an offline arenaxd on :8810, recorded bars
 uv run pytest tests/integration/cjtrade  # engine end to end, offline (~45s, starts arenaxd :8802)
 uv run arenaxd --backend=demo             # ArenaX broker-side server (demo :8801, backtest :8802)
 uv run cjshell --broker=arenax            # interactive shell (CJShell)
@@ -216,7 +216,7 @@ env vars  >  ./.env  >  ./**/*.cjconf (depth, then alpha)  >  <user config dir>/
 | dir | what | needs |
 |---|---|---|
 | `tests/unit/` | pure, no network, no disk | nothing |
-| `tests/integration/arenax/` | real HTTP against ArenaX | `arenaxd` on :8801 (started if absent; yfinance needs the network) |
+| `tests/integration/arenax/` | real HTTP against ArenaX | port 8810 free; starts its own offline `arenaxd` on recorded bars |
 | `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | starts `arenaxd` :8801 if absent; `--cjshell-broker=sinopac` places real orders |
 | `tests/integration/cjtrade/` | `arenaxd` + `cjtrade` on 10 recorded days of 2357, fills compared exactly | ports 8802/5555/5556/8898 free (skips if not) |
 | `tests/manual/` | pytest tests a human runs with `--manual` | real Sinopac credentials or `arenaxd` on :8801; not in `testpaths` |
