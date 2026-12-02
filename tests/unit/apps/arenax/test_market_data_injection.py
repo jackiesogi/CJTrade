@@ -117,3 +117,13 @@ def test_an_order_loads_its_symbols_bars_without_a_snapshot_first(backend_kwargs
         order_lot=OrderLot.IntraDayOdd))
     assert len(backend.market.historical_data["2330"]["data"]) == 3 * 270, \
         "num_days_preload days, with or without a broker account"
+
+
+def test_a_server_whose_data_has_no_cache_starts_and_warns(tmp_path, monkeypatch, caplog):
+    """--data=yfinance is allowed: every request downloads and nothing keeps the bars."""
+    monkeypatch.setattr(ArenaX_Backend_None, "_initialize_market_time", lambda self: None)
+    settings = resolve("demo", cli={"data": "yfinance"}, env={})
+    with caplog.at_level("WARNING"):
+        server = ArenaX_BrokerSideServer(settings=settings)
+    assert server.backend.caches == []
+    assert "--data=yfinance names no cache" in caplog.text

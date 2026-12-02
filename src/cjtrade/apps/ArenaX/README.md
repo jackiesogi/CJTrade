@@ -99,7 +99,7 @@ source answers itself and falls back to the rest when it fails or has nothing.
 | `--data` | Reads |
 | -------- | ----- |
 | `cache,yfinance` | the default cache, then yfinance; fetched bars are kept in the cache |
-| `yfinance` | yfinance on every request, cached nowhere |
+| `yfinance` | yfinance on every request, cached nowhere; arenaxd warns about it |
 | `cache:exp.db` | only `exp.db`; the same as `cache:exp.db,offline` |
 | `cache:mine.db,cache,sinopac` | `mine.db`, then the default cache, then Sinopac; fetched bars land in both files |
 | `sinopac,cache:x.db` | Sinopac first, `x.db` when Sinopac fails or has nothing |

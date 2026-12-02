@@ -222,7 +222,10 @@ class ArenaX_BrokerSideServer:
             first_cache = next((e[len("cache:"):] for e in settings.data.split(",")
                                 if e.startswith("cache:")), None)
             stack = DataStack.around(market_data, first_cache)
-        log.info("market data: %s%s", stack.spec, "" if stack.caches else " (no cache)")
+        log.info("market data: %s", stack.spec)
+        if not stack.caches:
+            log.warning("--data=%s names no cache: every bar is downloaded again on every "
+                        "request and kept nowhere; put cache in front to keep them", stack.spec)
 
         kwargs = dict(data=stack, real_account=real)
         if b in SIMULATED:

@@ -33,6 +33,7 @@ from typing import List
 from typing import Optional
 
 from cjtrade.pkgs.logger import get_console
+from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.marketdata.base import INTERVALS
 from cjtrade.pkgs.marketdata.base import MarketDataError
@@ -41,6 +42,7 @@ from cjtrade.pkgs.marketdata.factory import build
 from cjtrade.pkgs.marketdata.factory import DataSpecError
 from cjtrade.pkgs.marketdata.factory import parse
 
+log = get_logger("preload_prices")
 out = get_console("preload_prices")
 
 
@@ -62,17 +64,21 @@ def preload(data: str, symbols: List[str], start: str, end: str,
 
     Returns how many bars the reads returned.
 
+    A `data` with no cache is allowed and warned about: the bars are read
+    and counted, and nothing keeps them. Caches only (``cache:a.db,cache``)
+    copies between files.
+
     Raises
     ------
     DataSpecError
-        `data` does not parse, or names no cache, so nothing would keep what
-        is read. Caches only (``cache:a.db,cache``) is fine: it copies between
-        files.
+        `data` does not parse.
     """
     entries = parse(data)
     if not any(e.kind == "cache" for e in entries):
-        raise DataSpecError("keeps nothing: preload-prices fills the caches in --data, and it "
-                            "names none; put one in front, e.g. cache:exp.db," + data)
+        # Allowed: it still shows what the sources serve for the window. Said
+        # out loud because keeping the bars is what preload-prices is for.
+        log.warning("--data=%s names no cache, so nothing keeps the bars read; to keep "
+                    "them, put one in front, e.g. --data=cache:exp.db,%s", data, data)
     sinopac = _sinopac_broker() if any(e.name == "sinopac" for e in entries) else None
     stack = build(data, sinopac=sinopac)
     cached = stack.data
@@ -136,7 +142,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         out.info(f"{total} bars in {entries[0].path}")
     else:
         caches = ", ".join(e.path for e in entries if e.kind == "cache")
-        out.info(f"{total} bars read; caches in --data: {caches}")
+        out.info(f"{total} bars read; " + (f"caches in --data: {caches}" if caches
+                                                    else "none kept, --data names no cache"))
     return 0
 
 

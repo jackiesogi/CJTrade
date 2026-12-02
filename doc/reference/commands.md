@@ -91,7 +91,7 @@ missing from the file are fetched.
 | `--start` | required | first day, `YYYY-MM-DD` |
 | `--end` | tomorrow | day to stop before |
 | `--interval` | `1m,5m,1h,1d` | bar sizes |
-| `--data` | `cache,finmind,yfinance` | read the window through this exactly as arenaxd would; the caches in it (`cache`, `cache:PATH`) keep what is read, and a missing file is created. It must name a cache. `sinopac` needs an account |
+| `--data` | `cache,finmind,yfinance` | read the window through this exactly as arenaxd would; the caches in it (`cache`, `cache:PATH`) keep what is read, and a missing file is created. With no cache it warns that nothing is kept. `sinopac` needs an account |
 
 ## `insight` {#insight}
 

@@ -138,7 +138,7 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 | `--data` | 效果 |
 |---|---|
 | `cache,yfinance` | 先讀預設快取，缺的從 yfinance 補並寫回 |
-| `yfinance` | 每次都直接抓 yfinance，不存任何快取 |
+| `yfinance` | 每次都直接抓 yfinance，不存任何快取；arenaxd 會印 warning |
 | `cache:exp.db` | 只讀 exp.db，等同 `cache:exp.db,offline` |
 | `cache:a.db,cache:b.db,yfinance` | 依序讀 a.db、b.db、yfinance；抓到的寫進 b.db 和 a.db |
 | `sinopac,cache:x.db` | 永豐優先；永豐失敗或沒資料才讀 x.db |
@@ -508,7 +508,7 @@ uv run backtest --symbol 2330 --show-params --interval 1d
 | `--start` | 必填 | `YYYY-MM-DD` |
 | `--end` | 明天 | 不含當日（半開區間） |
 | `--interval` | `1m,5m,1h,1d` | 可選 `1m,5m,15m,30m,1h,1d` |
-| `--data` | `cache,finmind,yfinance` | 完全照 arenaxd 的方式讀這段區間，裡面的快取留下讀到的資料（不存在的檔案連同目錄自動建立）；至少要有一個快取，否則報錯。`cache:exp.db,cache` 可從共用快取複製一段出來、不下載；含 `sinopac` 時會登入永豐 |
+| `--data` | `cache,finmind,yfinance` | 完全照 arenaxd 的方式讀這段區間，裡面的快取留下讀到的資料（不存在的檔案連同目錄自動建立）；沒有快取時照樣執行，但會警告讀到的資料不會留下（arenaxd 也一樣警告）。`cache:exp.db,cache` 可從共用快取複製一段出來、不下載；含 `sinopac` 時會登入永豐 |
 
 ```sh
 uv run preload-prices --data=cache:exp.db,finmind,yfinance --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01

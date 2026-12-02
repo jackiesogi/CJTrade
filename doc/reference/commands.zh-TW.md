@@ -82,7 +82,7 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 | `--start` | 必填 | 第一天，`YYYY-MM-DD` |
 | `--end` | 明天 | 結束日（不含當天） |
 | `--interval` | `1m,5m,1h,1d` | K 棒週期 |
-| `--data` | `cache,finmind,yfinance` | 完全照 arenaxd 的方式讀這段區間；裡面的快取（`cache`、`cache:PATH`）會留下讀到的資料，檔案不存在時自動建立。至少要有一個快取。`sinopac` 需要帳戶 |
+| `--data` | `cache,finmind,yfinance` | 完全照 arenaxd 的方式讀這段區間；裡面的快取（`cache`、`cache:PATH`）會留下讀到的資料，檔案不存在時自動建立。沒有快取時照樣執行，但會警告讀到的資料不會留下。`sinopac` 需要帳戶 |
 
 ## `insight` {#insight}
 

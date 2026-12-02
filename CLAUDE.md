@@ -117,7 +117,7 @@ source answers itself and falls back to the rest when it fails or is empty.
 | `cache:exp.db` | **only** exp.db, no network: the offline experiment setup. `cache:exp.db,offline` is the same |
 | `cache:a.db,cache,sinopac` | a.db, then the shared cache, then Sinopac; fetches land in both files |
 | `sinopac,cache:x.db` | Sinopac first, x.db as the fallback |
-| `yfinance` | no cache at all: every request downloads |
+| `yfinance` | no cache at all: every request downloads (arenaxd and preload-prices warn) |
 | `offline` | no data. A replay refuses to start on it; it exists for the end of a list |
 
 `offline` must be last; an entry may not repeat; `~` in `cache:PATH` is
@@ -144,7 +144,8 @@ uv run arenaxd --backend=backtest --data=cache:/tmp/exp.db --start-date=2025-04-
 `preload-prices --data=SPEC` does up front the reads arenaxd would do with the
 same `--data`, so the caches in it keep the window: `cache:/tmp/exp.db,sinopac`
 fills exp.db from Sinopac, `cache:/tmp/exp.db,cache` copies from the shared
-cache. It must name a cache (otherwise nothing keeps the bars). A cache file
+cache. With no cache in `--data` it still runs but warns, since nothing keeps
+the bars (arenaxd warns the same way). A cache file
 that does not exist is created, with its directory, by both preload-prices
 and arenaxd. yfinance only has 1m bars for about the last 30 days, so older
 1m windows need `sinopac` or a cache that already holds them.

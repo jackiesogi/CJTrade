@@ -56,9 +56,12 @@ def test_arenax_reading_the_same_spec_creates_and_fills_the_file_too(tmp_path):
     assert new.is_file() and len(_bars(new)) == 5
 
 
-def test_a_spec_with_no_cache_is_refused_because_nothing_would_keep_the_bars(tmp_path):
-    with pytest.raises(DataSpecError, match="keeps nothing.*cache:exp.db,yfinance"):
-        preload_prices.preload("yfinance", ["2330"], "2025-04-14", "2025-04-15", ["1m"])
+def test_a_spec_with_no_cache_still_runs_and_warns_that_nothing_keeps_the_bars(tmp_path, caplog):
+    with caplog.at_level("WARNING"):
+        total = preload_prices.preload("yfinance", ["2330"], "2025-04-14", "2025-04-15", ["1m"])
+    assert total == 0                                  # offline: yfinance answers nothing
+    assert "names no cache, so nothing keeps the bars" in caplog.text
+    assert "--data=cache:exp.db,yfinance" in caplog.text
 
 
 def test_the_command_line_names_the_front_cache_which_holds_it_all(tmp_path, capsys):
