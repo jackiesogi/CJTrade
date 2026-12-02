@@ -12,8 +12,12 @@ log.info("connected (simulation=%s)", simulation)
 which an app that called :func:`setup_logging` prints as
 
 ```text
-[INFO][2026-11-25 15:41:29] brokers.sinopac: connected (simulation=False)
+[INF][2026-11-25 15:41:29] brokers.sinopac: connected (simulation=False)
 ```
+
+The level is always three letters -- ``DBG``, ``INF``, ``WRN``, ``ERR``,
+``CRT`` -- so the timestamp and the name start in the same column on every
+line, whatever the level.
 
 Naming
 ------
@@ -50,7 +54,7 @@ import sys
 ROOT = "cjtrade"
 CONSOLE = f"{ROOT}.console"
 
-FORMAT = "[%(levelname)s][%(asctime)s] %(name)s: %(message)s"
+FORMAT = "[%(level)s][%(asctime)s] %(name)s: %(message)s"
 DATEFMT = "%Y-%m-%d %H:%M:%S"
 
 # Third-party loggers that are chatty at INFO/DEBUG and say nothing a user of
@@ -86,17 +90,35 @@ class _Stream(logging.StreamHandler):
         pass
 
 
+# One width for every level, so lines line up. A level nobody registered
+# here (logging.addLevelName) gets the first three letters of its name.
+LEVEL_TAGS = {
+    "DEBUG": "DBG",
+    "INFO": "INF",
+    "WARNING": "WRN",
+    "ERROR": "ERR",
+    "CRITICAL": "CRT",
+}
+
+
+def level_tag(levelname: str) -> str:
+    """The three-letter tag printed for `levelname`, e.g. ``"WARNING"`` -> ``"WRN"``."""
+    return LEVEL_TAGS.get(levelname) or levelname[:3].upper().ljust(3)
+
+
 class Formatter(logging.Formatter):
-    """``[LEVEL][time] name: message``, with the ``cjtrade.`` prefix dropped."""
+    """``[LVL][time] name: message``, with the ``cjtrade.`` prefix dropped."""
 
     def __init__(self) -> None:
         super().__init__(FORMAT, DATEFMT)
 
     def format(self, record: logging.LogRecord) -> str:
-        name = record.name
-        if name.startswith(ROOT + "."):
-            record = logging.makeLogRecord(record.__dict__)
-            record.name = name[len(ROOT) + 1:]
+        # A copy: the same record goes to every handler, and another one
+        # (pytest's caplog, a file handler) must still see the original.
+        record = logging.makeLogRecord(record.__dict__)
+        record.level = level_tag(record.levelname)
+        if record.name.startswith(ROOT + "."):
+            record.name = record.name[len(ROOT) + 1:]
         return super().format(record)
 
 

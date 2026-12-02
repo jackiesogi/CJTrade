@@ -34,11 +34,11 @@ uv run cjshell --broker=arenax balance
 Expected output:
 
 ```text
-[INFO][...] config: loaded cfg file .../arenax_system.cjconf
-[INFO][...] brokers.arenax: connected
+[INF][...] config: loaded cfg file .../arenax_system.cjconf
+[INF][...] brokers.arenax: connected
 Executing: balance
 Account Balance: 97562.6
-[INFO][...] brokers.arenax: disconnected
+[INF][...] brokers.arenax: disconnected
 ```
 
 Without a command, CJShell opens an interactive prompt; `help` lists the

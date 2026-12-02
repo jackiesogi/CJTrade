@@ -40,7 +40,7 @@
     Yahoo 只保留最近約 30 天的 1 分 K。更早的分 K 需要 Sinopac 或 FinMind
     付費方案。
 
-??? question "`[ERROR] yfinance: ... possibly delisted`"
+??? question "`[ERR] yfinance: ... possibly delisted`"
     Yahoo 在查詢的某一天沒有資料（通常是週末）。程式持續執行時可忽略。
 
 ## 委託

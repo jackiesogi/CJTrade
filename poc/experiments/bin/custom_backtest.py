@@ -30,9 +30,11 @@ from pathlib import Path
 from typing import Any
 from typing import Dict
 
-logging.basicConfig(level=logging.INFO,
-                    format="[%(asctime)s] %(levelname)-7s : %(message)s")
-log = logging.getLogger("custom_backtest")
+from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.logger import setup_logging
+
+setup_logging(logging.INFO)
+log = get_logger("poc.custom_backtest")
 
 from cjtrade.pkgs.analytics.backtest.engine import BacktestEngine
 from cjtrade.pkgs.analytics.evaluation.quantstats import BacktestReport
@@ -126,14 +128,14 @@ def main() -> int:
     start_dt = datetime.strptime(args.start, "%Y-%m-%d").date()
     end_dt = start_dt + timedelta(days=args.duration)
     start_s, end_s = start_dt.isoformat(), end_dt.isoformat()
-    log.info(f"[Custom] Time Range: {start_s} to {end_s} ({args.duration} days)")
+    log.info(f"Time Range: {start_s} to {end_s} ({args.duration} days)")
 
     api = ArenaXBrokerAPI_v2()
     kbars = []
     for sym in symbols:
         got = api.get_kbars(Product(symbol=sym), start_s, end_s, args.interval)
         if not got:
-            log.warning(f"[Custom] No kbars for {sym} [{start_s} - {end_s}], skipping.")
+            log.warning(f"No kbars for {sym} [{start_s} - {end_s}], skipping.")
             continue
         kbars.extend(got)
     if not kbars:
@@ -192,9 +194,9 @@ def main() -> int:
     pkl_path = f"{stem}.pkl"
     try:
         result.save(pkl_path)
-        log.info(f"[Custom] result saved → {pkl_path}")
+        log.info(f"result saved → {pkl_path}")
     except Exception as exc:
-        log.warning(f"[Custom] could not save the result: {exc}")
+        log.warning(f"could not save the result: {exc}")
         pkl_path = None
 
     print()

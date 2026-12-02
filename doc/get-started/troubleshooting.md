@@ -43,7 +43,7 @@ Common failures, their cause, and the fix.
     Yahoo keeps only about the last 30 days of 1-minute bars. Older minute
     bars require Sinopac or a FinMind paid plan.
 
-??? question "`[ERROR] yfinance: ... possibly delisted`"
+??? question "`[ERR] yfinance: ... possibly delisted`"
     Yahoo returned nothing for one of the requested days (often a weekend).
     Harmless if the program continues.
 

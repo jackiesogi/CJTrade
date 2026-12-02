@@ -9,7 +9,9 @@ complete data, so the prewarm never loops in-process.
 import logging
 import sys
 
-logging.basicConfig(level=logging.WARNING)
+from cjtrade.pkgs.logger import setup_logging
+
+setup_logging(logging.WARNING)
 
 from cjtrade.pkgs.brokers.arenax.arenax_broker_api import ArenaXBrokerAPI_v2
 from cjtrade.pkgs.models.product import Product
