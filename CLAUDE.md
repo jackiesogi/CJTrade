@@ -60,7 +60,7 @@ uv run cjshell --broker=arenax            # interactive shell (CJShell)
 uv run cjtrade --broker=arenax --mode=backtest  # the trading app (engine + bots)
 uv run finhub                             # web UI on http://127.0.0.1:8000
 uv run backtest --symbol=2330             # one-shot vectorised backtest
-uv run preload-prices --output exp.db --data yfinance --symbols 2330 --start 2026-10-01
+uv run preload-prices --data=cache:exp.db,yfinance --symbols 2330 --start 2026-10-01
 uv run insight                            # diagnose the latest run
 uv run pytest tests/integration/cjshell   # every CJShell command on the offline arenaxd (:8810)
 CJ_CHECK_NO_SMOKE=1 uv run python scripts/check_readme_examples.py      # README examples
@@ -129,8 +129,8 @@ only), so prefer `cache:FILE` or `finmind,yfinance` unless the user asked.
 
 ```sh
 # reproducible, offline: fill a file once, then replay it as often as needed
-uv run preload-prices --output /tmp/exp.db --data sinopac --symbols 2357 --start 2025-04-07 --end 2025-05-01
-uv run preload-prices --output /tmp/exp.db --data cache --symbols 2357 --start 2025-04-07 --end 2025-05-01  # copy from the shared cache, no download
+uv run preload-prices --data=cache:/tmp/exp.db,sinopac --symbols 2357 --start 2025-04-07 --end 2025-05-01
+uv run preload-prices --data=cache:/tmp/exp.db,cache --symbols 2357 --start 2025-04-07 --end 2025-05-01  # copy from the shared cache, no download
 CJTRADE_HOME=/tmp/cj-exp CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest \
     --data=cache:/tmp/exp.db --start-date=2025-04-14 --preload-days=20 --initial-balance=1000000 &
 until curl -s localhost:8802/health | grep -q '"running": *true'; do sleep 0.5; done
@@ -141,10 +141,13 @@ uv run arenaxd --backend=backtest --data=cache:/tmp/exp.db --start-date=2025-04-
     --account-start=/tmp/cj-exp/data/account_states/<uuid>.json
 ```
 
-`preload-prices --output FILE --data SPEC`: `--output` is the file written
-(default: the shared cache); `--data` is where bars are read from, the same
-grammar as arenaxd. yfinance only has 1m bars for about the last 30 days, so
-older 1m windows need `sinopac` or a cache that already holds them.
+`preload-prices --data=SPEC` does up front the reads arenaxd would do with the
+same `--data`, so the caches in it keep the window: `cache:/tmp/exp.db,sinopac`
+fills exp.db from Sinopac, `cache:/tmp/exp.db,cache` copies from the shared
+cache. It must name a cache (otherwise nothing keeps the bars). A cache file
+that does not exist is created, with its directory, by both preload-prices
+and arenaxd. yfinance only has 1m bars for about the last 30 days, so older
+1m windows need `sinopac` or a cache that already holds them.
 
 **Special cases an experiment hits.**
 
