@@ -111,7 +111,7 @@ class Capabilities:
     ``earliest`` and ``lookback`` are what arenaxd checks a replay's
     ``--start-date`` against and picks a random start within, so a source
     states its own reach instead of each backend hard-coding one. Use
-    :meth:`MarketData.earliest_bar` to read them: it combines the two, and
+    ``MarketData.earliest_bar()`` to read them: it combines the two, and
     for a Fallback the reach of the widest source.
     """
 
@@ -182,7 +182,7 @@ class MarketData(ABC):
 
         The later of ``capabilities.earliest`` and ``now - lookback[interval]``.
         None when nothing limits it -- or when the source does not serve
-        `interval` at all, which :meth:`supports` tells apart.
+        `interval` at all, which ``supports()`` tells apart.
         """
         if not self.supports(interval):
             return None
