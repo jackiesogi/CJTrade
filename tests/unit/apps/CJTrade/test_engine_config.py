@@ -23,7 +23,7 @@ def write_roster(tmp_path, payload) -> str:
 
 class TestRosterFromArgv:
     def test_no_roster_flag_means_the_built_in_roster(self):
-        assert engine.roster_from_argv(["cjtrade", "--mode=backtest"]) is None
+        assert engine.roster_from_argv(["cjtrade", "--backend=backtest"]) is None
 
     def test_an_empty_roster_path_means_the_built_in_roster(self):
         assert engine.roster_from_argv(["cjtrade", "--roster="]) is None
@@ -126,7 +126,7 @@ def form(monkeypatch):
 
 class TestLoadConfig:
     def test_answers_are_coerced_into_the_config(self, form):
-        form.answers = {"broker": "arenax", "mode": "paper",
+        form.answers = {"broker": "arenax", "backend": "paper",
                         "watch_list": " 0050, 2317 ,,", "fund": "500000",
                         "days": "30", "playback_speed": "60",
                         "start_date": "2025-09-01"}
@@ -248,3 +248,41 @@ class TestBuildClock:
     def test_an_unknown_clock_name_is_refused(self):
         with pytest.raises(ValueError, match="unknown clock: 'lunar'"):
             engine.build_clock(FakeClient(FakeMiddleware()), "lunar", config())
+
+
+class TestCommandLine:
+    """cjtrade's options come from form.toml and are checked before the form runs."""
+
+    def test_every_form_field_with_a_flag_is_an_option(self):
+        from cjtrade.pkgs.ui.schema import FormSchema
+        help_text = engine.build_parser().format_help()
+        for f in FormSchema.load(engine.FORM_SCHEMA).fields:
+            if f.cli_arg:
+                assert f.cli_arg in help_text
+        assert "--roster" in help_text
+
+    def test_backend_names_what_arenaxd_calls_it(self):
+        args = engine.build_parser().parse_args(["--backend=paper"])
+        assert args.backend == "paper"
+
+    @pytest.mark.parametrize("argv, says", [
+        (["--mode=backtest"], "unrecognized arguments: --mode=backtest"),
+        (["--backend=real"], "invalid choice: 'real'"),
+        (["--watchlist=2330"], "unrecognized arguments"),
+        (["--back=demo"], "unrecognized arguments"),          # no prefix matching
+    ])
+    def test_an_option_the_form_would_have_ignored_is_refused(self, argv, says, capsys):
+        with pytest.raises(SystemExit):
+            engine.build_parser().parse_args(argv)
+        assert says in capsys.readouterr().err
+
+    def test_the_form_has_no_environment_variables(self):
+        from cjtrade.pkgs.ui.schema import FormSchema
+        fields = FormSchema.load(engine.FORM_SCHEMA).fields
+        assert [f.name for f in fields if f.env_in or f.env_out] == []
+
+    def test_roster_takes_a_space_separated_path_too(self, tmp_path):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "B1", "script": "bot_b.py", "symbol": "2357"}]')
+        assert engine.roster_from_argv(["cjtrade", "--roster", str(path)]) == \
+            [("B1", "bot_b.py", "2357", ())]

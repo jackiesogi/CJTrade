@@ -207,7 +207,7 @@ waits for every bot to answer the current one, so `--speed=0` and `--speed=60` p
 uv run arenaxd --backend=backtest --port=8802 > /dev/null 2>&1 &
 sleep 15
 uv run cjtrade --broker=arenax \
-  --mode=backtest --watch-list=2357 \
+  --backend=backtest --watch-list=2357 \
   --fund=1000000 --days=30 --start-date=2025-09-01 --speed=0
 ```
 

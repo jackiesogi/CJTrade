@@ -10,7 +10,7 @@ Common failures, their cause, and the fix.
     - `uv run arenaxd` is running and has printed `sim env started`.
     - Server and client use the same port. `arenaxd` listens on 8801 for
       `demo`, 8802 for `backtest` and 8803 for `paper`. `AccountClient`
-      connects to 8801 unless `ARENAX_PORT` is set; `cjtrade --mode=...`
+      connects to 8801 unless `ARENAX_PORT` is set; `cjtrade --backend=...`
       picks the port that matches the mode.
 
 ??? question "`Address already in use` when starting a server or the engine"

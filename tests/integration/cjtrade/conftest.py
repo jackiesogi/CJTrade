@@ -106,7 +106,7 @@ def engine_run(tmp_path_factory) -> EngineRun:
     try:
         _wait_ready(server)
         engine = subprocess.run(
-            [BIN / "cjtrade", "--broker=arenax", "--mode=backtest", f"--watch-list={SYMBOL}",
+            [BIN / "cjtrade", "--broker=arenax", "--backend=backtest", f"--watch-list={SYMBOL}",
              f"--fund={FUND}", f"--days={DAYS}", f"--start-date={START}", "--speed=0"],
             env=env, capture_output=True, text=True, timeout=600)
     finally:

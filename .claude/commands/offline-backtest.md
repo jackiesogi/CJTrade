@@ -15,7 +15,7 @@ Arguments: $ARGUMENTS (symbols, start date, number of days).
    If it exits at once, the reason is the last line of /tmp/arenax.log (for
    example no bars on `<start>`).
 3. Run the engine and keep its log:
-   `uv run cjtrade --broker=arenax --mode=backtest --watch-list=<symbols> --fund=1000000 --days=<days> --start-date=<start> --speed=0 > /tmp/engine.log 2>&1`
+   `uv run cjtrade --broker=arenax --backend=backtest --watch-list=<symbols> --fund=1000000 --days=<days> --start-date=<start> --speed=0 > /tmp/engine.log 2>&1`
 4. Stop the server you started (only that process).
 5. Report from /tmp/engine.log: bars replayed, signals per bot, fills, PnL,
    and the round-trip table; and any ERROR/WARNING lines from either log.

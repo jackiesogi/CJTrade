@@ -62,13 +62,15 @@ Every setting, its default per backend and the common combinations are in
 ## `cjtrade` {#cjtrade}
 
 Runs the bots in `BOT_ROSTER` (or a roster file) against ArenaX, bar by bar.
-Omitted options are prompted for interactively. See
+Omitted options are prompted for interactively. `cjtrade --help` lists every
+option, and an unknown one (such as the old `--mode`) is an error rather than
+ignored. See
 [Run the trading engine](../get-started/trading-engine.md).
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--broker` | `arenax` | the engine runs on ArenaX |
-| `--mode` | `backtest` | `backtest`, `demo` or `paper`; picks ArenaX's port 8802, 8801 or 8803 |
+| `--backend` | `backtest` | the ArenaX backend the server runs, as `arenaxd --backend`: `backtest`, `demo` or `paper`; picks its port 8802, 8801 or 8803 |
 | `--watch-list` | | symbols to feed, comma-separated; must include every bot's symbol |
 | `--fund` | 500000 | money the bots size orders against |
 | `--days` | 365 | calendar days to replay |

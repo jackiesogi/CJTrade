@@ -41,6 +41,7 @@ Three clocks, same interface:
 
 Pick one with CLOCK below.
 """
+import argparse
 import asyncio
 import json
 import logging
@@ -166,8 +167,12 @@ def roster_from_argv(argv: list[str] | None = None) -> list[tuple] | None:
     thing.
     """
     args = sys.argv if argv is None else argv
-    path = next((a[len(ROSTER_FLAG):] for a in args
-                 if a.startswith(ROSTER_FLAG)), None)
+    path = None
+    for i, a in enumerate(args):
+        if a.startswith(ROSTER_FLAG):
+            path = a[len(ROSTER_FLAG):]
+        elif a == ROSTER_FLAG.rstrip("=") and i + 1 < len(args):
+            path = args[i + 1]           # --roster FILE, as argparse accepts it
     if not path:
         return None
 
@@ -1549,7 +1554,7 @@ def load_config(schema: Path = FORM_SCHEMA) -> EngineConfig:
     on demand:
 
         uv run cjtrade \\
-            --broker=arenax --mode=backtest --watch-list=0050,2317 \\
+            --broker=arenax --backend=backtest --watch-list=0050,2317 \\
             --speed=60 --days=30 --fund=1000000 --start-date=2025-09-01
     """
     answers = FormEngine(str(schema), renderer="cli").run()
@@ -1573,7 +1578,7 @@ def load_config(schema: Path = FORM_SCHEMA) -> EngineConfig:
 
     return EngineConfig(
         broker=answers.get("broker", "arenax"),
-        backend_mode=answers.get("mode", "backtest"),
+        backend_mode=answers.get("backend", "backtest"),
         symbols=symbols,
         initial_balance=answered("fund", 1_000_000),
         duration_days=int(answered("days", 365)),
@@ -1651,7 +1656,7 @@ async def main():
         # The engine drives a simulated exchange through ArenaX's control
         # plane; a live broker is reached through ArenaX's paper/real backend.
         log.error("--broker=%s is not supported; the engine runs on arenax "
-                  "(use --mode=paper for live prices)", cfg.broker)
+                  "(use --backend=paper for live prices)", cfg.broker)
         return
     port = arenax_port(cfg.backend_mode)
     account_client = AccountClient(broker_type=BrokerType.ARENAX,
@@ -2057,8 +2062,45 @@ async def main():
         account_client.disconnect()
 
 
-def cli() -> None:
-    """The ``cjtrade`` command."""
+_METAVARS = {"select": "X", "number": "N", "text": "TEXT", "date": "YYYY-MM-DD"}
+
+
+def build_parser(schema: Path = FORM_SCHEMA) -> argparse.ArgumentParser:
+    """``cjtrade``'s options: one per form field, plus --roster.
+
+    Built from form.toml, so an option and the prompt it skips cannot drift
+    apart. Values are kept as text; the form parses them as it parses typed
+    answers.
+    """
+    from cjtrade.pkgs.ui.schema import FormSchema
+    parser = argparse.ArgumentParser(
+        prog="cjtrade", allow_abbrev=False,
+        description="Run the bots in BOT_ROSTER (or --roster) against an ArenaX server, "
+                    "bar by bar. Every option left out is asked for interactively.")
+    for f in FormSchema.load(schema).fields:
+        if not f.cli_arg:
+            continue
+        options = f.eff_options or []
+        text = all(isinstance(o, str) for o in options) and options
+        detail = f" One of: {', '.join(map(str, options))}." if options else ""
+        default = "" if f.default in (None, "") else f" Default: {f.default}."
+        parser.add_argument(f.cli_arg, dest=f.name, default=None,
+                            choices=options if text else None,
+                            metavar=None if text else _METAVARS.get(f.type, "VALUE"),
+                            help=f"{f.label}.{detail if not text else ''}{default}")
+    parser.add_argument("--roster", metavar="FILE",
+                        help="A JSON list of {bot_id, script, symbol, extra} to run "
+                             "instead of BOT_ROSTER.")
+    return parser
+
+
+def cli(argv=None) -> None:
+    """The ``cjtrade`` command.
+
+    The command line is parsed first, so --help and an unknown or misspelt
+    option answer at once: the form used to ignore both and start prompting.
+    """
+    build_parser().parse_args(argv)
     asyncio.run(main())
 
 
