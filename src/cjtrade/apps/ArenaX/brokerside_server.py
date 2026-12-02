@@ -42,7 +42,8 @@ from cjtrade.apps.ArenaX.base_backend import ReplayDataError
 from cjtrade.apps.ArenaX.settings import REPLAY
 from cjtrade.apps.ArenaX.settings import resolve
 from cjtrade.apps.ArenaX.settings import Settings
-from cjtrade.apps.ArenaX.settings import from_argv
+from cjtrade.apps.ArenaX.settings import build_parser
+from cjtrade.apps.ArenaX.settings import from_args
 from cjtrade.apps.ArenaX.settings import SettingsError
 from cjtrade.apps.ArenaX.settings import SIMULATED
 from apiflask import APIFlask
@@ -1085,25 +1086,24 @@ def _raise_keyboard_interrupt(signum, frame):
 
 
 def main():
-    import argparse
-
+    # The command line first, before anything is logged, read or created, so
+    # --help and a bad option answer at once and touch nothing.
+    args = build_parser().parse_args()
     setup_logging()
     # setup_logging() holds werkzeug at WARNING; the server shows its HTTP
     # access lines, minus werkzeug's own "IP - - [time]" prefix.
     _wz = logging.getLogger("werkzeug")
     _wz.setLevel(logging.INFO)
     _wz.addFilter(_WerkzeugAccessFilter())
-
     # Where this instance keeps its data, so a bug report can say so instead of
     # guessing, and so CJTRADE_HOME being set (or not) is visible immediately.
     log.info("Storage locations:\n%s", paths.describe())
     _legacy = paths.legacy_data_warning()
     if _legacy:
         log.warning(_legacy)
-
     load_cjconf()
     try:
-        settings = from_argv()
+        settings = from_args(args)
         _require_loopback(settings.host)
         server = ArenaX_BrokerSideServer(settings=settings, host=settings.host,
                                          port=settings.port)

@@ -426,7 +426,7 @@ uv run cjtrade --roster=/tmp/roster.json \
 
 ## `finhub`：FinHub 網頁介面
 
-入口：`cjtrade.apps.FinHub.main:cli`（`src/cjtrade/apps/FinHub/`，FastAPI + uvicorn）。需要 `cjtrade[finhub]` extra；在 checkout 裡 `uv sync` 會裝（dev group 含 `cjtrade[all]`）。
+入口：`cjtrade.apps.FinHub.cli:cli`（`src/cjtrade/apps/FinHub/`，FastAPI + uvicorn）。需要 `cjtrade[finhub]` extra；在 checkout 裡 `uv sync` 會裝（dev group 含 `cjtrade[all]`）。
 
 | 選項 | 預設 | 說明 |
 |---|---|---|

@@ -350,8 +350,12 @@ def build_parser():
     return parser
 
 
-def from_argv(argv: Optional[Sequence[str]] = None, env: Optional[Mapping[str, str]] = None) -> Settings:
-    """Parse arenaxd's command line and resolve it. Raises SettingsError."""
-    args = build_parser().parse_args(argv)
+def from_args(args, env: Optional[Mapping[str, str]] = None) -> Settings:
+    """Resolve what build_parser().parse_args() returned. Raises SettingsError."""
     cli = {s.name: getattr(args, s.name) for s in SETTINGS}
     return resolve(args.backend, cli=cli, env=env)
+
+
+def from_argv(argv: Optional[Sequence[str]] = None, env: Optional[Mapping[str, str]] = None) -> Settings:
+    """Parse arenaxd's command line and resolve it. Raises SettingsError."""
+    return from_args(build_parser().parse_args(argv), env=env)

@@ -82,7 +82,7 @@ backtest = "cjtrade.apps.oneshot_backtest:main"
 strategy-tool = "cjtrade.apps.strategy_tool:main"
 insight = "cjtrade.apps.insight:main"
 preload-prices = "cjtrade.apps.preload_prices:main"
-finhub = "cjtrade.apps.FinHub.main:cli"
+finhub = "cjtrade.apps.FinHub.cli:cli"
 
 
 [tool.pytest.ini_options]
