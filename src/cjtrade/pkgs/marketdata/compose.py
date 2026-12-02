@@ -84,6 +84,17 @@ class Fallback(MarketData):
             raise UnsupportedRequest(f"no source in {self.name} serves {method}{args[-1:]}")
         return None, None
 
+    def earliest_bar(self, interval, now=None):
+        """The widest reach among the sources serving `interval`; None if any is unlimited."""
+        serving = [s for s in self.sources if s.supports(interval)]
+        reaches = [s.earliest_bar(interval, now) for s in serving]
+        if not serving or any(r is None for r in reaches):
+            return None
+        return min(reaches)
+
+    def reach_text(self, interval: str) -> str:
+        return "; ".join(s.reach_text(interval) for s in self.sources if s.supports(interval))
+
     def get_kbars(self, symbol: str, start: TimeLike, end: TimeLike,
                   interval: str = "1m") -> List[Kbar]:
         self.require_interval(interval)
@@ -140,6 +151,14 @@ class Cached(MarketData):
     @property
     def capabilities(self) -> Capabilities:
         return self.source.capabilities
+
+    def earliest_bar(self, interval, now=None):
+        """How far back the source behind the cache reaches; the file itself
+        is checked by its content (PriceCache.has_bars), not by a limit."""
+        return self.source.earliest_bar(interval, now)
+
+    def reach_text(self, interval: str) -> str:
+        return self.source.reach_text(interval)
 
     def _chunks(self, start: datetime, end: datetime, interval: str):
         step = self.DAILY_CHUNK if interval == "1d" else self.INTRADAY_CHUNK

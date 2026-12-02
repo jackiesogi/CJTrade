@@ -466,7 +466,7 @@ class RunSupervisor:
                 # all 233 bars of its last day.
                 f"--preload-days={cfg.days + 1}",
             ]
-        if cfg.mode == "backtest" and cfg.start_date:
+        if cfg.mode in ("backtest", "demo") and cfg.start_date:
             # The server starts on that day instead of searching for a random
             # one, which the engine would move away from anyway.
             argv.append(f"--start-date={cfg.start_date}")

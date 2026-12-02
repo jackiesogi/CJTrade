@@ -88,8 +88,6 @@ class TestPrecedence:
 
 class TestRefused:
     @pytest.mark.parametrize("backend, cli, says", [
-        ("demo", {"start_date": "2025-04-14"},
-         "--start-date does not apply to --backend=demo: demo replays a recent day"),
         ("paper", {"speed": "120"}, "--speed does not apply to --backend=paper: paper runs on the real clock"),
         ("real", {"preload_days": "3"}, "--preload-days does not apply to --backend=real"),
         ("real", {"initial_balance": "1000"}, "real trades on your Sinopac account"),
@@ -118,9 +116,14 @@ class TestRefused:
         assert any("takes its cash from the snapshot" in p for p in got)
 
     def test_every_problem_is_reported_at_once(self):
-        got = problems("demo", {"start_date": "2025-04-14", "slippage_pct": "0.1",
-                                "speed": "fast"})
+        got = problems("paper", {"start_date": "2025-04-14", "slippage_pct": "0.1",
+                                 "initial_balance": "much"})
         assert len(got) == 3
+
+    def test_both_replays_take_a_start_date(self):
+        for backend in ("demo", "backtest"):
+            s = resolve(backend, cli={"start_date": "2025-04-14"}, env={})
+            assert s.start_date.date().isoformat() == "2025-04-14"
 
     def test_a_setting_in_the_environment_names_where_it_came_from(self):
         got = problems("paper", env={"AX_SPEED": "120"})
@@ -155,5 +158,5 @@ class TestFromArgv:
         assert s.data.startswith("cache:") and s.data.endswith("x.db")
 
     def test_a_conflict_on_the_command_line_raises(self):
-        with pytest.raises(SettingsError, match="--start-date does not apply"):
-            from_argv(["--start-date=2025-04-14"], env={})
+        with pytest.raises(SettingsError, match="--start-date does not apply to --backend=paper"):
+            from_argv(["--backend=paper", "--start-date=2025-04-14"], env={})

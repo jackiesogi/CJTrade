@@ -15,6 +15,7 @@ from cjtrade.apps.ArenaX.settings import resolve
 from cjtrade.apps.ArenaX.settings import SettingsError
 from cjtrade.pkgs.marketdata import Capabilities
 from cjtrade.pkgs.marketdata import DataStack
+from cjtrade.pkgs.marketdata import Fallback
 from cjtrade.pkgs.marketdata import MarketData
 from cjtrade.pkgs.marketdata.base import in_window
 from cjtrade.pkgs.marketdata.base import to_window
@@ -431,17 +432,24 @@ class TestMarketRoutes:
     def test_data_availability_without_a_broker(self, client):
         body = client.get("/api/v1/market/data-availability").get_json()
         assert body == {"ok": True, "source": "fake", "intervals": ["1m"],
-                        "has_real_broker": False}
+                        "earliest": {"1m": None}, "has_real_broker": False}
 
-    def test_data_availability_with_a_broker_reports_its_range(self, client, srv):
-        srv.backend.real_account = _Broker("sinopac")
+    def test_data_availability_reports_each_intervals_reach(self, client, srv):
+        from cjtrade.pkgs.marketdata.sinopac import SINOPAC_KBARS_SINCE
+        from cjtrade.pkgs.marketdata.yfinance import YFinanceMarketData
+
+        class Sinopacish(_Source):
+            name = "sinopacish"
+
+            @property
+            def capabilities(self):
+                return Capabilities(intervals=frozenset({"1m"}), earliest=SINOPAC_KBARS_SINCE)
+
+        srv.backend.market_data = Fallback([Sinopacish(), YFinanceMarketData()])
         body = client.get("/api/v1/market/data-availability").get_json()
-        assert body["broker"] == "sinopac"
-        assert body["available_start"] == "2020-03-20"
+        assert body["earliest"]["1m"] == "2020-03-20T00:00:00"    # the widest reach
+        assert body["earliest"]["1d"] is None                     # yfinance's 1d is unlimited
 
-    def test_a_broker_that_cannot_answer_is_a_500(self, client, srv):
-        srv.backend.real_account = _Broker(fail=True)
-        assert client.get("/api/v1/market/data-availability").status_code == 500
 
 
 class TestDocs:

@@ -73,7 +73,7 @@ arenaxd 的每個設定都同時是一個參數和一個 `AX_` 變數，名稱�
 | `--host` | `AX_HOST` | 全部 | `127.0.0.1` | 監聽的 loopback 位址 |
 | `--port` | `AX_PORT` | 全部 | 8801 / 8802 / 8803 / 8888 | 監聽的埠 |
 | `--data` | `AX_DATA` | 全部 | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | 價格依序從哪裡來 |
-| `--start-date` | `AX_START_DATE` | backtest | 隨機挑有資料的一天 | 回放的第一天 |
+| `--start-date` | `AX_START_DATE` | demo、backtest | 在資料來源可回溯範圍內隨機挑一天 | 回放的第一天 |
 | `--speed` | `AX_SPEED` | demo、backtest | 120 / 30000 | 每實際一秒前進的模擬秒數 |
 | `--preload-days` | `AX_PRELOAD_DAYS` | demo、backtest | 11 / 300 | 從起點起載入幾天的 K 線 |
 | `--skip-non-trading-hours` | `AX_SKIP_NON_TRADING_HOURS` | demo、backtest | `y` | 跳過夜間和週末 |
@@ -93,7 +93,7 @@ arenaxd 的每個設定都同時是一個參數和一個 `AX_` 變數，名稱�
 
 | 指令 | 用途 |
 |---|---|
-| `arenaxd` | 不需要帳號就能試用：回放 yfinance 最近的一天 |
+| `arenaxd` | 不需要帳號就能試用：回放 yfinance 最近的一天（加 `--start-date` 可重現） |
 | `arenaxd --backend=backtest --start-date=2025-04-14` | 回測指定期間，下載到的資料存進快取 |
 | `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | 用 `preload-prices` 建好的檔案離線重跑實驗 |
 | `arenaxd --backend=backtest --account-start=<快照> --start-date=...` | 分段回測，或接續中斷的那一段 |

@@ -41,7 +41,7 @@ two can run side by side.
 
 | `--backend` | Orders go to | Clock | Preset `--data` | Port |
 | ----------- | ------------ | ----- | --------------- | ---- |
-| `demo` (default) | a simulated account | a replay of a recent day it picks | `cache,yfinance` | 8801 |
+| `demo` (default) | a simulated account | a replay of a recent day (yfinance's reach), or `--start-date` | `cache,yfinance` | 8801 |
 | `backtest` | a simulated account | a replay of any period | `cache,sinopac,yfinance` | 8802 |
 | `paper` | a simulated account | the real clock, live Sinopac quotes | `cache,sinopac` | 8803 |
 | `real` | **your Sinopac account** | the real clock | `cache,sinopac` | 8888 |
@@ -67,7 +67,7 @@ taken from, first hit wins:
 | `--host` | `AX_HOST` | all | loopback address to bind (default `127.0.0.1`; anything else is refused) |
 | `--port` | `AX_PORT` | all | port to listen on |
 | `--data` | `AX_DATA` | all | where prices come from, in order (below) |
-| `--start-date` | `AX_START_DATE` | backtest | first day of the replay, `YYYY-MM-DD`; unset: a random day with bars |
+| `--start-date` | `AX_START_DATE` | demo, backtest | first day of the replay, `YYYY-MM-DD`; unset: a random day within what `--data` reaches |
 | `--speed` | `AX_SPEED` | demo, backtest | simulated seconds per real second |
 | `--preload-days` | `AX_PRELOAD_DAYS` | demo, backtest | days of bars loaded from the start |
 | `--skip-non-trading-hours` | `AX_SKIP_NON_TRADING_HOURS` | demo, backtest | `y`: jump the clock over nights and weekends |
@@ -110,11 +110,15 @@ free account; a 1m replay still needs a source of 1m bars for its window
 (yfinance keeps only the last 30 days). From Python, pass any `MarketData` as
 `ArenaX_BrokerSideServer(market_data=...)`.
 
-A replay checks its bars before it starts. With `--start-date`, that day must
-have 1m bars in `--data`; without it, a random weekday is picked from the days
-the cache files hold, and only when they hold none are random days probed
-through the downloading sources. Either way, finding nothing stops arenaxd with
-the reason instead of starting a server with an empty market.
+A replay checks its bars before it starts, against what `--data` can serve.
+Every downloading source states its reach in its `Capabilities`: yfinance keeps
+about 30 days of 1m bars, Sinopac serves them from 2020-03-20. With
+`--start-date`, that day must be held by a cache file or lie inside a
+source's reach (then it is probed); without it, a random weekday is picked
+inside the reach, a cached one first. So a random demo day is recent because
+yfinance is, not because demo limits it, and a demo run is repeatable with
+`--start-date`. Finding nothing stops arenaxd with the reason instead of
+starting a server with an empty market.
 
 ### `--account-start`: where the simulated account starts
 
@@ -133,7 +137,7 @@ in the Sinopac app afterwards do not reach the simulated account.
 
 | # | Command | Use it to |
 | - | ------- | --------- |
-| 1 | `arenaxd` | try ArenaX with no account: a recent day from yfinance |
+| 1 | `arenaxd` | try ArenaX with no account: a recent day from yfinance; add `--start-date` (within the last 30 days) to repeat a run exactly |
 | 2 | `arenaxd --backend=backtest --start-date=2025-04-14` | backtest a chosen period; bars are fetched as needed and kept in the default cache |
 | 3 | `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | run a reproducible experiment on a file filled by `preload-prices`, with no network (CI and the integration tests do this) |
 | 4 | `arenaxd --backend=backtest --account-start=<snapshot> --start-date=2025-05-01` | backtest in stages (walk-forward), or continue a run that stopped |
@@ -157,7 +161,6 @@ each naming where the value came from:
 
 | Setting | Refused because |
 | ------- | --------------- |
-| `--start-date` on demo | demo replays a recent day it picks itself; use `--backend=backtest` |
 | `--speed`, `--preload-days`, the `--skip-*` options on paper or real | they run on the real clock |
 | `--account-start`, `--initial-balance`, cost options on real | the account, its cash and costs are Sinopac's |
 | `--account-start=live` on demo or backtest | a replay would start today's holdings in the past |
@@ -166,6 +169,8 @@ each naming where the value came from:
 | paper or real without `sinopac` in `--data` | only Sinopac serves live quotes |
 | `offline` anywhere but last, an entry named twice, an unknown name | the list cannot mean anything |
 | a replay with no 1m bars on `--start-date`, or on any day in its window | there is nothing to replay |
+| `--start-date` outside every source's reach and not in a cache | the message names each source's reach (e.g. `yfinance 1m: last 30 days`) |
+| `--preload-days` longer than the sources reach | no start leaves the whole preload inside the data |
 | an `AX_` variable arenaxd does not know | usually a typo or a renamed setting; the message names the new one |
 
 <!-- cjcheck: static -->
@@ -286,7 +291,7 @@ A client opens a session first (`POST /api/v1/session`), and then uses:
 | `DELETE /api/v1/orders/<id>` | Cancel it |
 | `GET /api/v1/market/<symbol>/snapshot` | A quote: price, bid/ask, the day's range so far |
 | `GET /api/v1/market/<symbol>/kbars` | Closed K-bars over a date range, up to the simulated clock |
-| `GET /api/v1/market/data-availability` | Which symbols and windows are actually on disk |
+| `GET /api/v1/market/data-availability` | The price source's intervals and how far back each reaches |
 
 The full interactive spec is served by the process itself — open
 `http://127.0.0.1:8801/docs` while it is running.

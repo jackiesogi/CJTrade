@@ -109,7 +109,7 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 | `--host` / `AX_HOST` | 全部 | `127.0.0.1` | 只接受 loopback，其他位址直接拒絕；遠端請用 `ssh -L 8801:127.0.0.1:8801 <host>` |
 | `--port` / `AX_PORT` | 全部 | 8801 / 8802 / 8803 / 8888 | |
 | `--data` / `AX_DATA` | 全部 | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | 價格依序從哪裡來，寫法見下 |
-| `--start-date` / `AX_START_DATE` | backtest | 隨機挑有資料的一天 | 回放第一天；週末會往後移到週一 |
+| `--start-date` / `AX_START_DATE` | demo、backtest | 在資料來源可回溯範圍內隨機挑一天 | 回放第一天；週末會往後移到週一；必須在快取裡或資料來源可回溯範圍內 |
 | `--speed` / `AX_SPEED` | demo、backtest | 120 / 30000 | 每實際一秒前進的模擬秒數 |
 | `--preload-days` / `AX_PRELOAD_DAYS` | demo、backtest | 11 / 300 | 從起點起載入幾天的 K 線 |
 | `--skip-non-trading-hours` / `AX_SKIP_NON_TRADING_HOURS` | demo、backtest | `y` | 跳過盤後與週末；只接受 `y`/`n`（`yes`/`true`/`1`、`no`/`false`/`0`） |
@@ -144,13 +144,13 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 | `sinopac,cache:x.db` | 永豐優先；永豐失敗或沒資料才讀 x.db |
 | `offline` | 完全沒有資料 |
 
-回放（demo、backtest）啟動前會先檢查資料：有 `--start-date` 時那天必須有 1m K 棒；沒有時直接從快取檔裡有資料的日子隨機挑一天，快取檔沒有才用下載來源隨機試最多 30 天。找不到就以 exit code 2 結束並說明原因，不會帶著空市場啟動。
+回放（demo、backtest）啟動前會先檢查資料。可回溯範圍由每個下載來源在 `Capabilities` 自己宣告（`earliest` 最早日期、`lookback` 各週期往回幾天），例如 yfinance 的 1m 是最近 30 天、永豐從 2020-03-20 起，backend 不再寫死天數。有 `--start-date` 時那天必須在快取檔裡，或在某個來源的可回溯範圍內（再實際探測一次）；沒有時在可回溯範圍內隨機挑一個平日，優先挑快取已有的。所以 demo 隨機挑到的日子很近是因為 yfinance 只保留 30 天，不是 demo 自己限制；demo 也能用 `--start-date` 重現。找不到就以 exit code 2 結束並說明原因（例如 `yfinance 1m: last 30 days`），不會帶著空市場啟動。
 
 ### 組合與使用情境
 
 | # | 指令 | 用途 |
 |---|---|---|
-| 1 | `arenaxd` | 不需要帳號：回放 yfinance 最近的一天 |
+| 1 | `arenaxd` | 不需要帳號：回放 yfinance 最近的一天；加 `--start-date`（最近 30 天內）可完全重現 |
 | 2 | `arenaxd --backend=backtest --start-date=2025-04-14` | 回測指定期間，下載到的資料存進預設快取 |
 | 3 | `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | 用 `preload-prices` 建好的檔案離線重跑，結果可重現；CI 與整合測試用這組 |
 | 4 | `arenaxd --backend=backtest --account-start=<快照> --start-date=2025-05-01` | 分段回測（walk-forward），或接續中斷的那一段 |
@@ -165,7 +165,8 @@ arenaxd 啟動前檢查全部設定，一次列出所有問題，每一行都註
 
 | 設定 | 原因 |
 |---|---|
-| demo 搭配 `--start-date` | demo 自己挑最近的一天；要指定日期用 backtest |
+| `--start-date` 不在快取裡，也超出所有來源的可回溯範圍 | 訊息會列出每個來源的範圍 |
+| `--preload-days` 比來源可回溯的範圍還長 | 找不到能放下整段預載的起點 |
 | paper、real 搭配 `--speed`、`--preload-days`、`--skip-*` | 跑在真實時鐘上 |
 | real 搭配 `--account-start`、`--initial-balance`、成本設定 | 帳戶、現金與成本由永豐決定 |
 | demo、backtest 搭配 `--account-start=live` | 回放會把今天的持倉放到過去 |
@@ -177,9 +178,9 @@ arenaxd 啟動前檢查全部設定，一次列出所有問題，每一行都註
 | 不認得的 `AX_` 變數 | 通常是打錯字或舊名稱；訊息會寫出新名稱 |
 
 ```text
-$ uv run arenaxd --backend=demo --start-date=2025-04-14 --slippage-pct=0.1
+$ uv run arenaxd --backend=paper --start-date=2025-04-14 --slippage-pct=0.1
 arenaxd cannot start:
-  - --start-date does not apply to --backend=demo: demo replays a recent day it picks itself; use --backend=backtest to choose the day
+  - --start-date does not apply to --backend=paper: paper runs on the real clock; this is for demo, backtest
   - --slippage-pct is only used by --slippage-model=fixed_pct, and the model is 'none'
 ```
 
@@ -208,7 +209,7 @@ arenaxd cannot start:
 | | `DELETE /api/v1/orders/<order_id>` | 取消 |
 | Market | `GET /api/v1/market/<symbol>/snapshot` | 最新快照 |
 | | `GET /api/v1/market/<symbol>/kbars` | 參數 `start,end,interval`（`1m`、`5m`、`1h`、`1d`）；只回已收盤的 K 棒 |
-| | `GET /api/v1/market/data-availability` | 已知券商資料起訖（資訊用） |
+| | `GET /api/v1/market/data-availability` | 價格來源的週期，以及各週期可回溯到哪天（`earliest`，來自 `Capabilities`；資訊用） |
 
 ### 離線使用
 

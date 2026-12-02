@@ -10,13 +10,13 @@ from cjtrade.pkgs.logger import kv
 log = get_logger("ArenaX.backend.demo")
 
 
-# Upper bound on how far back the simulated "now" is placed. Roughly the 1m
-# history a free data source will serve, which is all this backend has.
-_MAX_DAYS_BACK = 20
-
-
 class ArenaX_Backend_None(ArenaX_BackendBase):
-	"""Replays a recent day it picks itself, on a simulated account."""
+	"""Replays a day from --data on a simulated account.
+
+	Starts like the backtest backend (start_replay): on --start-date, or on a
+	random day within what --data reaches. Its preset reads yfinance, which
+	keeps about 30 days of 1m bars, so a random demo day is a recent one.
+	"""
 
 	def __init__(
 		self,
@@ -24,6 +24,7 @@ class ArenaX_Backend_None(ArenaX_BackendBase):
 		playback_speed: float = 1.0,
 		num_days_preload: int = 3,
 		skip_data_preload: bool = False,
+		start_date: Optional[datetime] = None,   # None: a random day with bars
 		**kwargs
 	) -> None:
 		super().__init__(
@@ -33,18 +34,11 @@ class ArenaX_Backend_None(ArenaX_BackendBase):
 			skip_data_preload=skip_data_preload,
 			**kwargs
 		)
+		self._start_date = start_date
 		self.market = ArenaX_Market(market_data=self.market_data, data=self.data)
 		self.market.set_playback_speed(playback_speed)
 		self._initialize_market_time()
 
 	def _initialize_market_time(self) -> None:
-		"""Start on a random recent day with bars, or raise ReplayDataError.
-
-		At least `num_days_preload` days back, so the preload window fits in
-		data that exists, and no further than _MAX_DAYS_BACK -- unless the
-		preload is longer, in which case the preload wins.
-		"""
-		lo = max(int(self.num_days_preload), 1)
-		day = self.pick_replay_day(lo, max(lo, _MAX_DAYS_BACK))
-		self.market.set_historical_time_abs(real_init_time=datetime.now(), mock_init_time=day)
+		self.start_replay(self._start_date)
 		log.info("market time: %s", kv(self.market.get_market_time()))

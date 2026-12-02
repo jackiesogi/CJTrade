@@ -13,7 +13,8 @@ AX_PRELOAD_DAYS = 300
 AX_SKIP_NON_TRADING_HOURS = y
 AX_SKIP_DATA_PRELOAD = n
 
-# First day of the replay. Unset: a random day that has data.
+# First day of the replay. Unset: a random day within what --data reaches
+# (Sinopac: from 2020-03-20; yfinance: the last 30 days).
 # AX_START_DATE = 2025-04-14
 
 # ── Where the simulated account starts ─────────────────────────────────────

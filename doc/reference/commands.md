@@ -32,7 +32,7 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 
 | Backend | Port | Preset `--data` | Clock | Orders |
 |---|---|---|---|---|
-| `demo` | 8801 | `cache,yfinance` | a recent day it picks, 120× speed | ArenaX |
+| `demo` | 8801 | `cache,yfinance` | a recent day (yfinance keeps 30 days of 1m), or `--start-date`; 120× speed | ArenaX |
 | `backtest` | 8802 | `cache,sinopac,yfinance` | `--start-date`, or a random day with bars | ArenaX |
 | `paper` | 8803 | `cache,sinopac` | real time | ArenaX |
 | `real` | 8888 | `cache,sinopac` | real time | **real Sinopac account**; refuses to start without `I_UNDERSTAND_REAL_TRADING_RISKS=y` |
@@ -40,7 +40,7 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 | Option | For | Meaning |
 |---|---|---|
 | `--data` | all | where prices come from, in order: `sinopac`, `finmind`, `yfinance`, `cache` (the default price cache file), `cache:PATH` (another file), `offline` (nothing; last only) |
-| `--start-date` | backtest | first day of the replay |
+| `--start-date` | demo, backtest | first day of the replay; it must be in a cache or within the sources' reach |
 | `--account-start` | demo, backtest, paper | `fresh` (default), `live` (your Sinopac holdings; paper only) or a snapshot path |
 | `--initial-balance` | demo, backtest, paper | cash of a `fresh` account (default 100000) |
 | `--speed`, `--preload-days` | demo, backtest | clock speed, days of bars to load |

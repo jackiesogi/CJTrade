@@ -1,6 +1,7 @@
 """SinopacMarketData: bars and quotes through a Sinopac (shioaji) session."""
 from __future__ import annotations
 
+from datetime import date
 from datetime import timedelta
 from typing import List
 
@@ -18,6 +19,11 @@ from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
+
+
+# The first day Sinopac's kbars API serves (the date ArenaX has always
+# reported as its range).
+SINOPAC_KBARS_SINCE = date(2020, 3, 20)
 
 
 class SinopacMarketData(MarketData):
@@ -45,7 +51,8 @@ class SinopacMarketData(MarketData):
 
     @property
     def capabilities(self) -> Capabilities:
-        return Capabilities(intervals=frozenset(INTERVALS), snapshots=True, bid_ask=True)
+        return Capabilities(intervals=frozenset(INTERVALS), snapshots=True, bid_ask=True,
+                            earliest=SINOPAC_KBARS_SINCE)
 
     def get_kbars(self, symbol: str, start: TimeLike, end: TimeLike,
                   interval: str = "1m") -> List[Kbar]:

@@ -152,6 +152,26 @@ class ArenaX_BackendBase:
         self.caches = stack.caches
 
     # ── Where a replay can start ──────────────────────────────────────────────
+    #
+    # Bounded only by what --data says it can serve: each downloading source
+    # declares its reach in its Capabilities (earliest day, rolling lookback),
+    # and the cache files by what they hold. No backend keeps a limit of its
+    # own, which is why demo and backtest start the same way.
+
+    def replay_window(self) -> tuple:
+        """``(lo, hi)`` for a replay's first day, as midnights; `lo` None = unbounded.
+
+        `hi` leaves `num_days_preload` days before today, so the preload window
+        holds closed bars. `lo` is how far back the downloading sources in
+        --data reach for 1m bars.
+        """
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        hi = today - timedelta(days=max(int(self.num_days_preload), 1))
+        lo = None
+        if self.data_stack.has_downloading_source:
+            lo = self.market_data.earliest_bar("1m")
+            lo = lo.replace(hour=0, minute=0, second=0, microsecond=0) if lo else None
+        return lo, hi
 
     def has_bars_on(self, day: datetime) -> bool:
         """Whether --data holds 1m bars on `day` for any symbol.
@@ -167,42 +187,96 @@ class ArenaX_BackendBase:
             return self.market.fetching_available(day)
         return False
 
-    def pick_replay_day(self, min_days_back: int, max_days_back: int) -> datetime:
-        """A random weekday between `max_days_back` and `min_days_back` days ago with bars.
+    def pick_replay_day(self) -> datetime:
+        """A random weekday in replay_window() with bars.
 
-        Days the cache files already hold are chosen from directly, so an
-        offline run starts at once. Only when they hold none in the window
-        and --data downloads are random days probed, up to 30 of them.
+        With downloading sources, from the days their reach covers, taking
+        one the cache files already hold when there is one; with cache files
+        only, from the days they hold. A start drawn from cached days is
+        immediate, so an offline run never probes.
 
         Raises
         ------
         ReplayDataError
-            No day in the window has bars.
+            No day in the window has bars, or the sources say nothing about
+            how far back they reach and the caches hold nothing.
         """
-        now = datetime.now()
-        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        lo = today - timedelta(days=max_days_back)
-        hi = today - timedelta(days=min_days_back) + timedelta(days=1)   # whole days
-        days = sorted({d for c in self.caches for d in c.days_with_bars("1m", lo, hi)
+        lo, hi = self.replay_window()
+        downloads = self.data_stack.has_downloading_source
+        floor = lo if lo is not None else datetime.fromtimestamp(0)
+        days = sorted({d for c in self.caches
+                       for d in c.days_with_bars("1m", floor, hi + timedelta(days=1))
                        if d.weekday() < 5})
         if days:
             return random.choice(days)
-        if self.data_stack.has_downloading_source:
+        if downloads and lo is not None and lo <= hi:
+            span = (hi - lo).days
             for _ in range(30):
-                day = now - timedelta(days=random.randint(min_days_back, max_days_back))
+                day = lo + timedelta(days=random.randint(0, span))
                 if day.weekday() < 5 and self.market.fetching_available(day):
                     return day
+        spec = self.data_stack.spec
+        if downloads and lo is not None and lo > hi:
+            raise ReplayDataError(
+                f"--preload-days={self.num_days_preload} is longer than what --data reaches "
+                f"({self.market_data.reach_text('1m')}); lower it, or give --start-date "
+                "on a day a cache holds")
+        if downloads and lo is None:
+            raise ReplayDataError(
+                f"--data={spec}: no source says how far back its 1m bars go "
+                f"({self.market_data.reach_text('1m')}) and no cache holds any; "
+                "give --start-date")
+        where = f"between {lo.date()} and {hi.date()}" if lo else f"up to {hi.date()}"
         raise ReplayDataError(
-            f"--data={self.data_stack.spec} has no 1m bars between {lo.date()} and "
-            f"{(hi - timedelta(days=1)).date()}; fill a cache with preload-prices, or give --start-date "
-            "inside the data you have (backtest)")
+            f"--data={spec} has no 1m bars {where}; fill a cache with "
+            "preload-prices, or give --start-date inside the data you have")
 
     def require_bars_on(self, day: datetime) -> None:
-        """Raise ReplayDataError unless --data has 1m bars on `day`."""
+        """Raise ReplayDataError unless --data has 1m bars on `day`.
+
+        A day the caches hold is fine whatever the sources' reach. Otherwise
+        a day outside the sources' declared reach is refused with that reach,
+        before any download is tried.
+        """
+        day = day.replace(hour=0, minute=0, second=0, microsecond=0)
+        spec = self.data_stack.spec
+        if any(c.has_bars("1m", day, day + timedelta(days=1)) for c in self.caches):
+            return
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        if day > today:
+            raise ReplayDataError(f"--start-date={day.date()} is in the future")
+        lo, _ = self.replay_window()
+        if self.data_stack.has_downloading_source and lo is not None and day < lo:
+            raise ReplayDataError(
+                f"--start-date={day.date()}: before what --data reaches "
+                f"({self.market_data.reach_text('1m')}), and no cache holds that day; "
+                "fill a cache with preload-prices or pick a later day")
         if not self.has_bars_on(day):
             raise ReplayDataError(
-                f"--start-date={day.date()}: --data={self.data_stack.spec} has no 1m bars "
+                f"--start-date={day.date()}: --data={spec} has no 1m bars "
                 "that day; fill a cache with preload-prices or pick a day it holds")
+
+    def start_replay(self, start_date: Optional[datetime]) -> None:
+        """Put the clock on `start_date` (the next weekday if it is a weekend) or a random day.
+
+        Shared by the demo and backtest backends, which differ only in their
+        presets. Raises ValueError when --data serves no 1m bars and
+        ReplayDataError when it has none to replay.
+        """
+        if not self.data.supports("1m"):
+            raise ValueError(
+                f"a replay steps through 1m bars, and {self.data.name} does not "
+                "serve them; choose a source that does (e.g. sinopac, yfinance)")
+        if start_date is not None:
+            day = start_date
+            while day.weekday() >= 5:
+                day += timedelta(days=1)
+            self.require_bars_on(day)
+            log.info("start date: %s", day.date())
+        else:
+            day = self.pick_replay_day()
+            log.info("start date: %s (random)", day.date())
+        self.market.set_historical_time_abs(real_init_time=datetime.now(), mock_init_time=day)
 
     @property
     def snapshot_in(self) -> Optional[str]:

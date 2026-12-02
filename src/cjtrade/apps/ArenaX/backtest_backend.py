@@ -1,5 +1,4 @@
 from datetime import datetime
-from datetime import timedelta
 from typing import Optional
 
 from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
@@ -10,12 +9,14 @@ from cjtrade.pkgs.logger import kv
 
 log = get_logger("ArenaX.backend.backtest")
 
-# How far back a random start may land when no --start-date is given.
-_MAX_DAYS_BACK = 1300
-
 
 class ArenaX_Backend_Historical(ArenaX_BackendBase):
-    """Replays any period, on a simulated account."""
+    """Replays any period --data reaches, on a simulated account.
+
+    Starts on --start-date, or on a random day within what --data reaches
+    (start_replay); how far back that is comes from the sources' own
+    Capabilities, not from a limit kept here.
+    """
 
     def __init__(
         self,
@@ -39,28 +40,5 @@ class ArenaX_Backend_Historical(ArenaX_BackendBase):
         self._initialize_market_time()
 
     def _initialize_market_time(self) -> None:
-        """Start on --start-date (the next weekday if it falls on a weekend) or a random day.
-
-        Raises
-        ------
-        ValueError
-            --data does not serve 1m bars.
-        ReplayDataError
-            No bars on --start-date, or on any day in the random window.
-        """
-        if not self.data.supports("1m"):
-            raise ValueError(
-                f"the historical backend replays 1m bars, and {self.data.name} "
-                f"does not serve them; choose a source that does (e.g. sinopac, yfinance)")
-        if self._start_date is not None:
-            day = self._start_date
-            while day.weekday() >= 5:
-                day += timedelta(days=1)
-            self.require_bars_on(day)
-            log.info("start date: %s", day.date())
-        else:
-            day = self.pick_replay_day(max(int(self.num_days_preload), 1),
-                                       max(int(self.num_days_preload), _MAX_DAYS_BACK))
-            log.info("start date: %s (random)", day.date())
-        self.market.set_historical_time_abs(real_init_time=datetime.now(), mock_init_time=day)
+        self.start_replay(self._start_date)
         log.info("market time: %s", kv(self.market.get_market_time()))

@@ -154,8 +154,9 @@ SETTINGS: Sequence[Setting] = (
             "Where prices come from, in order: sinopac, finmind, yfinance, cache "
             "(the default price cache file), cache:PATH (another file) and offline "
             "(nothing; last only). E.g. cache,yfinance or cache:exp.db.", "SPEC"),
-    Setting("start_date", _date, ("backtest",),
-            "First trading day of the replay. Unset: a random day with data.", "YYYY-MM-DD"),
+    Setting("start_date", _date, REPLAY,
+            "First trading day of the replay; it must have 1m bars in --data. Unset: a "
+            "random day within what --data reaches.", "YYYY-MM-DD"),
     Setting("speed", _float(0), REPLAY,
             "Simulated seconds per real second, e.g. 120 or 30000.", "X"),
     Setting("preload_days", _int_at_least(1), REPLAY,
@@ -223,8 +224,6 @@ def _where(setting: Setting, origin: str) -> str:
 
 
 def _why_not(s: Setting, backend: str) -> str:
-    if s.name == "start_date" and backend == "demo":
-        return "demo replays a recent day it picks itself; use --backend=backtest to choose the day"
     if backend == "real" and s.backends == SIMULATED:
         return "real trades on your Sinopac account, which sets its own cash, positions and costs"
     if backend in ("paper", "real") and set(s.backends) <= set(REPLAY):

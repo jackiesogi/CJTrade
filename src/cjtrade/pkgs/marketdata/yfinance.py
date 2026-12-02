@@ -16,6 +16,11 @@ from cjtrade.pkgs.marketdata.base import TimeLike
 from cjtrade.pkgs.marketdata.base import to_window
 from cjtrade.pkgs.models.kbar import Kbar
 
+# How far back Yahoo keeps each intraday interval (its documented limits:
+# 30 days of 1m, 60 of 5m-30m, 730 of 1h). Daily bars go back decades.
+_YF_LOOKBACK = {"1m": timedelta(days=30), "5m": timedelta(days=60),
+                "15m": timedelta(days=60), "30m": timedelta(days=60),
+                "1h": timedelta(days=730)}
 _YF_INTERVAL = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
                 "1h": "60m", "1d": "1d"}
 
@@ -48,7 +53,7 @@ class YFinanceMarketData(MarketData):
 
     @property
     def capabilities(self) -> Capabilities:
-        return Capabilities(intervals=frozenset(_YF_INTERVAL))
+        return Capabilities(intervals=frozenset(_YF_INTERVAL), lookback=_YF_LOOKBACK)
 
     def _download(self, ticker: str, start: datetime, end: datetime, interval: str):
         import yfinance as yf

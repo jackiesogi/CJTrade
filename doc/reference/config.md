@@ -84,7 +84,7 @@ keys in `.env` and `*.cjconf` files), the backend's preset
 | `--host` | `AX_HOST` | all | `127.0.0.1` | loopback address to bind |
 | `--port` | `AX_PORT` | all | 8801 / 8802 / 8803 / 8888 | port to listen on |
 | `--data` | `AX_DATA` | all | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | where prices come from, in order |
-| `--start-date` | `AX_START_DATE` | backtest | random day with bars | first day of the replay |
+| `--start-date` | `AX_START_DATE` | demo, backtest | random day within the sources' reach | first day of the replay |
 | `--speed` | `AX_SPEED` | demo, backtest | 120 / 30000 | simulated seconds per real second |
 | `--preload-days` | `AX_PRELOAD_DAYS` | demo, backtest | 11 / 300 | days of bars loaded from the start |
 | `--skip-non-trading-hours` | `AX_SKIP_NON_TRADING_HOURS` | demo, backtest | `y` | jump over nights and weekends |
@@ -105,7 +105,7 @@ Common combinations:
 
 | Command | Use it to |
 |---|---|
-| `arenaxd` | try ArenaX with no account: a recent day from yfinance |
+| `arenaxd` | try ArenaX with no account: a recent day from yfinance (`--start-date` to repeat it) |
 | `arenaxd --backend=backtest --start-date=2025-04-14` | backtest a chosen period, caching what it downloads |
 | `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | rerun an experiment on a file filled by `preload-prices`, offline |
 | `arenaxd --backend=backtest --account-start=<snapshot> --start-date=...` | backtest in stages, or continue a run |

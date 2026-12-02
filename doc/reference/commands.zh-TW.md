@@ -29,7 +29,7 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 
 | Backend | 埠 | 預設 `--data` | 時鐘 | 委託 |
 |---|---|---|---|---|
-| `demo` | 8801 | `cache,yfinance` | 自己挑最近的一天，120 倍速 | ArenaX |
+| `demo` | 8801 | `cache,yfinance` | 最近的一天（yfinance 只保留 30 天的 1m），或 `--start-date`；120 倍速 | ArenaX |
 | `backtest` | 8802 | `cache,sinopac,yfinance` | `--start-date`，或隨機挑有資料的一天 | ArenaX |
 | `paper` | 8803 | `cache,sinopac` | 實際時間 | ArenaX |
 | `real` | 8888 | `cache,sinopac` | 實際時間 | **Sinopac 正式帳戶**；沒有設定 `I_UNDERSTAND_REAL_TRADING_RISKS=y` 就拒絕啟動 |
@@ -37,7 +37,7 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 | 選項 | 適用 | 說明 |
 |---|---|---|
 | `--data` | 全部 | 價格依序從哪裡來：`sinopac`、`finmind`、`yfinance`、`cache`（預設價格快取檔）、`cache:PATH`（另一個檔案）、`offline`（沒有資料，只能放最後） |
-| `--start-date` | backtest | 回放的第一天 |
+| `--start-date` | demo、backtest | 回放的第一天；必須在快取裡，或在資料來源可回溯的範圍內 |
 | `--account-start` | demo、backtest、paper | `fresh`（預設）、`live`（帶入永豐持倉，僅 paper）或快照路徑 |
 | `--initial-balance` | demo、backtest、paper | `fresh` 帳戶的起始現金（預設 100000） |
 | `--speed`、`--preload-days` | demo、backtest | 時鐘速度、要載入幾天的 K 線 |

@@ -29,7 +29,7 @@ ArenaX has four backends (`--backend=`):
 
 | backend | clock | preset `--data` | orders go to | port |
 |---|---|---|---|---|
-| `demo` | replay of a recent day it picks | `cache,yfinance` | ArenaX matching | 8801 |
+| `demo` | replay of a recent day, or `--start-date` | `cache,yfinance` | ArenaX matching | 8801 |
 | `backtest` | replay of any period (`--start-date`) | `cache,sinopac,yfinance` | ArenaX matching | 8802 |
 | `paper` | real time, live quotes | `cache,sinopac` | ArenaX matching | 8803 |
 | `real` | real time | `cache,sinopac` | **real Sinopac** — needs `I_UNDERSTAND_REAL_TRADING_RISKS=y` | 8888 |
@@ -98,7 +98,7 @@ result.
 |---|---|---|---|
 | `--port` | all | 8801 / 8802 / 8803 / 8888 | `cjtrade --mode=` expects these; `ARENAX_PORT` points clients elsewhere |
 | `--data` | all | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | where prices come from (grammar below) |
-| `--start-date` | backtest | random day with bars | first replay day, `YYYY-MM-DD`; a weekend moves to Monday |
+| `--start-date` | demo, backtest | random day within the sources' reach | first replay day, `YYYY-MM-DD`; a weekend moves to Monday |
 | `--speed` | demo, backtest | 120 / 30000 | simulated s per real s; the engine's ReplayClock steps the clock itself |
 | `--preload-days` | demo, backtest | 11 / 300 | days loaded from the start; must cover the engine's `--days` (+1) or the engine refuses |
 | `--account-start` | demo, backtest, paper | `fresh` | `fresh`, `live` (paper only), or a snapshot path |
@@ -152,8 +152,13 @@ older 1m windows need `sinopac` or a cache that already holds them.
   setting cannot apply, when `--start-date` has no 1m bars in `--data`, or
   when a replay window has none at all. Read the log instead of polling
   `/health` forever.
-- Without `--start-date`, a replay picks a random weekday the cache files
-  hold, so two runs differ. Always pass `--start-date` (and the same date to
+- How far back a replay may start comes from each downloading source's
+  `Capabilities` (`earliest`, `lookback`; read with `MarketData.earliest_bar`),
+  never from a backend constant: yfinance 1m is the last 30 days, Sinopac from
+  2020-03-20. A `--start-date` outside that and not in a cache is refused with
+  the reach in the message. A new source states its reach there.
+- Without `--start-date`, a replay picks a random weekday inside the reach
+  (cached days first), so two runs differ. Always pass `--start-date` (and the same date to
   `cjtrade --start-date`) when results must be compared.
 - An `AX_` variable left in the environment beats the preset, and an unknown
   or old name (`AX_HOST_PORT`, `AX_DATA_SOURCES`, `AX_PRICE_DB_PATH`,

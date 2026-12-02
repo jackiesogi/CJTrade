@@ -98,10 +98,6 @@ _FINISHED_ORDER_STATUSES = frozenset((
     OrderStatus.REJECTED.value,
 ))
 
-BROKER_KBAR_DATA_AVAILABILITY = {
-    "sinopac": { "start": "2020-03-20", "end": "3000-12-31" },
-    "yuanta":  { "start": "2000-01-01", "end": "3000-12-31" },  # need verification
-}
 
 # CJCONF is for the brokers / services configuration (e.g. API keys, certs, etc.)
 def load_cjconf():
@@ -240,9 +236,10 @@ class ArenaX_BrokerSideServer:
         if b in REPLAY:
             kwargs.update(playback_speed=settings.get("speed", 1.0),
                           num_days_preload=settings.get("preload_days", 3),
-                          skip_data_preload=settings.get("skip_data_preload", False))
+                          skip_data_preload=settings.get("skip_data_preload", False),
+                          start_date=settings.start_date)
         if b == "backtest":
-            return ArenaX_Backend_Historical(start_date=settings.start_date, **kwargs), real
+            return ArenaX_Backend_Historical(**kwargs), real
         if b == "demo":
             return ArenaX_Backend_None(**kwargs), real
         if b == "paper":
@@ -761,32 +758,29 @@ class ArenaX_BrokerSideServer:
         @app.get("/api/v1/market/data-availability")
         @app.doc(tags=["Market"])
         def market_data_availability():
-            """Informational endpoint: returns known real-broker date range if
-            a real account is connected.  Clients should NOT use this to decide
-            whether to call the kbars route – that endpoint handles all source
-            selection internally (price_db → real broker → yfinance).
+            """How far back the price source reaches, per interval. Informational.
+
+            ``earliest`` maps each interval the source serves to the first
+            moment its downloading sources can serve it (ISO 8601), or null
+            when nothing limits it, as the sources declare in their
+            Capabilities. Cache files are not counted: what one holds is
+            asked for with the kbars route. Clients should NOT use this to
+            decide whether to call kbars, which handles source selection.
             """
             source = getattr(self.backend, "market_data", None)
             caps = source.capabilities if source is not None else None
-            info = {
+            intervals = sorted(caps.intervals) if caps else []
+            earliest = {}
+            for interval in intervals:
+                moment = source.earliest_bar(interval)
+                earliest[interval] = moment.isoformat() if moment else None
+            return jsonify({
                 "ok": True,
                 "source": source.name if source is not None else None,
-                "intervals": sorted(caps.intervals) if caps else [],
+                "intervals": intervals,
+                "earliest": earliest,
                 "has_real_broker": self.backend.real_account is not None,
-            }
-            if self.backend.real_account is not None:
-                try:
-                    broker = self.backend.real_account.get_broker_name()
-                    availability = BROKER_KBAR_DATA_AVAILABILITY.get(broker, {})
-                    info.update(broker=broker,
-                                available_start=availability.get("start"),
-                                available_end=availability.get("end"))
-                except Exception:
-                    log.exception("data availability: broker query failed")
-                    return jsonify({"ok": False,
-                                    "error": "could not query the broker"}), 500
-            return jsonify(info), 200
-
+            }), 200
 
         @app.get("/api/v1/market/<string:symbol>/kbars")
         @app.doc(tags=["Market"])
