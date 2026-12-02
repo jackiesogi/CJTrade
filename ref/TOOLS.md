@@ -213,7 +213,7 @@ arenaxd cannot start:
 ### 離線使用
 
 ```sh
-uv run preload-prices --data=cache:exp.db,sinopac --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
+uv run preload-prices --output exp.db --data sinopac --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
 CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-09-01
 ```
 
@@ -507,10 +507,11 @@ uv run backtest --symbol 2330 --show-params --interval 1d
 | `--start` | 必填 | `YYYY-MM-DD` |
 | `--end` | 明天 | 不含當日（半開區間） |
 | `--interval` | `1m,5m,1h,1d` | 可選 `1m,5m,15m,30m,1h,1d` |
-| `--data` | `cache,finmind,yfinance` | 寫法同 arenaxd，但第一項必須是要補齊的快取檔（`cache` 或 `cache:PATH`），後面至少一個下載來源；含 `sinopac` 時會登入永豐 |
+| `--output` | `<cache>/arenax_price.db` | 要寫入的檔案 |
+| `--data` | `finmind,yfinance` | 從哪裡讀 K 棒，寫法與意義同 arenaxd；`cache`／`cache:PATH` 讀磁碟上的檔案（`--data cache` 可從共用快取複製一段出來，不下載）；含 `sinopac` 時會登入永豐 |
 
 ```sh
-uv run preload-prices --data=cache:exp.db,finmind,yfinance --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
+uv run preload-prices --output exp.db --data finmind,yfinance --symbols 2330,2317 --start 2025-09-01 --end 2025-10-01
 ```
 
 ## `insight`
@@ -801,7 +802,7 @@ AX_DATA=cache,finmind,yfinance uv run finhub
 ### 離線實驗
 
 ```sh
-uv run preload-prices --data=cache:exp.db,sinopac --symbols 2317 --start 2025-09-01 --end 2025-10-01
+uv run preload-prices --output exp.db --data sinopac --symbols 2317 --start 2025-09-01 --end 2025-10-01
 uv run python scripts/price_db_report.py --db exp.db -s 2317
 CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-09-01 &
 ```

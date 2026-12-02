@@ -146,7 +146,7 @@ A reproducible experiment, end to end:
 
 <!-- cjcheck: static -->
 ```sh
-uv run preload-prices --data=cache:exp.db,sinopac --symbols 2330,2317 --start 2025-04-07 --end 2025-04-19
+uv run preload-prices --output exp.db --data sinopac --symbols 2330,2317 --start 2025-04-07 --end 2025-04-19
 CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14
 ```
 

@@ -221,7 +221,7 @@ done
 
 ```bash
 cd ~/Downloads/gitrepo/CJTrade
-(for v in $(compgen -v AX_); do unset "$v"; done; \
+(unset $(env | grep -o '^AX_[A-Z_]*'); \
  nohup uv run arenaxd --backend=backtest --port=8802 > /tmp/arenaxd.log 2>&1 &)
 until curl -s --max-time 3 http://127.0.0.1:8802/health | jq -e '.running==true' >/dev/null; do sleep 1; done
 echo ready

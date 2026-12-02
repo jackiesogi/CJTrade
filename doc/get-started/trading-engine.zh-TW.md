@@ -53,7 +53,7 @@ sequenceDiagram
 把 2357 三週的 1 分 K 下載到檔案。只有這一步需要網路：
 
 ```sh
-uv run preload-prices --data=cache:prices.db,yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
+uv run preload-prices --output prices.db --data yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
 ```
 
 時間區間必須在最近 30 天內，這是免費分 K 來源 Yahoo Finance 的保留上限。

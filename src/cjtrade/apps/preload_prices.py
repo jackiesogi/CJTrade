@@ -3,13 +3,16 @@ apps/preload_prices.py
 ~~~~~~~~~~~~~~~~~~~~~~
 Download bars into a price cache file, so ArenaX can run on it offline.
 
-    preload-prices --data cache:exp.db,sinopac --symbols 2330,2317 \\
+    preload-prices --output exp.db --data sinopac --symbols 2330,2317 \\
                    --start 2025-09-01 --end 2025-10-01
     arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-09-01
 
-``--data`` is spelled as for arenaxd: it must start with the cache file to
-fill (``cache`` for the default one, ``cache:PATH`` for another) and name at
-least one source that downloads after it.
+``--output`` is the file to fill (default: the shared price cache).
+``--data`` is where bars are read from, spelled and meaning exactly what it
+does for arenaxd: ``sinopac``, ``finmind``, ``yfinance``, and ``cache`` /
+``cache:PATH`` to read from price files already on disk -- so
+``--output exp.db --data cache`` copies a window out of the shared cache
+without any download.
 
 The window is half-open: ``--end 2025-10-01`` stops before 1 October.
 Only windows the file lacks are fetched, so running it again tops a file up
@@ -17,20 +20,25 @@ rather than downloading everything twice. Bars still forming are never
 stored, so a file filled during a session holds complete bars only.
 
 The file is the same SQLite format as the default cache
-(``paths.price_db_path()``); name a new path in ``cache:PATH`` to get a
-clean one that holds exactly what was asked for.
+(``paths.price_db_path()``); give ``--output`` a new path to get a clean one
+that holds exactly what was asked for.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import date
 from datetime import timedelta
+from pathlib import Path
 from typing import List
 from typing import Optional
 
+from cjtrade.pkgs import paths
 from cjtrade.pkgs.logger import get_console
 from cjtrade.pkgs.logger import setup_logging
+from cjtrade.pkgs.marketdata import Cached
+from cjtrade.pkgs.marketdata import PriceCache
 from cjtrade.pkgs.marketdata.base import INTERVALS
 from cjtrade.pkgs.marketdata.base import MarketDataError
 from cjtrade.pkgs.marketdata.base import to_window
@@ -53,26 +61,27 @@ def _sinopac_broker():
     return client
 
 
-def preload(data: str, symbols: List[str], start: str, end: str,
+def preload(output: str, data: str, symbols: List[str], start: str, end: str,
             intervals: List[str]) -> int:
-    """Fill the first cache in `data` with `symbols`' bars in ``[start, end)``.
+    """Fill `output` with `symbols`' bars in ``[start, end)``, read through `data`.
 
-    Returns how many bars are there. Every cache in `data` keeps what it
-    fetches, as when arenaxd reads through the same spec.
+    Only windows `output` lacks are read. Returns how many bars `output`
+    holds for the request. A cache named in `data` keeps what it reads, as it
+    does under arenaxd.
 
     Raises
     ------
     DataSpecError
-        `data` does not start with a cache, or names nothing that downloads.
+        `data` does not parse, or names nothing to read from.
     """
     entries = parse(data)
-    if entries[0].kind != "cache":
-        raise DataSpecError("must start with the cache file to fill, e.g. cache:exp.db,yfinance")
-    if not any(e.kind == "source" for e in entries):
-        raise DataSpecError("names nothing that downloads; add sinopac, finmind or yfinance")
+    if all(e.kind == "offline" for e in entries):
+        raise DataSpecError("names nothing to read from; use sinopac, finmind, yfinance "
+                            "or cache[:PATH]")
     sinopac = _sinopac_broker() if any(e.name == "sinopac" for e in entries) else None
     stack = build(data, sinopac=sinopac)
-    cached = stack.data
+    target = PriceCache(output)
+    cached = Cached(stack.data, target)
     start_dt, end_dt = to_window(start, end)
     total = 0
     try:
@@ -89,6 +98,7 @@ def preload(data: str, symbols: List[str], start: str, end: str,
                         if bars else "none")
                 out.info(f"{symbol} {interval}: {len(bars)} bars over {days} days ({span})")
     finally:
+        target.close()
         for cache in stack.caches:
             cache.close()
         if sinopac is not None:
@@ -101,10 +111,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="preload-prices",
         description="Download bars into a price cache file for offline ArenaX runs.")
-    parser.add_argument("--data", default="cache,finmind,yfinance",
-                        help="The cache file to fill, then where to download from, as "
-                             "for arenaxd: cache (the default file) or cache:PATH, then "
-                             "sinopac, finmind or yfinance. Default: cache,finmind,yfinance.")
+    parser.add_argument("--output", default=None,
+                        help="Price file to fill; created if missing. "
+                             "Default: the shared price cache.")
+    parser.add_argument("--data", default="finmind,yfinance",
+                        help="Where to read bars from, in order, as for arenaxd: "
+                             "sinopac, finmind, yfinance, and cache or cache:PATH for "
+                             "files already on disk. Default: finmind,yfinance.")
     parser.add_argument("--symbols", required=True, help="Comma-separated, e.g. 2330,2317.")
     parser.add_argument("--start", required=True, help="First day, YYYY-MM-DD.")
     parser.add_argument("--end", default=None,
@@ -116,6 +129,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                              "An offline server only has what was preloaded.")
     args = parser.parse_args(argv)
 
+    output = str(Path(os.path.expanduser(args.output)).resolve()) if args.output \
+        else str(paths.price_db_path())
     end = args.end or (date.today() + timedelta(days=1)).isoformat()
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
     intervals = [i.strip() for i in args.interval.split(",") if i.strip()]
@@ -123,10 +138,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if bad or not symbols:
         parser.error(f"unknown interval(s) {bad}" if bad else "no symbols given")
     try:
-        total = preload(args.data, symbols, args.start, end, intervals)
+        total = preload(output, args.data, symbols, args.start, end, intervals)
     except DataSpecError as e:
         parser.error(f"--data={args.data!r} {e}")
-    out.info(f"{total} bars in {parse(args.data)[0].path}")
+    out.info(f"{total} bars in {output}")
     return 0
 
 

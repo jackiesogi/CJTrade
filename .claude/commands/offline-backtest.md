@@ -7,7 +7,7 @@ Arguments: $ARGUMENTS (symbols, start date, number of days).
 
 1. Use the shared price cache (`uv run python -c "from cjtrade.pkgs import paths; print(paths.price_db_path())"`),
    or a file given by the user. If the window may be missing, preload it
-   first with `uv run preload-prices --data=cache:<file>,yfinance --symbols <symbols> --start <start>`
+   first with `uv run preload-prices --output <file> --data yfinance --symbols <symbols> --start <start>`
    (this one step does use the network).
 2. Start the server in the background, offline, and wait until
    `curl -s localhost:8802/health` reports `"running":true`:

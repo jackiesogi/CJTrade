@@ -1,6 +1,7 @@
 import enum
 import logging
 import os
+import signal
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -1079,6 +1080,10 @@ class ArenaX_BrokerSideServer:
             # )
             self.backend.market.adjust_time(hours_to_jump)
 
+def _raise_keyboard_interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
     import argparse
 
@@ -1107,6 +1112,10 @@ def main():
         raise SystemExit(2)
     host, port = settings.host, settings.port
     log.info("starting on %s:%s, backend=%s", host, port, settings.backend)
+    # SIGTERM (kill, Popen.terminate(), FinHub stopping a run) shuts down
+    # like Ctrl-C, so the account snapshot is written either way. It used to
+    # be written on Ctrl-C only, which left nothing to --account-start from.
+    signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

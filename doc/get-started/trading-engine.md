@@ -64,7 +64,7 @@ Fetch three weeks of 1-minute bars for 2357 into a file. This is the only
 step that needs the network:
 
 ```sh
-uv run preload-prices --data=cache:prices.db,yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
+uv run preload-prices --output prices.db --data yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
 ```
 
 The window must fall within the last 30 days, the limit of Yahoo Finance,

@@ -91,7 +91,8 @@ missing from the file are fetched.
 | `--start` | required | first day, `YYYY-MM-DD` |
 | `--end` | tomorrow | day to stop before |
 | `--interval` | `1m,5m,1h,1d` | bar sizes |
-| `--data` | `cache,finmind,yfinance` | as for arenaxd: the cache file to fill first (`cache` or `cache:PATH`), then where to download from; `sinopac` needs an account |
+| `--output` | the shared price cache | the file to fill; created if missing |
+| `--data` | `finmind,yfinance` | where to read bars from, as for arenaxd; `cache`/`cache:PATH` read files on disk, `sinopac` needs an account |
 
 ## `insight` {#insight}
 

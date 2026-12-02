@@ -82,7 +82,8 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 | `--start` | 必填 | 第一天，`YYYY-MM-DD` |
 | `--end` | 明天 | 結束日（不含當天） |
 | `--interval` | `1m,5m,1h,1d` | K 棒週期 |
-| `--data` | `cache,finmind,yfinance` | 寫法同 arenaxd：先寫要補齊的快取檔（`cache` 或 `cache:PATH`），再寫要從哪裡下載；`sinopac` 需要帳戶 |
+| `--output` | 共用的價格快取 | 要寫入的檔案；不存在時自動建立 |
+| `--data` | `finmind,yfinance` | 從哪裡讀 K 棒，寫法同 arenaxd；`cache`／`cache:PATH` 讀磁碟上的檔案，`sinopac` 需要帳戶 |
 
 ## `insight` {#insight}
 

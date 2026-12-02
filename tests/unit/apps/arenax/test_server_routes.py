@@ -551,3 +551,11 @@ class TestWerkzeugAccessFilter:
         assert bss._WerkzeugAccessFilter().filter(record) is True
         assert record.msg == '"GET /health" 200 -'
         assert record.args is None
+
+
+class TestShutdownSignal:
+    def test_sigterm_shuts_down_like_ctrl_c_so_the_snapshot_is_written(self):
+        """main() catches KeyboardInterrupt to stop the backend, which writes the snapshot."""
+        import signal
+        with pytest.raises(KeyboardInterrupt):
+            bss._raise_keyboard_interrupt(signal.SIGTERM, None)
