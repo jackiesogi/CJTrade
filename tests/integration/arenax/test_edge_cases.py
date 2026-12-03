@@ -112,7 +112,7 @@ class TestEdgeCases:
         client.disconnect()
 
         order = make_order()
-        with pytest.raises(Exception):
+        with pytest.raises(ConnectionError):
             client.place_order(order)
 
         # Reconnect so the fixture teardown (client.disconnect) doesn't fail

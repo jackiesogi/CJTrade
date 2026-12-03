@@ -1,4 +1,5 @@
 """Unit tests for cjtrade.pkgs.models — pure dataclass/enum tests, no I/O."""
+import dataclasses
 import uuid
 from datetime import datetime
 
@@ -36,7 +37,7 @@ class TestProduct:
 
     def test_frozen(self):
         p = Product(symbol="0050")
-        with pytest.raises(Exception):  # FrozenInstanceError
+        with pytest.raises(dataclasses.FrozenInstanceError):
             p.symbol = "2330"
 
     def test_to_dict(self):

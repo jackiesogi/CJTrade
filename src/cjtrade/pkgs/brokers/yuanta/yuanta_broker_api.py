@@ -327,7 +327,7 @@ class YuantaBrokerAPI(BrokerAPIBase):
                 q.StockCode = s
                 quotes.Add(q)
             res = self._call("GetWatchListAll",
-                             lambda: self.trader.GetWatchListAll(self.account, quotes, self._lang()))
+                             lambda quotes=quotes: self.trader.GetWatchListAll(self.account, quotes, self._lang()))
             for row in getattr(res, "QueryWatchList", None) or []:
                 code = yx.text(getattr(row, "StkCode", ""))
                 if code and (yx.num(getattr(row, "DealPrice", 0)) or yx.num(getattr(row, "OpenRefPrice", 0))):

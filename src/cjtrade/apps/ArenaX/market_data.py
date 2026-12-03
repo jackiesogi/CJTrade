@@ -161,7 +161,6 @@ class ArenaX_Market:
         # yfinance api only keeps minute data within the last 30 days
         self.real_init_time = real_init_time
 
-        real_current_time = self.real_init_time
         self.start_date = mock_init_time
         self.start_date = self.start_date.replace(hour=9, minute=0, second=0, microsecond=0)
 

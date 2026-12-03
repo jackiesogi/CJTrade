@@ -284,7 +284,6 @@ class TWSEDataParser:
             return "其他"
 
         title_lower = title.lower()
-        content_lower = content.lower() if content else ""
 
         # 財務相關
         if any(keyword in title_lower for keyword in ['財報', '財務', '營收', '獲利', '盈餘', '損益', 'eps']):

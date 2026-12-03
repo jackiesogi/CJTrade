@@ -1,6 +1,10 @@
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cjtrade.pkgs.db.db_base import DatabaseConnection
 
 # For supporting parameterized query
 class SqlCommand():
@@ -16,10 +20,9 @@ class SqlCommand():
 
     Warnings
     --------
-    Placeholder, unused: the ``Database`` annotation is undefined, so
-    importing this module raises NameError.
+    Placeholder, unused.
     """
-    def __init__(self, sql_command: str, db_connection: Database):
+    def __init__(self, sql_command: str, db_connection: "DatabaseConnection"):
         self.command = sql_command
         self.db_connection = db_connection
         self.parameters: Dict[str, Any] = {}

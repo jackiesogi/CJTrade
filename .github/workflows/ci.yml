@@ -46,7 +46,7 @@ jobs:
       # thing here: the files this push or pull request changed.
       - name: Run the file hooks on the changed files
         env:
-          SKIP: docs-readme,unit,integration-arenax,integration-engine,integration-apps,integration-cjshell-arenax,integration-cjshell-sinopac
+          SKIP: lint-python,docs-readme,unit,integration-arenax,integration-engine,integration-apps,integration-cjshell-arenax,integration-cjshell-sinopac
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
@@ -67,6 +67,18 @@ jobs:
           echo "Checking files changed in $base...HEAD"
           uv run pre-commit run --show-diff-on-failure --from-ref "$base" --to-ref HEAD
 
+  lint-python:
+    name: "lint: Python (ruff)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      - run: uv run ruff check src tests scripts
   docs-readme:
     name: "docs: README examples start"
     runs-on: ubuntu-latest
@@ -168,6 +180,35 @@ jobs:
       # from a *.cjconf; it needs no secret.
       - run: uv run pytest tests/integration/cjshell -v
 
+  # The same tests on macOS, which the apps and the docs claim to support.
+  # Separate jobs rather than a matrix, so the Linux job names that the
+  # master ruleset requires do not change.
+  unit-macos:
+    name: "unit: tests/unit on macOS"
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      - run: uv run pytest tests/unit/ --tb=short -q
+  integration-macos:
+    name: "integration: tests/integration on macOS"
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      # Offline arenaxd on recorded bars; the Sinopac shell test needs
+      # --cjshell-broker=sinopac and does not run here.
+      - run: uv run pytest tests/integration -q
   # Whether the Sinopac secrets are set, so the job below can be skipped by
   # GitHub (shown as skipped) instead of running and passing without testing
   # anything. A job's `if:` cannot read secrets, hence a job of its own.

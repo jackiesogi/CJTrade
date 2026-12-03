@@ -85,6 +85,24 @@ preload-prices = "cjtrade.apps.preload_prices:main"
 finhub = "cjtrade.apps.FinHub.cli:cli"
 
 
+[tool.ruff]
+# The codebase uses star imports and long lines on purpose, so this is a
+# bug finder, not a style checker: it catches syntax errors, undefined names,
+# unused locals, mutable default arguments and loop-variable closures.
+# Formatting is left to the existing pre-commit hooks.
+target-version = "py312"
+extend-exclude = ["site", "htmlcov", "dist", "poc/experiments"]
+[tool.ruff.lint]
+select = [
+    "E9",    # syntax errors
+    "F63",   # invalid comparisons and assertions
+    "F7",    # misplaced return, yield, break
+    "F82",   # undefined names
+    "F841",  # unused local variable
+    "B006",  # mutable default argument
+    "B017",  # pytest.raises(Exception)
+    "B023",  # closure over a loop variable
+]
 [tool.pytest.ini_options]
 # tests/manual needs a real broker, so it is left out here and skips itself
 # unless pytest gets --manual (see tests/conftest.py).
@@ -138,6 +156,7 @@ dev = [
     "pre-commit>=4.5.1",
     "pytest>=9.0.2",
     "pytest-cov>=7.1.0",
+    "ruff>=0.17",
 ]
 # Pinned below 2: MkDocs 2.0 drops the plugin system mkdocstrings needs.
 docs = [
