@@ -38,6 +38,11 @@ repos:
         entry: uv run pytest tests/integration/cjtrade -q
         language: system
         pass_filenames: false
+      - id: "integration-apps"
+        name: "Run the app integration tests"
+        entry: uv run pytest tests/integration/tools tests/integration/finhub -q
+        language: system
+        pass_filenames: false
       - id: "integration-cjshell-arenax"
         name: "Run the CJShell integration tests on ArenaX"
         entry: uv run pytest tests/integration/cjshell -q

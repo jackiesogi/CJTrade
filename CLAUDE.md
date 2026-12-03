@@ -326,6 +326,8 @@ listing every problem. Add a setting by adding a row to `SETTINGS`; never read
 | `tests/unit/` | pure, no network, no disk | nothing |
 | `tests/integration/arenax/` | real HTTP against ArenaX | port 8810 free; starts its own offline `arenaxd` on recorded bars |
 | `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | the same offline `arenaxd` on :8810; `--cjshell-broker=sinopac` places real orders |
+| `tests/integration/tools/` | `strategy-tool`, `preload-prices`, `aresh`, `backtest` then `insight`, each run as a console script | the same offline `arenaxd` on :8810; `preload-prices` and `arenaxd` on a copied file use their own port |
+| `tests/integration/finhub/` | `finhub` started and used over HTTP: pages, register/login, broker pages | the same offline `arenaxd` on :8810 |
 | `tests/integration/cjtrade/` | `arenaxd` + `cjtrade` on 10 recorded days of 2357, fills compared exactly | ports 8802/5555/5556/8898 free (skips if not) |
 | `tests/manual/` | pytest tests a human runs with `--manual` | real Sinopac credentials or `arenaxd` on :8801; not in `testpaths` |
 
