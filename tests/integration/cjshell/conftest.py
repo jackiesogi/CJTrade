@@ -5,7 +5,7 @@ The broker comes from ``--cjshell-broker`` (default ``arenax``):
 - ``arenax`` runs ``cjshell.py`` against the offline arenaxd that
   ``arenax_server`` in tests/integration/conftest.py starts (recorded bars,
   clock at 2025-04-14 09:00).
-- ``sinopac`` runs ``cjshell_legacy.py``, which logs in to Sinopac and places
+- ``sinopac`` runs ``cjshell.py --broker=sinopac``, which logs in to Sinopac and places
   real odd-lot orders unless ``SINOPAC_SIMULATION=y``. It is never the
   default, so it only runs when asked for by name.
 """
@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 SHELLS = {
     "arenax": REPO / "src/cjtrade/apps/CJShell/cjshell.py",
-    "sinopac": REPO / "src/cjtrade/apps/CJShell/cjshell_legacy.py",
+    "sinopac": REPO / "src/cjtrade/apps/CJShell/cjshell.py",
 }
 # Sinopac rate-limits logins; each command is a fresh login.
 PAUSE_AFTER = {"arenax": 0, "sinopac": 3}

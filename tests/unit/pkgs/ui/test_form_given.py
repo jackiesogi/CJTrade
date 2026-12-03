@@ -98,7 +98,7 @@ class TestGiven:
         assert (result["days"], result["mode"]) == (365, "a")
 
     def test_sys_argv_is_still_scanned_when_given_is_omitted(self, engine_and_renderer, monkeypatch):
-        """The other programs that use the form (CJEdit, CJNews, poc/backtest.sh) rely on it."""
+        """The other programs that use the form (CJEdit, CJNews) rely on it."""
         engine, renderer = engine_and_renderer
         monkeypatch.setattr("sys.argv", ["prog", "--days=99"])
         result = engine.run()
