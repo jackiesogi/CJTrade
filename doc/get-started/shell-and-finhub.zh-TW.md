@@ -28,11 +28,11 @@ uv run cjshell --broker=arenax balance
 預期輸出：
 
 ```text
-[INFO][...] config: loaded cfg file .../arenax_system.cjconf
-[INFO][...] brokers.arenax: connected
+[INF][...] config: loaded cfg file .../arenax_system.cjconf
+[INF][...] brokers.arenax: connected
 Executing: balance
 Account Balance: 97562.6
-[INFO][...] brokers.arenax: disconnected
+[INF][...] brokers.arenax: disconnected
 ```
 
 不接指令則進入互動式提示字元；`help` 列出所有指令，`exit` 離開：

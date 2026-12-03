@@ -56,17 +56,17 @@ This starts ArenaX with the default `demo` backend, which:
 Expected output after a few seconds (shortened; your dates will differ):
 
 ```text
-[INFO][...] ArenaX.server: market data: yfinance
-[INFO][...] ArenaX.backend.demo: market time: ... mock_current_time=2026-11-13 09:00:00 ... playback_speed=120.0 ...
-[INFO][...] ArenaX.server: starting on 127.0.0.1:8801, backend=demo
-[INFO][...] ArenaX.backend.state: fresh account
-[INFO][...] ArenaX.backend: sim env started
+[INF][...] ArenaX.server: market data: yfinance
+[INF][...] ArenaX.backend.demo: market time: ... mock_current_time=2026-11-13 09:00:00 ... playback_speed=120.0 ...
+[INF][...] ArenaX.server: starting on 127.0.0.1:8801, backend=demo
+[INF][...] ArenaX.backend.state: fresh account
+[INF][...] ArenaX.backend: sim env started
 ```
 
 `mock_current_time` is ArenaX's simulated now; `playback_speed=120.0` means
 one real second is two market minutes. Keep this terminal running.
 
-??? question "I see `[ERROR] yfinance: ... possibly delisted; no price data found`"
+??? question "I see `[ERR] yfinance: ... possibly delisted; no price data found`"
     Yahoo has no bars for some of the requested days, usually a weekend or
     a holiday. ArenaX continues with the days it received. The error is
     harmless once `sim env started` appears.

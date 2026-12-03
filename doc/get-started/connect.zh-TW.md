@@ -46,16 +46,16 @@ uv run arenaxd
 數秒後的預期輸出（有省略，日期會不同）：
 
 ```text
-[INFO][...] ArenaX.server: market data: yfinance
-[INFO][...] ArenaX.backend.demo: market time: ... mock_current_time=2026-11-13 09:00:00 ... playback_speed=120.0 ...
-[INFO][...] ArenaX.server: starting on 127.0.0.1:8801, backend=demo
-[INFO][...] ArenaX.backend.state: fresh account
-[INFO][...] ArenaX.backend: sim env started
+[INF][...] ArenaX.server: market data: yfinance
+[INF][...] ArenaX.backend.demo: market time: ... mock_current_time=2026-11-13 09:00:00 ... playback_speed=120.0 ...
+[INF][...] ArenaX.server: starting on 127.0.0.1:8801, backend=demo
+[INF][...] ArenaX.backend.state: fresh account
+[INF][...] ArenaX.backend: sim env started
 ```
 
 `mock_current_time` 是 ArenaX 的模擬時間；`playback_speed=120.0` 表示真實的 1 秒等於市場的 2 分鐘。讓這個終端機保持執行。
 
-??? question "出現 `[ERROR] yfinance: ... possibly delisted; no price data found`"
+??? question "出現 `[ERR] yfinance: ... possibly delisted; no price data found`"
     Yahoo 缺少部分請求日期的 K 棒，通常是週末或假日。ArenaX 會以已取得的日期繼續執行。只要之後出現 `sim env started`，這個錯誤即可忽略。
 
 ## 步驟 2：從 Python 連線
