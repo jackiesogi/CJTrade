@@ -65,6 +65,11 @@ load_dotenv()
 # Public API
 # ---------------------------------------------------------------------------
 
+
+class NoBarsError(RuntimeError):
+    """The server has no bars for the symbols and window asked for."""
+
+
 def run_oneshot(
     symbol: Union[str, List[str], None] = None,
     start: Optional[str] = None,
@@ -136,7 +141,7 @@ def run_oneshot(
         all_kbars.extend(kbars)   # get_kbars() already tags each bar's symbol
 
     if not all_kbars:
-        raise RuntimeError(f"No kbars found for {sym_label} in range {start_str} - {end_str}")
+        raise NoBarsError(f"No kbars found for {sym_label} in range {start_str} - {end_str}")
 
     all_kbars.sort(key=lambda k: k.timestamp)
 
@@ -348,7 +353,7 @@ def run_compare_strategies(
     all_kbars = test_kbars + baseline_kbars
 
     if not all_kbars:
-        raise RuntimeError(f"No kbars found for {','.join(test_symbols)} in range {start_str} - {end_str}")
+        raise NoBarsError(f"No kbars found for {','.join(test_symbols)} in range {start_str} - {end_str}")
 
     all_kbars.sort(key=lambda k: k.timestamp)
 
@@ -459,6 +464,16 @@ def main():
     }
     strategy_instance = _STRATEGY_MAP.get(args.strategy, BollingerStrategy)()
 
+    try:
+        _dispatch(args, strategy_instance)
+    except NoBarsError as exc:
+        # What a user sees for a wrong symbol or a window the server does not
+        # hold: one line and a failing exit code, not a traceback.
+        log.error("%s", exc)
+        raise SystemExit(1)
+
+
+def _dispatch(args, strategy_instance) -> None:
     if args.compare:
         run_compare_strategies(
             symbol=args.symbol,

@@ -681,6 +681,7 @@ CJShell 測試的 id 是 `<group>-<command>`（group：system、trading、query�
 | `unit` | `uv run pytest tests/unit/ --tb=short -q --cov=src/cjtrade --cov-report=term-missing --cov-report=html:htmlcov/unit` |
 | `integration-arenax` | `uv run pytest tests/integration/arenax -q --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax`（起 offline arenaxd 於 8810，不需網路） |
 | `integration-engine` | `uv run pytest tests/integration/cjtrade -q`（起 arenaxd 8802，offline） |
+| `integration-apps` | `uv run pytest tests/integration/tools tests/integration/finhub -q`（共用 8810 的 offline arenaxd；跑 `strategy-tool`、`preload-prices`、`aresh`、`backtest`、`insight` 和 `finhub`） |
 | `integration-cjshell-arenax` | `uv run pytest tests/integration/cjshell -q` |
 | `integration-cjshell-sinopac` | `uv run pytest tests/integration/cjshell -q --cjshell-broker=sinopac`（會登入永豐並下**真單**） |
 
@@ -709,7 +710,7 @@ FinHub 預設也是 8000，兩者同時開時其中一個要換 port（例如 `u
 
 | Workflow | 觸發 | 內容 |
 |---|---|---|
-| `ci.yml` | push、pull_request、手動 | 各 hook 一個同名 job：`lint`（只對本次變更檔案跑 whitespace/EOF/YAML/import order）、`docs-readme`、`unit`（上傳 `htmlcov/unit`）、`integration-arenax`、`integration-engine`、`integration-cjshell-arenax`、`integration-cjshell-sinopac`（需 `SINOPAC_API_KEY`、`SINOPAC_SECRET_KEY`、`SINOPAC_CA_CERT_BASE64`、`SINOPAC_CA_PASSWORD` secrets，缺就跳過；強制 `SIMULATION=y`，所以 CI 只下沙盒單；fork 的 PR 不跑；同時只允許一個 Sinopac 登入）。全部 `TZ=Asia/Taipei`、Python 3.12、`UV_LOCKED=1` |
+| `ci.yml` | push、pull_request、手動 | 各 hook 一個同名 job：`lint`（只對本次變更檔案跑 whitespace/EOF/YAML/import order）、`docs-readme`、`unit`（上傳 `htmlcov/unit`）、`integration-arenax`、`integration-engine`、`integration-apps`、`integration-cjshell-arenax`、`integration-cjshell-sinopac`（需 `SINOPAC_API_KEY`、`SINOPAC_SECRET_KEY`、`SINOPAC_CA_CERT_BASE64`、`SINOPAC_CA_PASSWORD` secrets，缺就跳過；強制 `SIMULATION=y`，所以 CI 只下沙盒單；fork 的 PR 不跑；同時只允許一個 Sinopac 登入）。全部 `TZ=Asia/Taipei`、Python 3.12、`UV_LOCKED=1` |
 | `codeql.yml` | 對 `master` 的 push/PR、每週一 03:17（台北）、手動 | CodeQL `security-extended`，語言 python、actions 與 javascript-typescript；忽略 `poc/experiments`、`ref`、`tests`、`src/cjtrade/apps/FinHub/static/vendor` |
 | `docs.yml` | push、pull_request、手動 | `uv sync --locked --only-group docs` 後 `mkdocs build --strict`；只有 `master` 的 push 會部署到 GitHub Pages |
 | `labeler.yml` | `pull_request_target` | 依分支名與變更檔案自動加 label（規則在 `.github/labeler.yml`，label 定義在 `.github/labels.yml`） |

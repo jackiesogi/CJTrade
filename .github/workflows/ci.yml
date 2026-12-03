@@ -46,7 +46,7 @@ jobs:
       # thing here: the files this push or pull request changed.
       - name: Run the file hooks on the changed files
         env:
-          SKIP: docs-readme,unit,integration-arenax,integration-engine,integration-cjshell-arenax,integration-cjshell-sinopac
+          SKIP: docs-readme,unit,integration-arenax,integration-engine,integration-apps,integration-cjshell-arenax,integration-cjshell-sinopac
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
@@ -135,6 +135,22 @@ jobs:
           enable-cache: true
       - run: uv sync
       - run: uv run pytest tests/integration/cjtrade -v
+
+  # The command-line tools (strategy-tool, preload-prices, aresh, backtest,
+  # insight) and FinHub, on the same offline arenaxd as the ArenaX job. No
+  # network, no secrets, so Dependabot PRs run it too.
+  integration-apps:
+    name: "integration: tools and FinHub"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      - run: uv run pytest tests/integration/tools tests/integration/finhub -v
 
   integration-cjshell-arenax:
     name: "integration: CJShell on ArenaX"

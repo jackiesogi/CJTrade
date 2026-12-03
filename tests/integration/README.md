@@ -12,6 +12,15 @@
   `--cjshell-broker=sinopac` runs the same commands on Sinopac with
   `cjshell_legacy.py` and places **real** odd-lot orders unless
   `SINOPAC_SIMULATION=y`. Pick a group with `-k`, e.g. `-k trading`.
+- `tools/`: the command-line tools, each run as the console script a user types:
+  `strategy-tool` (template, check, api), `preload-prices` (copy a window into a
+  new file, then replay it in `arenaxd`), `aresh` (one admin command against the
+  server), and `backtest` followed by `insight` on the result it left. One or two
+  checks each: the point is that every tool starts, does its job and fails cleanly.
+  They use `run_tool` from `conftest.py`: offline, in a throwaway `CJTRADE_HOME`.
+- `finhub/`: `finhub` started on a free port and used over HTTP: its pages,
+  register and login, and the broker pages reading the shared offline `arenaxd`.
+  No run is started (that spawns the engine, which `cjtrade/` covers).
 - `cjtrade/`: the trading engine end to end. Loads
   `cjtrade/fixtures/2357_1m.csv.gz` (Sinopac 1m bars, 2024-04-29 ..
   2024-05-24) into a temp price file, starts its own `arenaxd` on 8802 with

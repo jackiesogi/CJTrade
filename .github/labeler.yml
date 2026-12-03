@@ -68,6 +68,7 @@ finhub:
       - any-glob-to-any-file:
           - 'src/cjtrade/apps/FinHub/**'
           - 'tests/unit/apps/FinHub/**'
+          - 'tests/integration/finhub/**'
 
 strategy:
   - changed-files:

@@ -13,6 +13,7 @@
 import csv
 import gzip
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -117,6 +118,46 @@ def arenax_server(tmp_path_factory):
             server.wait(timeout=20)
         except subprocess.TimeoutExpired:
             server.kill()
+
+
+# ── Console scripts, run as a user would ──────────────────────────────────────
+
+BIN = Path(sys.executable).parent
+
+
+def free_port() -> int:
+    """A TCP port nothing is listening on right now."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def make_tool_runner(home: Path):
+    """``run(name, *args)`` for a console script of this checkout.
+
+    Offline and in a throwaway CJTRADE_HOME (``run.home``), with no ``AX_``
+    variable from the caller's shell. Skips when the script is not installed
+    (an extra that was not synced). Returns the CompletedProcess.
+    """
+    def run(name: str, *args, stdin: str | None = None, env: dict | None = None,
+            timeout: float = 300) -> subprocess.CompletedProcess:
+        if not (BIN / name).exists():
+            pytest.skip(f"{name} is not installed in this environment")
+        full = {k: v for k, v in os.environ.items() if not k.startswith("AX_")}
+        full.update(CJTRADE_HOME=str(home), CJTRADE_OFFLINE="1", TZ="Asia/Taipei",
+                    **(env or {}))
+        return subprocess.run(
+            [str(BIN / name), *map(str, args)], cwd=REPO, env=full, text=True,
+            capture_output=True, timeout=timeout,
+            **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
+
+    run.home = home
+    return run
+
+
+@pytest.fixture
+def run_tool(tmp_path):
+    return make_tool_runner(tmp_path / "home")
 
 
 # ── Client fixture ────────────────────────────────────────────────────────────
