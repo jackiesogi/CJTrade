@@ -113,16 +113,15 @@ For offline or reproducible runs, download the bars once into a file with
 `preload-prices`:
 
 ```sh
-uv run preload-prices --price-db prices.db --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
+uv run preload-prices --data=cache:prices.db,yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
 ```
 
 | Option | Meaning |
 |---|---|
-| `--price-db prices.db` | target file; created if missing |
+| `--data=cache:prices.db,yfinance` | read the window as arenaxd would: `prices.db` first, yfinance for what it lacks; what is read is kept in `prices.db`, created if missing. `cache:prices.db,cache` copies from the shared cache with no download. Default `cache,finmind,yfinance` (the shared cache) |
 | `--symbols 2357` | comma-separated symbols |
 | `--start` / `--end` | window; `--end` is exclusive and defaults to tomorrow |
 | `--interval 1m,1d` | intervals; default `1m,5m,1h,1d` |
-| `--data` | download sources; default `finmind,yfinance` |
 
 Expected output:
 

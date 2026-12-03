@@ -27,18 +27,21 @@ paper / demo all speak the same HTTP API as a real broker. That is why
 
 ArenaX has four backends (`--backend=`):
 
-| backend | default prices (`--data`) | orders go to | port |
-|---|---|---|---|
-| `demo` | `yfinance` | ArenaX matching | 8801 |
-| `backtest` | `sinopac,yfinance` (historical replay) | ArenaX matching | 8802 |
-| `paper` | `sinopac` (live) | ArenaX matching | 8803 |
-| `real` | `sinopac` (live) | **real Sinopac** — needs `I_UNDERSTAND_REAL_TRADING_RISKS=y` | 8888 |
+| backend | clock | preset `--data` | orders go to | port |
+|---|---|---|---|---|
+| `demo` | replay of a recent day, or `--start-date` | `cache,yfinance` | ArenaX matching | 8801 |
+| `backtest` | replay of any period (`--start-date`) | `cache,sinopac,yfinance` | ArenaX matching | 8802 |
+| `paper` | real time, live quotes | `cache,sinopac` | ArenaX matching | 8803 |
+| `real` | real time | `cache,sinopac` | **real Sinopac** — needs `I_UNDERSTAND_REAL_TRADING_RISKS=y` | 8888 |
+
+How to run it for an experiment, every setting and the special cases:
+§2 "Running ArenaX for an experiment".
 
 > A Sinopac price source **logs in to the real Sinopac account**. It never
 > places orders (only `real_backend.py` overrides `place_order`), but it burns
-> API quota. Choose sources with `--data` / `AX_DATA_SOURCES`:
-> `--data=finmind,yfinance` needs no account, and `--data=offline
-> --price-db=FILE` reads only a file filled by `preload-prices`.
+> API quota. Choose sources with `--data` / `AX_DATA`:
+> `--data=cache,finmind,yfinance` needs no account, and `--data=cache:FILE`
+> reads only a file filled by `preload-prices`.
 
 ---
 
@@ -51,15 +54,15 @@ source .venv/bin/activate
 uv run pytest                            # unit + integration (arenax/, cjshell/ share an offline arenaxd on :8810; cjtrade/ starts its own)
 uv run pytest tests/unit/ -q              # ~1,400 tests, ~65s, no network
 uv run pytest tests/integration/arenax  # real HTTP against an offline arenaxd on :8810, recorded bars
-uv run pytest tests/integration/cjtrade  # engine end to end, offline (~45s, starts arenaxd :8802)
+uv run pytest tests/integration/cjtrade  # engine end to end, offline (~30s, starts arenaxd :8802)
 uv run arenaxd --backend=demo             # ArenaX broker-side server (demo :8801, backtest :8802)
 uv run cjshell --broker=arenax            # interactive shell (CJShell)
 uv run cjtrade --broker=arenax --mode=backtest  # the trading app (engine + bots)
 uv run finhub                             # web UI on http://127.0.0.1:8000
 uv run backtest --symbol=2330             # one-shot vectorised backtest
-uv run preload-prices --price-db exp.db --symbols 2330 --start 2026-10-01
+uv run preload-prices --data=cache:exp.db,yfinance --symbols 2330 --start 2026-10-01
 uv run insight                            # diagnose the latest run
-uv run pytest tests/integration/cjshell   # every CJShell command on ArenaX (starts arenaxd :8801 if needed)
+uv run pytest tests/integration/cjshell   # every CJShell command on the offline arenaxd (:8810)
 CJ_CHECK_NO_SMOKE=1 uv run python scripts/check_readme_examples.py      # README examples
 uv run --group docs mkdocs build --strict -d /tmp/site                  # docs site
 ```
@@ -81,6 +84,103 @@ uv run --with ruff ruff check --select F,E9 --no-cache --output-format concise <
 
 Note `F403`/`F405` are everywhere already — `pkgs` uses star imports by
 convention. Only new `F401`/`F811`/`F821` are your fault.
+
+### Running ArenaX for an experiment
+
+Every arenaxd setting is an option and an `AX_` variable with the same name
+(`--start-date` / `AX_START_DATE`). First hit wins: option > environment >
+`configs/<backend>.cjsys` > built-in default. `uv run arenaxd --help` lists
+all of them, and `curl -s localhost:<port>/api/v1/config` shows what a running
+server resolved and where each value came from: check it before trusting a
+result.
+
+| Option | Backends | Preset (demo / backtest / paper / real) | Use |
+|---|---|---|---|
+| `--port` | all | 8801 / 8802 / 8803 / 8888 | `cjtrade --mode=` expects these; `ARENAX_PORT` points clients elsewhere |
+| `--data` | all | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | where prices come from (grammar below) |
+| `--start-date` | demo, backtest | random day within the sources' reach | first replay day, `YYYY-MM-DD`; a weekend moves to Monday |
+| `--speed` | demo, backtest | 120 / 30000 | simulated s per real s; the engine's ReplayClock steps the clock itself |
+| `--preload-days` | demo, backtest | 11 / 300 | days loaded from the start; must cover the engine's `--days` (+1) or the engine refuses |
+| `--account-start` | demo, backtest, paper | `fresh` | `fresh`, `live` (paper only), or a snapshot path |
+| `--initial-balance` | demo, backtest, paper | 100000 | cash of a `fresh` account only |
+| `--commission-discount`, `--slippage-model`, `--slippage-pct` | demo, backtest, paper | 1.0, `none`, — | costs; `--slippage-pct` needs `--slippage-model=fixed_pct` |
+| `--skip-non-trading-hours`, `--skip-data-preload` | demo, backtest | `y`, `n` | `y`/`n` only |
+
+**`--data` grammar.** Comma-separated, left to right = where to look, in
+order. Each entry covers everything to its right: a cache answers from its
+file, asks the rest only for windows it lacks and keeps what comes back; a
+source answers itself and falls back to the rest when it fails or is empty.
+
+| `--data` | Means |
+|---|---|
+| `cache,yfinance` | default price cache, then yfinance (fetched bars are cached) |
+| `cache:exp.db` | **only** exp.db, no network: the offline experiment setup. `cache:exp.db,offline` is the same |
+| `cache:a.db,cache,sinopac` | a.db, then the shared cache, then Sinopac; fetches land in both files |
+| `sinopac,cache:x.db` | Sinopac first, x.db as the fallback |
+| `yfinance` | no cache at all: every request downloads (arenaxd and preload-prices warn) |
+| `offline` | no data. A replay refuses to start on it; it exists for the end of a list |
+
+`offline` must be last; an entry may not repeat; `~` in `cache:PATH` is
+expanded. `sinopac` anywhere logs in to the **real** Sinopac account (prices
+only), so prefer `cache:FILE` or `finmind,yfinance` unless the user asked.
+`CJTRADE_OFFLINE=1` makes any network source raise, as a second guard.
+
+**Recipes.**
+
+```sh
+# reproducible, offline: fill a file once, then replay it as often as needed
+uv run preload-prices --data=cache:/tmp/exp.db,sinopac --symbols 2357 --start 2025-04-07 --end 2025-05-01
+uv run preload-prices --data=cache:/tmp/exp.db,cache --symbols 2357 --start 2025-04-07 --end 2025-05-01  # copy from the shared cache, no download
+CJTRADE_HOME=/tmp/cj-exp CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest \
+    --data=cache:/tmp/exp.db --start-date=2025-04-14 --preload-days=20 --initial-balance=1000000 &
+until curl -s localhost:8802/health | grep -q '"running": *true'; do sleep 0.5; done
+uv run cjtrade --broker=arenax --mode=backtest --watch-list=2357 --fund=1000000 --days=10 --start-date=2025-04-14 --speed=0
+
+# continue from where a run stopped (walk-forward): the first server's snapshot, written when it stopped
+uv run arenaxd --backend=backtest --data=cache:/tmp/exp.db --start-date=2025-04-28 \
+    --account-start=/tmp/cj-exp/data/account_states/<uuid>.json
+```
+
+`preload-prices --data=SPEC` does up front the reads arenaxd would do with the
+same `--data`, so the caches in it keep the window: `cache:/tmp/exp.db,sinopac`
+fills exp.db from Sinopac, `cache:/tmp/exp.db,cache` copies from the shared
+cache. With no cache in `--data` it still runs but warns, since nothing keeps
+the bars (arenaxd warns the same way). A cache file
+that does not exist is created, with its directory, by both preload-prices
+and arenaxd. yfinance only has 1m bars for about the last 30 days, so older
+1m windows need `sinopac` or a cache that already holds them.
+
+**Special cases an experiment hits.**
+
+- arenaxd exits with code 2 and the reason in its last log line when a
+  setting cannot apply, when `--start-date` has no 1m bars in `--data`, or
+  when a replay window has none at all. Read the log instead of polling
+  `/health` forever.
+- How far back a replay may start comes from each downloading source's
+  `Capabilities` (`earliest`, `lookback`; read with `MarketData.earliest_bar`),
+  never from a backend constant: yfinance 1m is the last 30 days, Sinopac from
+  2020-03-20. A `--start-date` outside that and not in a cache is refused with
+  the reach in the message. A new source states its reach there.
+- Without `--start-date`, a replay picks a random weekday inside the reach
+  (cached days first), so two runs differ. Always pass `--start-date` (and the same date to
+  `cjtrade --start-date`) when results must be compared.
+- An `AX_` variable left in the environment beats the preset, and an unknown
+  or old name (`AX_HOST_PORT`, `AX_DATA_SOURCES`, `AX_PRICE_DB_PATH`,
+  `AX_STATE_FILE`, ...) stops arenaxd. Clear them first:
+  `unset $(env | grep -o '^AX_[A-Z_]*')`.
+- A server keeps its account for its whole life: a second run against the
+  same process inherits the first's balance. Start a new arenaxd per run.
+- arenaxd writes its account snapshot to
+  `<data dir>/account_states/<uuid>.json` when it stops on Ctrl-C or SIGTERM
+  (`kill`, `Popen.terminate()`), never on `kill -9`. The data dir is
+  `$CJTRADE_HOME/data` when set: use `CJTRADE_HOME=/tmp/...` to keep
+  experiment snapshots, mirror DBs and reports out of the user's data and to
+  find the snapshot afterwards.
+- `--account-start=live` reads Sinopac once at login (paper only); refused on
+  replays, and `--initial-balance` is refused with `live` or a snapshot.
+- Never start `--backend=real`; the `paper` backend and `live` need Sinopac
+  credentials and log in for real.
+
 
 ---
 
@@ -149,8 +249,7 @@ sources and the simulated clock for ArenaX's kbars route. Do not add a
 "current bar" method; a forming bar is not data. Ticks are the finest level
 (`aggregate.bars_from_ticks` makes 1m), and coarser bars come from 1m.
 `CJTRADE_OFFLINE=1` makes network sources raise `MarketDataUnavailable`;
-`arenaxd --data=offline --price-db=FILE` serves only a file filled by
-`preload-prices`.
+`arenaxd --data=cache:FILE` serves only a file filled by `preload-prices`.
 
 **No print(); log through `cjtrade.pkgs.logger`.** `log = get_logger("brokers.sinopac")`,
 named for the path below `pkgs/` (or below `apps/`; the trading engine is
@@ -205,9 +304,18 @@ env vars  >  ./.env  >  ./**/*.cjconf (depth, then alpha)  >  <user config dir>/
 ```
 
 `config_sources()` / `describe_sources()` tell you where a key came from.
-`*.cjconf` = secrets and user config. `*.cjsys` = app/server settings
-(dotenv format, `AX_*` for the ArenaX server). FinHub's settings are
-`FINHUB_*` env vars or `<config dir>/finhub.env`.
+`*.cjconf` = secrets and user config. `*.cjsys` = the four arenaxd presets
+(dotenv format, `AX_*` keys only). FinHub's settings are `FINHUB_*` env vars or
+`<config dir>/finhub.env`.
+
+**arenaxd settings** (`apps/ArenaX/settings.py`): one table, where every
+setting is an option and an `AX_` variable with the same name and parser
+(`--start-date` / `AX_START_DATE`). First hit wins: option > environment
+(.env / .cjconf land here) > `configs/<backend>.cjsys` > built-in default.
+A setting that does not apply to the backend, a meaningless combination, an
+unknown `AX_` name, or a replay with no bars stops arenaxd before it starts,
+listing every problem. Add a setting by adding a row to `SETTINGS`; never read
+`os.environ["AX_..."]` anywhere else.
 
 ---
 
@@ -217,7 +325,7 @@ env vars  >  ./.env  >  ./**/*.cjconf (depth, then alpha)  >  <user config dir>/
 |---|---|---|
 | `tests/unit/` | pure, no network, no disk | nothing |
 | `tests/integration/arenax/` | real HTTP against ArenaX | port 8810 free; starts its own offline `arenaxd` on recorded bars |
-| `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | starts `arenaxd` :8801 if absent; `--cjshell-broker=sinopac` places real orders |
+| `tests/integration/cjshell/` | every CJShell command as a subprocess, must exit 0 | the same offline `arenaxd` on :8810; `--cjshell-broker=sinopac` places real orders |
 | `tests/integration/cjtrade/` | `arenaxd` + `cjtrade` on 10 recorded days of 2357, fills compared exactly | ports 8802/5555/5556/8898 free (skips if not) |
 | `tests/manual/` | pytest tests a human runs with `--manual` | real Sinopac credentials or `arenaxd` on :8801; not in `testpaths` |
 
@@ -518,12 +626,12 @@ class BalanceCommand(CommandBase):
 - ArenaX fills every order in full at its limit price: no partial fills,
   `PriceType.MKT` is matched as a limit, and the slippage setting is never
   applied.
-- `AX_INITIAL_BALANCE` sets ArenaX's starting cash for a fresh account
-  (no `AX_STATE_FILE`); FinHub sets it from the run's fund. The engine's
-  `--fund` cannot change the server's balance, and only warns when they
-  differ. Otherwise you get `DEFAULT_INITIAL_BALANCE = 100_000.0`.
-- `seed_from_live` is never passed by any caller, so paper/real do **not**
-  seed from the real account despite what the scripts' comments claim.
+- `--initial-balance` (`AX_INITIAL_BALANCE`) sets ArenaX's starting cash for
+  a `--account-start=fresh` account; FinHub passes it from the run's fund. The
+  engine's `--fund` cannot change the server's balance, and only warns when
+  they differ. Otherwise you get `DEFAULT_INITIAL_BALANCE = 100_000.0`.
+- `--account-start=live` (paper only) seeds the simulated account from the
+  Sinopac balance and positions once, at login; nothing re-syncs it later.
 - Integration tests run against a random simulated start date. An order
   priced off a fixed number can fill or not depending on where the clock
   lands; price it from the market (`unlikely_fill_buy_price` and friends).

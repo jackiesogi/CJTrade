@@ -218,9 +218,9 @@ passed with `--roster=`. A status page is served on
 
 > [!NOTE]
 > By default the `backtest` backend reads prices from Sinopac, so it needs
-> the `sinopac` extra and credentials; `arenaxd --data=finmind,yfinance`
-> runs it without a broker account, and `--data=offline --price-db=FILE`
-> runs it on bars preloaded with `preload-prices`, with no network at all.
+> the `sinopac` extra and credentials; `arenaxd --data=cache,finmind,yfinance`
+> runs it without a broker account, and `--data=cache:FILE` runs it on bars
+> preloaded with `preload-prices`, with no network at all.
 
 ### Reading the result
 

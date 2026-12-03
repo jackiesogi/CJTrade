@@ -550,7 +550,7 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
         # already reports both, and a caller that wants to scale its own
         # waiting needs the speed. Dropping them here is what forced callers to
         # reach through to
-        # middleware.get_config()['internal_config']['playback_speed'] instead.
+        # middleware.get_config()['settings']['speed'] instead.
         t = self.middleware.get_market_time()
         return {
             "mock_current_time": datetime.fromisoformat(t['mock_current_time']),

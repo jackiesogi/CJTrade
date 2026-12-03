@@ -13,6 +13,8 @@
 4. 使用者設定目錄中的 `*.cjconf` 檔（見[路徑](#paths)），
 5. CJTrade 內附的預設值（`*.cjsys` 檔）。
 
+arenaxd 的命令列參數比以上全部都優先，見 [ArenaX 伺服器設定](#arenax-server-settings)。
+
 因此 `export` 的變數優先於任何檔案，專案中的檔案優先於使用者設定目錄中的檔案。
 
 `*.cjconf` 檔存放個人設定和機密資料，不應納入 git（repository 的 `.gitignore`
@@ -61,21 +63,49 @@
 
 ## ArenaX 伺服器設定（`AX_*`） {#arenax-server-settings}
 
-各 backend 的預設值位於 `src/cjtrade/apps/ArenaX/configs/<backend>.cjsys`；
-設定對應的變數即可覆寫。
+arenaxd 的每個設定都同時是一個參數和一個 `AX_` 變數，名稱相同、接受的文字也相同：
+`--start-date=2025-04-14` 就是 `AX_START_DATE=2025-04-14`。依下列順序取值，先找到的為準：
+命令列參數、環境變數（包含 `.env` 和 `*.cjconf` 裡的 `AX_` key）、該 backend 的預設檔
+`src/cjtrade/apps/ArenaX/configs/<backend>.cjsys`、內建預設值。
 
-| 變數 | 預設值（demo） | 說明 |
-|---|---|---|
-| `AX_HOST_PORT` | 8801 | 埠（backtest 8802、paper 8803、real 8888） |
-| `AX_DATA_SOURCES` | `yfinance` | 價格來源，同 `--data` |
-| `AX_PRICE_DB_PATH` | 共用快取 | 價格檔，同 `--price-db` |
-| `AX_INITIAL_BALANCE` | 100000 | 新帳戶的起始現金 |
-| `AX_STATE_FILE` | | 從此帳戶快照接續，而非建立全新帳戶 |
-| `AX_BACKTEST_DURATION_DAYS` | 11（backtest 300） | 從開始日期起要載入幾天的價格 |
-| `AX_BACKTEST_PLAYBACK_SPEED` | 120 | 每實際一秒前進的市場秒數 |
-| `AX_SKIP_NON_TRADING_HOURS` | `y` | 跳過夜間和週末 |
-| `AX_COMMISSION_DISCOUNT` | 1.0 | 手續費乘數；0.6 代表手續費打六折 |
-| `AX_SLIPPAGE_MODEL`、`AX_SLIPPAGE_PCT` | `none`、0.0005 | 滑價模型和幅度（尚未套用到 ArenaX 的成交） |
+| 參數 | 變數 | 適用 backend | demo / backtest / paper / real 預設 | 說明 |
+|---|---|---|---|---|
+| `--host` | `AX_HOST` | 全部 | `127.0.0.1` | 監聽的 loopback 位址 |
+| `--port` | `AX_PORT` | 全部 | 8801 / 8802 / 8803 / 8888 | 監聽的埠 |
+| `--data` | `AX_DATA` | 全部 | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | 價格依序從哪裡來 |
+| `--start-date` | `AX_START_DATE` | demo、backtest | 在資料來源可回溯範圍內隨機挑一天 | 回放的第一天 |
+| `--speed` | `AX_SPEED` | demo、backtest | 120 / 30000 | 每實際一秒前進的模擬秒數 |
+| `--preload-days` | `AX_PRELOAD_DAYS` | demo、backtest | 11 / 300 | 從起點起載入幾天的 K 線 |
+| `--skip-non-trading-hours` | `AX_SKIP_NON_TRADING_HOURS` | demo、backtest | `y` | 跳過夜間和週末 |
+| `--skip-data-preload` | `AX_SKIP_DATA_PRELOAD` | demo、backtest | `n` | 第一次被要求時才載入 K 線 |
+| `--account-start` | `AX_ACCOUNT_START` | demo、backtest、paper | `fresh` | `fresh`、`live`（僅 paper）或快照路徑 |
+| `--initial-balance` | `AX_INITIAL_BALANCE` | demo、backtest、paper | 100000 | `fresh` 帳戶的起始現金 |
+| `--commission-discount` | `AX_COMMISSION_DISCOUNT` | demo、backtest、paper | 1.0 | 手續費乘數；0.6 代表打六折 |
+| `--slippage-model` | `AX_SLIPPAGE_MODEL` | demo、backtest、paper | `none` | `none`、`fixed_pct`、`fixed_tick`（尚未套用到 ArenaX 的成交） |
+| `--slippage-pct` | `AX_SLIPPAGE_PCT` | demo、backtest、paper | | 單邊滑價，僅 `fixed_pct` 使用 |
+
+`--data` 的項目：`sinopac`、`finmind`、`yfinance` 會下載資料；`cache` 是預設的價格快取檔，
+`cache:PATH` 是另一個檔案；`offline` 代表沒有資料，只能放在最後。每一項都包住它右邊剩下的部分，
+所以 `cache:exp.db` 只讀那個檔案；`cache:a.db,cache:b.db,yfinance` 依序讀 a.db、b.db、yfinance，
+下載到的資料會寫進兩個檔案。
+
+常用組合：
+
+| 指令 | 用途 |
+|---|---|
+| `arenaxd` | 不需要帳號就能試用：回放 yfinance 最近的一天（加 `--start-date` 可重現） |
+| `arenaxd --backend=backtest --start-date=2025-04-14` | 回測指定期間，下載到的資料存進快取 |
+| `arenaxd --backend=backtest --data=cache:exp.db --start-date=2025-04-14` | 用 `preload-prices` 建好的檔案離線重跑實驗 |
+| `arenaxd --backend=backtest --account-start=<快照> --start-date=...` | 分段回測，或接續中斷的那一段 |
+| `arenaxd --backend=paper` | 用模擬資金、跟著即時報價練習 |
+| `arenaxd --backend=paper --account-start=live` | 用自己帳戶的真實持倉測策略，不會真的下單 |
+| `arenaxd --backend=paper --account-start=<快照>` | 接續之前的 paper session |
+| `arenaxd --backend=real` | 真實交易（需要 `I_UNDERSTAND_REAL_TRADING_RISKS=y`） |
+
+設定不適用於該 backend、組合沒有意義（回放搭配 `--account-start=live`、快照搭配 `--initial-balance`、
+paper 的 `--data` 沒有 `sinopac`）、不認得的 `AX_` 變數、回放找不到任何 K 線，這些情況 arenaxd
+都會在啟動前停下，一次列出所有問題，並註明每個值來自哪裡。完整清單見
+[ArenaX README](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/ArenaX/README.md#modes)。
 
 ## FinHub 設定（`FINHUB_*`）
 

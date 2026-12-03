@@ -97,16 +97,15 @@ Kbar(symbol=2330, timestamp=2025-09-30 09:00:00, open=1310.0, high=1320.0, low=1
 需要離線或可重現的執行時，先用 `preload-prices` 把 K 棒一次下載到檔案：
 
 ```sh
-uv run preload-prices --price-db prices.db --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
+uv run preload-prices --data=cache:prices.db,yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
 ```
 
 | 選項 | 意思 |
 |---|---|
-| `--price-db prices.db` | 寫入的檔案；不存在時自動建立 |
+| `--data=cache:prices.db,yfinance` | 用 arenaxd 的方式讀這段區間：先讀 `prices.db`，缺的從 yfinance 補，讀到的留在 `prices.db`（不存在時自動建立）。`cache:prices.db,cache` 可不下載、直接從共用快取複製。預設 `cache,finmind,yfinance`（共用快取） |
 | `--symbols 2357` | 股票代號，以逗號分隔 |
 | `--start` / `--end` | 時間區間；不含 `--end`，預設為明天 |
 | `--interval 1m,1d` | K 棒週期；預設 `1m,5m,1h,1d` |
-| `--data` | 下載來源；預設 `finmind,yfinance` |
 
 預期輸出：
 

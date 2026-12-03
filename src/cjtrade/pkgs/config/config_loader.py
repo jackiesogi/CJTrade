@@ -15,10 +15,10 @@ So the search order *is* the precedence order, most specific first:
                                              alphabetical within a depth
     3. <user config dir>/*.cjconf            see pkgs.paths.config_dir()
 
-Bundled ``*.cjsys`` defaults are *not* loaded here. Apps load them separately
-(``brokerside_server.load_cjsys``) after calling this, which under the
-first-wins rule makes package defaults the weakest source of all -- correct for
-defaults, but worth knowing when a ``.cjsys`` value appears to be ignored.
+Bundled ``*.cjsys`` presets are *not* loaded here. arenaxd reads its own
+(``ArenaX/settings.py``) below the environment, so an ``AX_`` key in a
+``.cjconf`` -- which this loads into the environment -- beats the preset, and
+an ``arenaxd`` option beats both.
 
 Differences from git, deliberately kept for now
 -----------------------------------------------

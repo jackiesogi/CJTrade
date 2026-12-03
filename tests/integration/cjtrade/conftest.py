@@ -1,7 +1,7 @@
 """Run the trading engine once, offline, on recorded bars.
 
 ``engine_run`` loads ``fixtures/2357_1m.csv.gz`` into a price file, starts
-``arenaxd --backend=backtest --data=offline`` on it, runs ``cjtrade`` over
+``arenaxd --backend=backtest --data=cache:<file> --start-date=...`` on it, runs ``cjtrade`` over
 the window and hands the tests the exit code, the logs and the saved result.
 Nothing reaches the network, and everything written goes to a temporary
 ``CJTRADE_HOME``.
@@ -96,13 +96,13 @@ def engine_run(tmp_path_factory) -> EngineRun:
     db = work / "prices.db"
     _load_price_db(db)
     env = {**os.environ, "CJTRADE_HOME": str(work / "home"), "CJTRADE_OFFLINE": "1",
-           "TZ": "Asia/Taipei", "AX_BACKTEST_DURATION_DAYS": str(DAYS + 15),
-           "AX_INITIAL_BALANCE": str(FUND)}
+           "TZ": "Asia/Taipei", "ARENAX_PORT": str(PORT)}
     server_log = work / "arenax.log"
     with open(server_log, "w") as out:
         server = subprocess.Popen(
-            [BIN / "arenaxd", "--backend=backtest", f"--port={PORT}", "--data=offline",
-             f"--price-db={db}"], env=env, stdout=out, stderr=subprocess.STDOUT)
+            [BIN / "arenaxd", "--backend=backtest", f"--port={PORT}", f"--data=cache:{db}",
+             f"--start-date={START}", f"--preload-days={DAYS + 15}",
+             f"--initial-balance={FUND}"], env=env, stdout=out, stderr=subprocess.STDOUT)
     try:
         _wait_ready(server)
         engine = subprocess.run(

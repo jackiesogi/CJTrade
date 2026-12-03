@@ -79,6 +79,28 @@ class PriceCache(MarketData):
         # Several sources may hold the same bar; in_window keeps one.
         return in_window(rows, start_dt, end_dt)
 
+    # ── what arenaxd checks at startup ─────────────────────────────────────
+
+    def has_bars(self, interval: str, start: datetime, end: datetime) -> bool:
+        """Whether any symbol has a bar in ``[start, end)``."""
+        rows = self.conn.execute(
+            "SELECT 1 FROM arenax_prices WHERE timeframe = ? AND ts >= ? AND ts < ? LIMIT 1",
+            (interval, int(start.timestamp()), int(end.timestamp())))
+        return bool(rows)
+
+    def days_with_bars(self, interval: str, start: datetime, end: datetime) -> List[datetime]:
+        """Local midnights of the days in ``[start, end)`` holding any symbol's bar."""
+        offset = int(start.astimezone().utcoffset().total_seconds())
+        rows = self.conn.execute(
+            "SELECT DISTINCT (ts + ?) / 86400 FROM arenax_prices"
+            " WHERE timeframe = ? AND ts >= ? AND ts < ?",
+            (offset, interval, int(start.timestamp()), int(end.timestamp()))) or []
+        days = []
+        for (day,) in rows:
+            utc_midnight = datetime.fromtimestamp(int(day) * 86400 - offset)
+            days.append(utc_midnight.replace(hour=0, minute=0, second=0, microsecond=0))
+        return sorted(set(days))
+
     # ── what Cached needs ──────────────────────────────────────────────────
 
     def missing(self, symbol: str, interval: str, start: datetime,

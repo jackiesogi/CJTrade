@@ -199,7 +199,7 @@ class FakeMiddleware:
         self.calls.append(("set", ts))
 
     def get_config(self):
-        return {"internal_config": {"backtest_duration_days": self.days}}
+        return {"settings": {"preload_days": {"value": self.days, "from": "--preload-days"}}}
 
 
 class FakeClient:

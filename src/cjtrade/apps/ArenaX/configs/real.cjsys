@@ -16,52 +16,19 @@
 # ----------------------
 # Avertissement : Cette configuration sera utilisée par défaut pour le trading en direct dans le
 # système CJTrade, sauf si l'utilisateur spécifie explicitement une configuration personnalisée.
-
-# =====================================   CJTrade System Launch Mode   ======================================
-# `real` mode is used for REAL (LIVE) TRADING, you must be careful to adjust these settings,
-# be sure to have enough backtest and analysis before go into `real` mode, or you may risk your money!!!
-
-# ===========================================================================================================
-
-
-# =======================================   Backtest Configuration   ========================================
-# Backtest configuration not available in `real` mode !!!
-# ===========================================================================================================
-
-
-# ============================================   Cost Model   ===============================================
-# Transaction costs applied to simulated fills.
 #
-# Commission (手續費): rate × discount, minimum NT$20
-#   AX_COMMISSION_DISCOUNT = 1.0    # 1.0 = no discount; 0.6 = typical online broker 六折
+# real: orders go to your Sinopac account. Also needs
+# I_UNDERSTAND_REAL_TRADING_RISKS=y in the environment.
 #
-# Transaction tax (證交稅): applied on SELL only
-#   Stocks: 0.3% (hardcoded), ETFs (symbol starts with "0"): 0.1% (hardcoded)
+# Every AX_ name here is also a command-line option: AX_PRELOAD_DAYS is
+# --preload-days, and both take the same text. A value is taken from, first
+# hit wins: the command line, the environment, this file, the built-in
+# default. `uv run arenaxd --help` lists every setting; one that does not
+# apply to this backend is refused wherever it is set.
 #
-# Slippage: simulates market impact by adjusting the fill price adversely
-#   AX_SLIPPAGE_MODEL = none        # none | fixed_pct | fixed_tick
-#   AX_SLIPPAGE_PCT   = 0.0005      # 0.05% per side (used only when model = fixed_pct)
-# ===========================================================================================================
+# The account, its cash, positions and costs are Sinopac's, so the
+# simulated-account settings (AX_ACCOUNT_START, AX_INITIAL_BALANCE, costs)
+# are refused here.
 
-
-# =========================================   General Configuration   =======================================
-AX_HOST_ADDRESS = 127.0.0.1
-AX_HOST_PORT = 8888
-# AX_STATE_FILE is the account-state snapshot to RESUME FROM — not where
-# state is kept. Leave it unset (the default) to start from a fresh
-# account; every run writes its own snapshot to
-# <data dir>/account_states/<uuid>.json regardless. The data dir is
-# ~/Library/Application Support/cjtrade on macOS, ~/.local/share/cjtrade
-# on Linux, %LOCALAPPDATA%\cjtrade on Windows, or $CJTRADE_HOME/data.
-#
-# It used to point at a fixed file that each run read and then overwrote,
-# so every run silently started where the previous one ended. Set it only
-# when you deliberately want to continue from a specific snapshot.
-# To resume, point it at one of those snapshots by its full path (no ~):
-# AX_STATE_FILE = /Users/you/Library/Application Support/cjtrade/account_states/0718c69002ab4dc29cb67ce4cc6f9099.json
-AX_SKIP_NON_TRADING_HOURS = n
-AX_SKIP_DATA_PRELOAD = n
-# ===========================================================================================================
-
-# Starting cash of a fresh account (no AX_STATE_FILE). Unset: 100000.
-# AX_INITIAL_BALANCE = 1000000
+AX_PORT = 8888
+AX_DATA = cache,sinopac

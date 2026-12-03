@@ -9,14 +9,16 @@ from datetime import datetime
 
 import pandas as pd
 import pytest
+from cjtrade.pkgs.marketdata import build
 from cjtrade.pkgs.marketdata import Cached
+from cjtrade.pkgs.marketdata import DataSpecError
 from cjtrade.pkgs.marketdata import Fallback
 from cjtrade.pkgs.marketdata import FinMindMarketData
-from cjtrade.pkgs.marketdata import from_names
 from cjtrade.pkgs.marketdata import MarketDataUnavailable
 from cjtrade.pkgs.marketdata import UnsupportedRequest
 from cjtrade.pkgs.marketdata import YFinanceMarketData
 from cjtrade.pkgs.marketdata.arenax import ArenaXMarketData
+from cjtrade.pkgs.marketdata.factory import parse
 from cjtrade.pkgs.marketdata.sinopac import SinopacMarketData
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.tick import TickSide
@@ -164,16 +166,69 @@ def test_arenax_asks_its_server_for_the_exact_half_open_window():
     assert len(out) == 1
 
 
-class TestFromNames:
-    def test_names_become_a_cached_fallback(self, tmp_path):
-        market = from_names("finmind,yfinance", cache_path=str(tmp_path / "p.db"))
-        assert isinstance(market, Cached) and isinstance(market.source, Fallback)
-        assert [s.name for s in market.source.sources] == ["finmind", "yfinance"]
+class TestBuild:
+    """--data specs: each entry covers everything to its right."""
+
+    def test_a_cache_in_front_of_sources_reads_the_file_first(self, tmp_path):
+        stack = build(f"cache:{tmp_path / 'p.db'},finmind,yfinance")
+        assert isinstance(stack.data, Cached) and isinstance(stack.data.source, Fallback)
+        assert [s.name for s in stack.data.source.sources] == ["finmind", "yfinance"]
+        assert stack.data.cache.path == str((tmp_path / "p.db").resolve())
+
+    def test_live_holds_the_downloading_sources_without_any_cache(self, tmp_path):
+        stack = build(f"cache:{tmp_path / 'p.db'},finmind,yfinance")
+        assert isinstance(stack.live, Fallback)
+        assert [s.name for s in stack.live.sources] == ["finmind", "yfinance"]
+
+    def test_two_caches_nest_in_order(self, tmp_path):
+        a, b = tmp_path / "a.db", tmp_path / "b.db"
+        stack = build(f"cache:{a},cache:{b},yfinance")
+        assert stack.data.cache.path == str(a.resolve())
+        assert stack.data.source.cache.path == str(b.resolve())
+        assert stack.data.source.source.name == "yfinance"
+        assert [c.path for c in stack.caches] == [str(a.resolve()), str(b.resolve())]
+
+    def test_a_cache_after_a_source_is_its_fallback(self, tmp_path):
+        stack = build(f"yfinance,cache:{tmp_path / 'x.db'}")
+        assert isinstance(stack.data, Fallback)
+        assert stack.data.sources[0].name == "yfinance"
+        assert isinstance(stack.data.sources[1], Cached)
+
+    def test_a_cache_alone_serves_only_its_file(self, tmp_path):
+        stack = build(f"cache:{tmp_path / 'x.db'}")
+        assert stack.data.source.name == "offline"
+        assert stack.live.name == "offline"
+        assert not stack.has_downloading_source
+
+    def test_trailing_offline_changes_nothing(self, tmp_path):
+        x = tmp_path / "x.db"
+        assert build(f"cache:{x},offline").spec == build(f"cache:{x}").spec + ",offline"
+        assert build(f"cache:{x},offline").data.source.name == "offline"
+
+    def test_offline_alone_serves_nothing(self):
+        stack = build("offline")
+        assert stack.data.name == "offline" and stack.caches == []
+
+    def test_bare_cache_is_the_default_file(self):
+        from cjtrade.pkgs import paths
+        assert build("cache,yfinance").caches[0].path == str(paths.price_db_path())
+
+    def test_a_tilde_in_a_cache_path_is_expanded(self):
+        from pathlib import Path
+        assert parse("cache:~/x.db")[0].path == str((Path.home() / "x.db").resolve())
 
     def test_sinopac_needs_a_broker(self):
-        with pytest.raises(ValueError):
-            from_names("sinopac", cache=False)
+        with pytest.raises(DataSpecError, match="sinopac"):
+            build("sinopac")
 
-    def test_an_unknown_name_is_refused(self):
-        with pytest.raises(ValueError):
-            from_names("bloomberg", cache=False)
+    @pytest.mark.parametrize("spec, says", [
+        ("bloomberg", "unknown entry 'bloomberg'"),
+        ("offline,yfinance", "offline before the end"),
+        ("yfinance,yfinance", "names yfinance twice"),
+        ("cache:", "cache: without a path"),
+        ("", "is empty"),
+        ("yfinance,,finmind", "empty entry"),
+    ])
+    def test_a_spec_that_cannot_mean_anything_is_refused(self, spec, says):
+        with pytest.raises(DataSpecError, match=says):
+            parse(spec)

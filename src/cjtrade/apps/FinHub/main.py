@@ -225,9 +225,9 @@ async def _watch_run() -> None:
                     log.info("run %s %s (exit %s)", run_id, run.status, exit_code)
             last_status, last_trips = {}, {}
             # Stops the leftover broker. Deliberate: a server reused across two
-            # runs hands the second one the first one's balance, because
-            # AX_STATE_FILE is commented out in every .cjsys and fresh state is
-            # per server process. Ending it here is what makes the next run
+            # runs hands the second one the first one's balance, because the
+            # account starts fresh once per server process (--account-start
+            # defaults to fresh). Ending it here is what makes the next run
             # start from a clean account.
             await supervisor.stop()
         except asyncio.CancelledError:
@@ -1195,26 +1195,3 @@ async def catch_all(path_name: str, request: Request):
         return templates.TemplateResponse(request, "index.html")
     raise HTTPException(status_code=404,
                         detail=f"No page {page!r}. Try: {', '.join(PAGES)}")
-
-
-def cli(argv=None) -> None:
-    """The ``finhub`` command: serve the UI on 127.0.0.1.
-
-    Loopback only, with no option to widen it. The pages are behind FinHub's
-    login, but the engine and broker it drives are not authenticated at all;
-    to reach FinHub from another machine, forward the port over SSH
-    (``ssh -L 8000:127.0.0.1:8000 host``).
-    """
-    import argparse
-
-    import uvicorn
-    from cjtrade.pkgs.logger import setup_logging
-    parser = argparse.ArgumentParser(prog="finhub", description="Serve the FinHub web UI on 127.0.0.1.")
-    parser.add_argument("--port", type=int, default=8000, help="Port on 127.0.0.1 (default 8000).")
-    parser.add_argument("--reload", action="store_true",
-                        help="Restart when the code changes (development).")
-    args = parser.parse_args(argv)
-    setup_logging()
-    log.info("FinHub on http://127.0.0.1:%d", args.port)
-    uvicorn.run(f"{__name__}:app" if args.reload else app, host="127.0.0.1",
-                port=args.port, reload=args.reload, log_config=None)

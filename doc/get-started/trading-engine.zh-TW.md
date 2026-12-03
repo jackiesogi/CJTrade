@@ -53,7 +53,7 @@ sequenceDiagram
 把 2357 三週的 1 分 K 下載到檔案。只有這一步需要網路：
 
 ```sh
-uv run preload-prices --price-db prices.db --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
+uv run preload-prices --data=cache:prices.db,yfinance --symbols 2357 --start 2026-11-02 --end 2026-11-21 --interval 1m,1d
 ```
 
 時間區間必須在最近 30 天內，這是免費分 K 來源 Yahoo Finance 的保留上限。
@@ -71,17 +71,18 @@ uv run preload-prices --price-db prices.db --symbols 2357 --start 2026-11-02 --e
 在另一個終端機：
 
 ```sh
-CJTRADE_OFFLINE=1 AX_INITIAL_BALANCE=1000000 uv run arenaxd --backend=backtest --data=offline --price-db=prices.db
+CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:prices.db --start-date=2026-11-03 --initial-balance=1000000
 ```
 
 | 部分 | 意思 |
 |---|---|
 | `CJTRADE_OFFLINE=1` | 不連網；任何下載都會失敗 |
-| `AX_INITIAL_BALANCE=1000000` | 模擬帳戶期初 NT$1,000,000（預設 100,000） |
 | `--backend=backtest` | 重播模式；監聽 port **8802**，即引擎預期的 port |
-| `--data=offline --price-db=prices.db` | 只從檔案讀取價格 |
+| `--data=cache:prices.db` | 只從檔案讀取價格 |
+| `--start-date=2026-11-03` | 重播開始的日期；檔案裡那天必須有 K 棒 |
+| `--initial-balance=1000000` | 模擬帳戶期初 NT$1,000,000（預設 100,000） |
 
-等待 `sim env started`（約 20 秒）。在此之前出現 `no fetchable history found in 30 attempts` 屬正常：伺服器無法自行選定起始日，會等引擎指定。
+等待 `sim env started`（幾秒鐘）。如果檔案在起始日沒有 K 棒，arenaxd 會立刻停下並說明原因。
 
 ## 第 3 步：執行引擎
 

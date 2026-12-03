@@ -11,6 +11,7 @@ The broker comes from ``--cjshell-broker`` (default ``arenax``):
 """
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import sys
@@ -18,6 +19,8 @@ import time
 from pathlib import Path
 
 import pytest
+
+from tests.integration.conftest import ARENAX_PORT
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -37,14 +40,16 @@ def cjshell_broker(request) -> str:
 @pytest.fixture
 def cjshell(cjshell_broker, request):
     """Run one CJShell command; returns the CompletedProcess."""
+    env = dict(os.environ)
     if cjshell_broker == "arenax":
         request.getfixturevalue("arenax_server")
+        env["ARENAX_PORT"] = str(ARENAX_PORT)
 
     def run(args: str) -> subprocess.CompletedProcess:
         proc = subprocess.run(
             [sys.executable, SHELLS[cjshell_broker], f"--broker={cjshell_broker}",
              *shlex.split(args)],
-            cwd=REPO, capture_output=True, text=True, timeout=300)
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=300)
         # Shown by pytest only when the test fails.
         print(proc.stdout, proc.stderr, sep="\n")
         return proc

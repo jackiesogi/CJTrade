@@ -31,8 +31,8 @@ Common failures, their cause, and the fix.
     - Window has no trading days (weekend or holiday).
     - End date is exclusive: `start="2025-09-01", end="2025-09-01"`
       is an empty window.
-    - Server runs with `--data=offline` and the file lacks that symbol,
-      interval or day → preload it with `preload-prices`.
+    - Server runs with `--data=cache:FILE` (nothing after the file) and the
+      file lacks that symbol, interval or day → preload it with `preload-prices`.
 
 ??? question "`UnsupportedRequest`"
     The source cannot serve that interval at all (e.g. 1-minute bars from
@@ -82,8 +82,21 @@ Common failures, their cause, and the fix.
 
 ??? question "The engine says the server does not have prices for the replay"
     The server loaded fewer days than the replay needs → preload a longer
-    window, or start `arenaxd` with a larger `AX_BACKTEST_DURATION_DAYS`
+    window, or start `arenaxd` with a larger `--preload-days`
     (days loaded, counted from the start date).
+
+??? question "`arenaxd cannot start:` followed by a list"
+    Each line is one setting that does not apply to the backend, or a
+    combination that cannot mean anything, and names where the value came
+    from (an option, an `AX_` variable, or the backend's `.cjsys`). An `AX_`
+    name it does not know is usually a typo or a renamed setting; the
+    message names the new one. See
+    [ArenaX server settings](../reference/config.md#arenax-server-settings).
+
+??? question "`has no 1m bars` when arenaxd starts"
+    The replay found nothing to replay: no bars on `--start-date`, or on any
+    day in its window. Fill the cache with `preload-prices`, or pick a
+    `--start-date` the file holds.
 
 ## Reporting a problem
 

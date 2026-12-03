@@ -45,7 +45,9 @@ uv run arenaxd
 
 This starts ArenaX with the default `demo` backend, which:
 
-1. picks a trading day 11 to 20 days in the past,
+1. picks a recent trading day, at least 11 days back (the preload) and within
+   the 30 days of 1-minute bars Yahoo Finance keeps; pass `--start-date` to
+   choose it,
 2. downloads that period's 1-minute bars from Yahoo Finance (no account
    needed) into the price cache,
 3. opens a fresh simulated account with NT$100,000,

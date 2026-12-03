@@ -11,7 +11,11 @@ from cjtrade.apps.ArenaX import brokerside_server as bss
 from cjtrade.apps.ArenaX.backtest_backend import ArenaX_Backend_Historical
 from cjtrade.apps.ArenaX.brokerside_server import ArenaX_BrokerSideServer
 from cjtrade.apps.ArenaX.brokerside_server import DataReadiness
+from cjtrade.apps.ArenaX.settings import resolve
+from cjtrade.apps.ArenaX.settings import SettingsError
 from cjtrade.pkgs.marketdata import Capabilities
+from cjtrade.pkgs.marketdata import DataStack
+from cjtrade.pkgs.marketdata import Fallback
 from cjtrade.pkgs.marketdata import MarketData
 from cjtrade.pkgs.marketdata.base import in_window
 from cjtrade.pkgs.marketdata.base import to_window
@@ -85,9 +89,8 @@ def _server(backend, running=True):
 @pytest.fixture
 def backend(tmp_path):
     b = ArenaX_Backend_Historical(
-        market_data=_Source(), backtest_start_date=MON, initial_balance=100_000.0,
-        price_db_path=str(tmp_path / "price.db"), state_dir=str(tmp_path / "states"),
-        num_days_preload=3)
+        data=DataStack.around(_Source(), str(tmp_path / "price.db")), start_date=MON,
+        initial_balance=100_000.0, state_dir=str(tmp_path / "states"), num_days_preload=3)
     assert b.login()
     b.market.set_market_time(at(9, 30))
     return b
@@ -185,7 +188,7 @@ class TestConfigRoute:
     def test_secrets_in_the_config_are_withheld(self, client, monkeypatch):
         monkeypatch.setitem(bss.external_config, "api_key", "live-key")
         body = client.get("/api/v1/config").get_json()
-        assert body["external_config"]["api_key"] == "<redacted>"
+        assert body["credentials"]["api_key"] == "<redacted>"
         assert "live-key" not in str(body)
 
 
@@ -429,17 +432,24 @@ class TestMarketRoutes:
     def test_data_availability_without_a_broker(self, client):
         body = client.get("/api/v1/market/data-availability").get_json()
         assert body == {"ok": True, "source": "fake", "intervals": ["1m"],
-                        "has_real_broker": False}
+                        "earliest": {"1m": None}, "has_real_broker": False}
 
-    def test_data_availability_with_a_broker_reports_its_range(self, client, srv):
-        srv.backend.real_account = _Broker("sinopac")
+    def test_data_availability_reports_each_intervals_reach(self, client, srv):
+        from cjtrade.pkgs.marketdata.sinopac import SINOPAC_KBARS_SINCE
+        from cjtrade.pkgs.marketdata.yfinance import YFinanceMarketData
+
+        class Sinopacish(_Source):
+            name = "sinopacish"
+
+            @property
+            def capabilities(self):
+                return Capabilities(intervals=frozenset({"1m"}), earliest=SINOPAC_KBARS_SINCE)
+
+        srv.backend.market_data = Fallback([Sinopacish(), YFinanceMarketData()])
         body = client.get("/api/v1/market/data-availability").get_json()
-        assert body["broker"] == "sinopac"
-        assert body["available_start"] == "2020-03-20"
+        assert body["earliest"]["1m"] == "2020-03-20T00:00:00"    # the widest reach
+        assert body["earliest"]["1d"] is None                     # yfinance's 1d is unlimited
 
-    def test_a_broker_that_cannot_answer_is_a_500(self, client, srv):
-        srv.backend.real_account = _Broker(fail=True)
-        assert client.get("/api/v1/market/data-availability").status_code == 500
 
 
 class TestDocs:
@@ -514,16 +524,14 @@ class TestMatchingLoop:
 
 
 class TestServerConstruction:
-    def test_an_unknown_backend_name_is_refused(self, tmp_path):
-        with pytest.raises(ValueError, match="Unsupported backend_str"):
-            ArenaX_BrokerSideServer(backend_str="nope", market_data=_Source(),
-                                    price_db_path=str(tmp_path / "p.db"))
+    def test_an_unknown_backend_name_is_refused(self):
+        with pytest.raises(SettingsError, match="--backend='nope'"):
+            resolve("nope", env={})
 
     def test_the_real_backend_needs_an_explicit_risk_acknowledgement(self, tmp_path, monkeypatch):
         monkeypatch.delenv("I_UNDERSTAND_REAL_TRADING_RISKS", raising=False)
         with pytest.raises(ValueError, match="I_UNDERSTAND_REAL_TRADING_RISKS"):
-            ArenaX_BrokerSideServer(backend_str="real", market_data=_Source(),
-                                    price_db_path=str(tmp_path / "p.db"))
+            ArenaX_BrokerSideServer(settings=resolve("real", env={}), market_data=_Source())
 
     def test_a_given_backend_is_used_as_is(self, backend):
         srv = ArenaX_BrokerSideServer(backend=backend, port=0)
@@ -543,16 +551,6 @@ class TestRequireLoopback:
             bss._require_loopback(host)
 
 
-class TestFlag:
-    @pytest.mark.parametrize("value", ["y", "YES", " true ", "1"])
-    def test_truthy_spellings(self, value):
-        assert bss._flag(value) is True
-
-    @pytest.mark.parametrize("value", ["n", "no", "0", "", None, "maybe"])
-    def test_everything_else_is_false(self, value):
-        assert bss._flag(value) is False
-
-
 class TestWerkzeugAccessFilter:
     def test_the_ip_and_timestamp_prefix_is_dropped(self):
         record = logging.LogRecord("werkzeug", logging.INFO, __file__, 1,
@@ -561,3 +559,11 @@ class TestWerkzeugAccessFilter:
         assert bss._WerkzeugAccessFilter().filter(record) is True
         assert record.msg == '"GET /health" 200 -'
         assert record.args is None
+
+
+class TestShutdownSignal:
+    def test_sigterm_shuts_down_like_ctrl_c_so_the_snapshot_is_written(self):
+        """main() catches KeyboardInterrupt to stop the backend, which writes the snapshot."""
+        import signal
+        with pytest.raises(KeyboardInterrupt):
+            bss._raise_keyboard_interrupt(signal.SIGTERM, None)

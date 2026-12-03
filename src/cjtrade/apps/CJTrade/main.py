@@ -489,8 +489,8 @@ def _assert_server_data_covers(mw, timestamps: list[datetime]) -> None:
     """Refuse to replay past the end of the server's price data.
 
     The two ranges are built independently: the engine replays
-    `start + --days`, the server loads `start_date + AX_BACKTEST_DURATION_DAYS`
-    from its own .cjsys, and nothing passes --days along. When the engine's is
+    `start + --days`, the server loads `start_date + --preload-days`
+    (AX_PRELOAD_DAYS, or its .cjsys preset), and nothing passes --days along. When the engine's is
     larger the overrun is silent: the server matches orders and prices
     positions against the bars it preloaded, and past their end it keeps
     using the last one. Session 738a640c, back when the feed was snapshots,
@@ -502,11 +502,11 @@ def _assert_server_data_covers(mw, timestamps: list[datetime]) -> None:
     that looks like any other, with the flat tail findable only by hand.
     """
     cfg = mw.get_config()
-    days = (cfg or {}).get("internal_config", {}).get("backtest_duration_days")
+    days = (((cfg or {}).get("settings") or {}).get("preload_days") or {}).get("value")
     if not isinstance(days, int):
         # Not evidence of a mismatch, so not fatal -- but say the check was
         # skipped rather than pass silently.
-        log_clock.warning("server did not report backtest_duration_days; "
+        log_clock.warning("server did not report preload_days; "
                           "cannot verify it covers the replay")
         return
 
@@ -529,9 +529,8 @@ def _assert_server_data_covers(mw, timestamps: list[datetime]) -> None:
         f"the server's end would silently repeat its last price.\n"
         f"Fix either side:\n"
         f"  - replay less: --days={days} or lower, or\n"
-        f"  - load more: AX_BACKTEST_DURATION_DAYS={needed} (env, or "
-        f"src/cjtrade/apps/ArenaX/configs/<mode>.cjsys) and RESTART the "
-        f"server — it reads that only at startup."
+        f"  - load more: restart arenaxd with --preload-days={needed} "
+        f"(or AX_PRELOAD_DAYS={needed}) — it reads that only at startup."
     )
 
 
@@ -1682,10 +1681,10 @@ async def main():
     bot_balance = await asyncio.to_thread(account_client.get_balance)
     if abs(bot_balance - cfg.initial_balance) > 1e-6:
         # The engine cannot set the broker's cash; the server's starting
-        # balance is AX_INITIAL_BALANCE, which FinHub sets from the same fund.
+        # balance is --initial-balance, which FinHub sets from the same fund.
         log.warning("broker balance %.0f != requested fund=%.0f; bots size "
                     "against the broker's. Start arenaxd with "
-                    "AX_INITIAL_BALANCE=%.0f to match", bot_balance,
+                    "--initial-balance=%.0f to match", bot_balance,
                     cfg.initial_balance, cfg.initial_balance)
 
     # Stamped on every order the bots place, so the server tags this run's

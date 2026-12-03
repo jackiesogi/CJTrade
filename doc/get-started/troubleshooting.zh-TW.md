@@ -29,8 +29,8 @@
     - 區間內沒有交易日（週末或假日）。
     - 結束日期不包含在內：`start="2025-09-01", end="2025-09-01"`
       是空的區間。
-    - 伺服器以 `--data=offline` 執行，而檔案裡沒有該股票代號、K 棒週期或日期的
-      資料 → 用 `preload-prices` 預先下載。
+    - 伺服器以 `--data=cache:FILE`（檔案後面沒有其他來源）執行，而檔案裡沒有該股票代號、
+      K 棒週期或日期的資料 → 用 `preload-prices` 預先下載。
 
 ??? question "`UnsupportedRequest`"
     該來源完全不提供這個 K 棒週期（例如沒有付費方案的 FinMind 不提供 1 分 K）
@@ -74,7 +74,16 @@
 
 ??? question "交易引擎說伺服器沒有重播所需的價格"
     伺服器載入的天數少於重播所需 → 預先下載更長的區間，或以更大的
-    `AX_BACKTEST_DURATION_DAYS`（從開始日期起算載入的天數）啟動 `arenaxd`。
+    `--preload-days`（從開始日期起算載入的天數）啟動 `arenaxd`。
+
+??? question "`arenaxd cannot start:` 後面接著一串清單"
+    每一行是一個不適用於該 backend 的設定，或一個沒有意義的組合，並註明值來自哪裡
+    （參數、`AX_` 變數或該 backend 的 `.cjsys`）。不認得的 `AX_` 名稱通常是打錯字或已改名的
+    設定，訊息會寫出新名稱。見[ArenaX 伺服器設定](../reference/config.md#arenax-server-settings)。
+
+??? question "arenaxd 啟動時出現 `has no 1m bars`"
+    回放找不到任何可以回放的資料：`--start-date` 那天沒有 K 棒，或整個時間窗都沒有。
+    用 `preload-prices` 補齊快取，或挑一個檔案裡有的 `--start-date`。
 
 ## 回報問題
 

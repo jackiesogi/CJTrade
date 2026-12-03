@@ -42,8 +42,8 @@ required.
 
 Run logs and each run's copy of its strategy files go to
 `<data dir>/finhub/`. A run's broker reads its prices as `arenaxd` does, so
-`AX_DATA_SOURCES=offline AX_PRICE_DB_PATH=<file> uv run finhub` replays on a
-preloaded price file with no network.
+`AX_DATA=cache:<file> uv run finhub` replays on a preloaded price file with no
+network.
 
 ## How the pieces fit
 
@@ -161,9 +161,9 @@ this is a decision rather than an oversight.
   `protocol.py` parameterises the ports but `cjtrade` passes the defaults.
 - **One bar is one minute.** The engine replays 1m bars, so the run form
   offers only `1m`.
-- **Fresh state is per server process, not per run.** `AX_STATE_FILE` is
-  commented out in every `.cjsys`, so a server that is reused across two runs
-  gives the second run the first one's leftover balance. FinHub reuses a broker
+- **Fresh state is per server process, not per run.** The account starts
+  `fresh` once, when the server starts (`--account-start`), so a server that is
+  reused across two runs gives the second run the first one's leftover balance. FinHub reuses a broker
   it finds already listening — that is usually what you want for a quick second
   run, and it is why the Runs page shows the balance the engine actually got
   rather than the fund you asked for.

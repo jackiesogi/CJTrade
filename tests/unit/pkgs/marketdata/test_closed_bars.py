@@ -9,9 +9,10 @@ import pytest
 from cjtrade.apps.ArenaX.demo_backend import ArenaX_Backend_None
 from cjtrade.pkgs.marketdata import aggregate
 from cjtrade.pkgs.marketdata import bars_from_ticks
+from cjtrade.pkgs.marketdata import build
 from cjtrade.pkgs.marketdata import Cached
+from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata import FinMindMarketData
-from cjtrade.pkgs.marketdata import from_names
 from cjtrade.pkgs.marketdata import MarketDataUnavailable
 from cjtrade.pkgs.marketdata import OfflineMarketData
 from cjtrade.pkgs.marketdata import YFinanceMarketData
@@ -93,9 +94,9 @@ def arenax_at(tmp_path, monkeypatch):
     monkeypatch.setattr(ArenaX_Backend_None, "_initialize_market_time", lambda self: None)
 
     def make(now, bars, interval="1m"):
-        backend = ArenaX_Backend_None(market_data=FakeSource(bars, intervals=(interval,)),
-                                      price_db_path=str(tmp_path / "p.db"),
-                                      state_dir=str(tmp_path))
+        backend = ArenaX_Backend_None(
+            data=DataStack.around(FakeSource(bars, intervals=(interval,)), str(tmp_path / "p.db")),
+            state_dir=str(tmp_path))
         backend.market.set_historical_time_abs(real_init_time=datetime.now(),
                                                mock_init_time=now)
         backend.market.set_market_time(now)
@@ -150,16 +151,11 @@ def test_offline_serves_only_what_the_cache_holds(cache):
     assert market.get_kbars("2317", DAY, DAY + timedelta(days=2), "1m") == []
 
 
-def test_offline_by_name_reads_the_given_file(cache):
+def test_a_cache_file_alone_reads_only_that_file(cache):
     cache.store("2330", "1d", [Kbar(DAY.replace(hour=9), 1, 2, 0, 1, 3, "2330")], "preload")
-    market = from_names("offline", cache_path=cache.path)
+    market = build(f"cache:{cache.path}").data
     assert market.source.name == "offline"
     assert len(market.get_kbars("2330", DAY, DAY + timedelta(days=1), "1d")) == 1
-
-
-def test_cache_source_uses_the_given_file(cache):
-    market = from_names("cache", cache=False, cache_path=cache.path)
-    assert market.path == cache.path
 
 
 def test_a_daily_window_is_not_marked_fetched_before_the_close(cache, monkeypatch):

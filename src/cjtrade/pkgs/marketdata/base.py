@@ -53,6 +53,8 @@ from datetime import time
 from datetime import timedelta
 from typing import FrozenSet
 from typing import List
+from typing import Mapping
+from typing import Optional
 from typing import Union
 
 from cjtrade.pkgs.models.kbar import Kbar
@@ -98,14 +100,32 @@ class Capabilities:
         Whether ``get_bid_ask`` works.
     ticks : bool
         Whether ``get_ticks`` works.
+    earliest : date, optional
+        The first day the source has bars for, whatever the interval
+        (Sinopac's kbars start in March 2020). None: not known to be limited.
+    lookback : mapping of str to timedelta
+        Per interval, how far back from now the source still keeps bars
+        (yfinance: about 30 days of 1m). An interval left out has no rolling
+        limit.
+
+    ``earliest`` and ``lookback`` are what arenaxd checks a replay's
+    ``--start-date`` against and picks a random start within, so a source
+    states its own reach instead of each backend hard-coding one. Use
+    ``MarketData.earliest_bar()`` to read them: it combines the two, and
+    for a Fallback the reach of the widest source.
     """
 
     intervals: FrozenSet[str] = field(default_factory=frozenset)
     snapshots: bool = False
     bid_ask: bool = False
     ticks: bool = False
+    earliest: Optional[date] = None
+    lookback: Mapping[str, timedelta] = field(default_factory=dict)
 
     def __or__(self, other: "Capabilities") -> "Capabilities":
+        """What either can serve. The reach fields are left empty: a union's
+        reach is per interval and per source, which MarketData.earliest_bar
+        on the Fallback works out."""
         return Capabilities(
             intervals=self.intervals | other.intervals,
             snapshots=self.snapshots or other.snapshots,
@@ -156,6 +176,34 @@ class MarketData(ABC):
     def supports(self, interval: str) -> bool:
         """Return whether ``get_kbars`` accepts `interval`."""
         return interval in self.capabilities.intervals
+
+    def earliest_bar(self, interval: str, now: Optional[datetime] = None) -> Optional[datetime]:
+        """The earliest moment this source can serve `interval` bars from.
+
+        The later of ``capabilities.earliest`` and ``now - lookback[interval]``.
+        None when nothing limits it -- or when the source does not serve
+        `interval` at all, which ``supports()`` tells apart.
+        """
+        if not self.supports(interval):
+            return None
+        caps = self.capabilities
+        now = now or self.now()
+        bounds = []
+        if caps.earliest is not None:
+            bounds.append(datetime.combine(caps.earliest, time()))
+        if interval in caps.lookback:
+            bounds.append(now - caps.lookback[interval])
+        return max(bounds) if bounds else None
+
+    def reach_text(self, interval: str) -> str:
+        """``yfinance 1m: last 30 days``: the reach, for an error message."""
+        caps = self.capabilities
+        parts = []
+        if caps.earliest is not None:
+            parts.append(f"from {caps.earliest.isoformat()}")
+        if interval in caps.lookback:
+            parts.append(f"last {caps.lookback[interval].days} days")
+        return f"{self.name} {interval}: {', '.join(parts) or 'no known limit'}"
 
     def require_interval(self, interval: str) -> None:
         """Raise UnsupportedRequest unless `interval` is supported."""
