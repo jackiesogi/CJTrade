@@ -136,11 +136,12 @@ jobs:
       - run: uv sync
       - run: uv run pytest tests/integration/cjtrade -v
 
-  # The command-line tools (strategy-tool, preload-prices, aresh, backtest,
-  # insight) and FinHub, on the same offline arenaxd as the ArenaX job. No
-  # network, no secrets, so Dependabot PRs run it too.
+  # The apps the jobs above and below do not cover: the command-line tools
+  # (strategy-tool, preload-prices, aresh, backtest, insight) and FinHub, on
+  # the same offline arenaxd as the ArenaX job. No network, no secrets, so
+  # Dependabot PRs run it too.
   integration-apps:
-    name: "integration: tools and FinHub"
+    name: "integration: app test"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -39,7 +39,7 @@ repos:
         language: system
         pass_filenames: false
       - id: "integration-apps"
-        name: "Run the tool and FinHub integration tests"
+        name: "Run the app integration tests"
         entry: uv run pytest tests/integration/tools tests/integration/finhub -q
         language: system
         pass_filenames: false
