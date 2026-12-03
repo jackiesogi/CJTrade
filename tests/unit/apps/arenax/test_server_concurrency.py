@@ -147,7 +147,3 @@ class TestLockIsNotLeaked:
         assert _get(base, "/api/v1/account").status_code == 200
         assert srv._backend_lock.acquire(blocking=False) is True
         srv._backend_lock.release()
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

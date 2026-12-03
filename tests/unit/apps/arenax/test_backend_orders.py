@@ -521,7 +521,3 @@ class TestAggregateKbars:
     def test_no_bars_aggregate_to_nothing(self):
         bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
         assert bare._aggregate_kbars_internal([], "3m") == []
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

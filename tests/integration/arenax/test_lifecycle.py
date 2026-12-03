@@ -44,12 +44,12 @@ class TestLifecycle:
     def test_cancelling_one_order_leaves_the_others_committed(self, client):
         """Place 3 orders, commit all, cancel the middle one; verify independent statuses."""
         # Priced below the market so none of them fills before the cancel. A
-        # fixed 50.0 used to: 0056 trades around 44-54 and 0050 near 50 after
-        # its split, so order2 sometimes filled first, the cancel was refused,
-        # and the test failed depending on where the simulated clock landed.
+        # fixed 50.0 used to: on live prices some symbols traded near 50, so
+        # order2 sometimes filled first, the cancel was refused, and the test
+        # failed depending on where the simulated clock landed.
         order1, order2, order3 = (
             make_order(symbol=s, price=unlikely_fill_buy_price(client, s))
-            for s in ("0050", "0056", "2330"))
+            for s in ("0050", "2412", "2330"))
 
         client.place_order(order1)
         client.place_order(order2)

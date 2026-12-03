@@ -86,13 +86,15 @@ finhub = "cjtrade.apps.FinHub.main:cli"
 
 
 [tool.pytest.ini_options]
-# tests/manual holds scripts that need a real broker and read credentials at
-# import time, so it is never collected.
+# tests/manual needs a real broker, so it is left out here and skips itself
+# unless pytest gets --manual (see tests/conftest.py).
 testpaths = ["tests/unit", "tests/integration"]
 addopts = "-v --tb=short"
+# Added from the directory by tests/conftest.py; no file declares them.
 markers = [
     "unit: Pure unit tests, no external dependencies",
     "integration: Requires running external services (ArenaX server, real broker)",
+    "manual: Run by hand with --manual; real Sinopac account or a running arenaxd",
 ]
 
 [tool.coverage.run]
@@ -123,9 +125,9 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 # The screenshots beside each app's README are for reading on GitHub; they
-# were 3.5 MB of a 3.9 MB wheel. ArenaX/tests holds developer scripts.
+# were 3.5 MB of a 3.9 MB wheel.
 # FinHub/tools is the source the CodeMirror bundle is built from.
-wheel-exclude = ["**/img/**", "**/*.png", "cjtrade/apps/ArenaX/tests", "**/*.sh",
+wheel-exclude = ["**/img/**", "**/*.png", "**/*.sh",
                  "cjtrade/apps/FinHub/tools"]
 
 [dependency-groups]

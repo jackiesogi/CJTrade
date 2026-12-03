@@ -222,6 +222,6 @@ Keep your implementation working against:
 - changes to the CJTrade models and `BrokerAPIBase`
 - the project's supported Python version (3.12+)
 
-Unit tests live in `tests/unit/pkgs/brokers/`, and
-`tests/run_broker_stability_tests.sh --broker=<name>` exercises the hot paths
-with normal input, edge cases and a stress pass.
+Unit tests live in `tests/unit/pkgs/brokers/`, and `tests/integration/arenax/`
+shows how to exercise the hot paths against a running server, with normal
+input, edge cases and a stress pass.

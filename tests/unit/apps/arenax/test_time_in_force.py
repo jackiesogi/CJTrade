@@ -1,7 +1,6 @@
 """Unit tests for time-in-force policies."""
 from datetime import datetime
 
-import pytest
 from cjtrade.apps.ArenaX.time_in_force import policy_for
 from cjtrade.apps.ArenaX.time_in_force import TIFContext
 from cjtrade.apps.ArenaX.trading_calendar import TradingCalendar
@@ -88,7 +87,3 @@ class TestPolicyLookup:
 
     def test_unknown_type_rests_rather_than_dies(self):
         assert policy_for("NOT_A_TYPE").on_no_fill(_order(), _ctx(11)).cancel is False
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

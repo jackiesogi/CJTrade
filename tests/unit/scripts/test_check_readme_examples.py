@@ -215,7 +215,7 @@ def test_a_command_whose_flags_are_unknowable_is_skipped(static):
     Skipped rather than rejected: "declares no flags" and "flags not readable
     from here" must not look alike.
     """
-    assert static("bash tests/test_cjtrade_integration_arenax.sh --broker=arenax --group=all\n") == []
+    assert static("bash poc/experiments/bin/prewarm.sh --tf=1m\n") == []
 
 
 def test_a_parameterised_route_is_accepted(static):

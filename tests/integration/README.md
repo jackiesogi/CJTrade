@@ -1,7 +1,17 @@
 # Integration tests
 
-- `arenax/`: real HTTP against an ArenaX server. Skips itself when nothing
-  is listening on `127.0.0.1:8801`.
+- `arenax/`: real HTTP against an ArenaX server. The `arenax_server` fixture
+  in `conftest.py` starts `arenaxd --backend=backtest --data=offline` on
+  8810, loads `arenax/fixtures/prices_1m.csv.gz` (Sinopac 1m bars for 0050,
+  2330, 2317, 2454 and 2412, 2025-04-07 .. 2025-04-18) into a temp price file
+  and sets the clock to 2025-04-14 09:00. No network, same prices every run;
+  a server you run yourself on 8801 is left alone. The real yfinance path is
+  checked by hand with `pytest tests/manual --manual`.
+- `cjshell/`: runs every CJShell command as its own process and expects
+  exit code 0, against the same `arenax_server`.
+  `--cjshell-broker=sinopac` runs the same commands on Sinopac with
+  `cjshell_legacy.py` and places **real** odd-lot orders unless
+  `SINOPAC_SIMULATION=y`. Pick a group with `-k`, e.g. `-k trading`.
 - `cjtrade/`: the trading engine end to end. Starts its own `arenaxd` on
   8802 with `--data=offline`, loads `cjtrade/fixtures/2357_1m.csv.gz` (Sinopac
   1m bars, 2024-04-29 .. 2024-05-24), replays 10 days and compares every
@@ -10,9 +20,9 @@
   `test_engine_backtest.py` and say why in the commit.
 
 ```sh
-# Starts arenaxd if needed, runs tests/integration/arenax, writes coverage
-bash tests/run_broker_stability_tests.sh --broker=arenax --coverage
+uv run pytest tests/integration/arenax --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
 uv run pytest tests/integration/cjtrade
+uv run pytest tests/integration/cjshell
 ```
 
 Name a test after the behaviour it checks, as a sentence
