@@ -155,24 +155,14 @@ BOT_DIR = Path(__file__).resolve().parent
 # problem and a roster is structured anyway. Read straight from argv rather
 # than through the form: the form asks a person questions, and this is one
 # process telling another what to run.
-ROSTER_FLAG = "--roster="
-
-
-def roster_from_argv(argv: list[str] | None = None) -> list[tuple] | None:
-    """The roster `--roster=` points at, or None to use BOT_ROSTER.
+def load_roster(path: str | None) -> list[tuple] | None:
+    """The roster in the file `--roster` named, or None to use BOT_ROSTER.
 
     Raises on a file that exists but cannot be used. A caller that asked for a
     specific set of bots and silently got the default instead would be the
     worst outcome here -- it would look like a successful run of the wrong
     thing.
     """
-    args = sys.argv if argv is None else argv
-    path = None
-    for i, a in enumerate(args):
-        if a.startswith(ROSTER_FLAG):
-            path = a[len(ROSTER_FLAG):]
-        elif a == ROSTER_FLAG.rstrip("=") and i + 1 < len(args):
-            path = args[i + 1]           # --roster FILE, as argparse accepts it
     if not path:
         return None
 
@@ -1546,18 +1536,23 @@ class EngineConfig:
         return self.backend_mode in ("paper", "real")
 
 
-def load_config(schema: Path = FORM_SCHEMA) -> EngineConfig:
-    """Ask the shared form, or take answers from CLI flags when given.
+def load_config(args: argparse.Namespace | None = None,
+                schema: Path = FORM_SCHEMA) -> EngineConfig:
+    """Ask the shared form for what `args` (build_parser's result) did not give.
 
-    Fields whose cli_arg appears in sys.argv are never prompted (FormEngine.run
-    drops them from the schema), so this is interactive by default and scriptable
-    on demand:
+    A field given as an option is never prompted: its value goes to the form
+    already typed, and the form does not read sys.argv. With no `args`
+    everything is asked. So this is interactive by default and scriptable on
+    demand:
 
         uv run cjtrade \\
             --broker=arenax --backend=backtest --watch-list=0050,2317 \\
             --speed=60 --days=30 --fund=1000000 --start-date=2025-09-01
     """
-    answers = FormEngine(str(schema), renderer="cli").run()
+    given = {} if args is None else {
+        name: value for name, value in vars(args).items()
+        if value is not None and name != "roster"}
+    answers = FormEngine(str(schema), renderer="cli").run(given=given)
 
     raw_symbols = (answers.get("watch_list") or "").strip()
     symbols = [s.strip() for s in raw_symbols.split(",") if s.strip()]
@@ -1632,11 +1627,11 @@ def build_clock(client: AccountClient, clock: str, cfg: EngineConfig):
     raise ValueError(f"unknown clock: {clock!r}")
 
 
-async def main():
+async def main(args: argparse.Namespace | None = None):
     setup_logging(LOG_LEVEL)
     # Ask before binding anything: the form blocks on stdin, and there is no
     # point holding sockets or a broker session open while it waits.
-    cfg = await asyncio.to_thread(load_config)
+    cfg = await asyncio.to_thread(load_config, args)
     if not cfg.symbols:
         log.error("no symbols: set a watch list in the form or pass "
                   "--watch-list=0050,2317")
@@ -1712,7 +1707,7 @@ async def main():
     # in the log looks like a crash rather than a misconfiguration. Say so
     # instead, before spawning anything.
     try:
-        roster = roster_from_argv() or BOT_ROSTER
+        roster = load_roster(getattr(args, "roster", None)) or BOT_ROSTER
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         # Aborted rather than falling back: a caller that asked for a specific
         # set of bots and silently got the built-in default would be a
@@ -2065,12 +2060,24 @@ async def main():
 _METAVARS = {"select": "X", "number": "N", "text": "TEXT", "date": "YYYY-MM-DD"}
 
 
+def _typed(field):
+    """argparse `type` for a form field: typed, range- and choice-checked text."""
+    def convert(text: str):
+        try:
+            return field.from_text(text)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+    convert.__name__ = field.name
+    return convert
+
+
 def build_parser(schema: Path = FORM_SCHEMA) -> argparse.ArgumentParser:
     """``cjtrade``'s options: one per form field, plus --roster.
 
     Built from form.toml, so an option and the prompt it skips cannot drift
-    apart. Values are kept as text; the form parses them as it parses typed
-    answers.
+    apart. A value is typed and checked here (a number within its range, a
+    choice among its options, a date as YYYY-MM-DD) and handed to the form as
+    given, so this is the only place the command line is read.
     """
     from cjtrade.pkgs.ui.schema import FormSchema
     parser = argparse.ArgumentParser(
@@ -2084,7 +2091,7 @@ def build_parser(schema: Path = FORM_SCHEMA) -> argparse.ArgumentParser:
         text = all(isinstance(o, str) for o in options) and options
         detail = f" One of: {', '.join(map(str, options))}." if options else ""
         default = "" if f.default in (None, "") else f" Default: {f.default}."
-        parser.add_argument(f.cli_arg, dest=f.name, default=None,
+        parser.add_argument(f.cli_arg, dest=f.name, default=None, type=_typed(f),
                             choices=options if text else None,
                             metavar=None if text else _METAVARS.get(f.type, "VALUE"),
                             help=f"{f.label}.{detail if not text else ''}{default}")
@@ -2100,8 +2107,7 @@ def cli(argv=None) -> None:
     The command line is parsed first, so --help and an unknown or misspelt
     option answer at once: the form used to ignore both and start prompting.
     """
-    build_parser().parse_args(argv)
-    asyncio.run(main())
+    asyncio.run(main(build_parser().parse_args(argv)))
 
 
 if __name__ == "__main__":

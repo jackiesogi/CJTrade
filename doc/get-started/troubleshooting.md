@@ -78,7 +78,7 @@ Common failures, their cause, and the fix.
 
 ??? question "The engine warns `broker balance 100000 != requested fund=1000000`"
     The ArenaX account started with the default NT$100,000 → start
-    `arenaxd` with `AX_INITIAL_BALANCE=1000000` to match `--fund`.
+    `arenaxd` with `--initial-balance=1000000` to match `--fund`.
 
 ??? question "The engine says the server does not have prices for the replay"
     The server loaded fewer days than the replay needs → preload a longer

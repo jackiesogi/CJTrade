@@ -70,7 +70,7 @@
 
 ??? question "交易引擎警告 `broker balance 100000 != requested fund=1000000`"
     ArenaX 帳戶以預設的 NT$100,000 開始 → 以
-    `AX_INITIAL_BALANCE=1000000` 啟動 `arenaxd`，使帳戶金額與 `--fund` 一致。
+    `--initial-balance=1000000` 啟動 `arenaxd`，使帳戶金額與 `--fund` 一致。
 
 ??? question "交易引擎說伺服器沒有重播所需的價格"
     伺服器載入的天數少於重播所需 → 預先下載更長的區間，或以更大的

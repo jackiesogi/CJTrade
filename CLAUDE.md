@@ -577,8 +577,12 @@ with history.
 ### Forms (`pkgs/ui`)
 
 Launch parameters are declared in TOML and collected by `FormEngine`, so one
-schema serves a CLI prompt, a GTK dialog and a web form. Fields with a
-`cli_arg` that appears in `sys.argv` are never prompted.
+schema serves a CLI prompt, a GTK dialog and a web form. A field that already
+has a value is never prompted. By default `FormEngine.run()` finds those by
+scanning `sys.argv` for each `cli_arg`; a program with its own parser (cjtrade)
+builds that parser from the schema, types and checks values with
+`FormField.from_text`, and hands the result to `run(given={...})`, so the
+command line is read once and the form does not look at `sys.argv`.
 
 ```python
 from cjtrade.pkgs.ui.engine import FormEngine

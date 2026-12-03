@@ -337,7 +337,7 @@ uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 \
 
 ### 參數（表單 `src/cjtrade/apps/CJTrade/form.toml`，CLI renderer）
 
-選項由 `form.toml` 產生：每個欄位的 `cli_arg` 就是一個選項，`cjtrade --help` 列出全部，加上 `--roster`。命令列先經 argparse 檢查（不接受縮寫），不認得的選項或不合法的值直接報錯結束，`--help` 也不會進入表單。接受 `--flag value`、`--flag=value`。命令列有給的欄位不再詢問，其餘會在終端機提問（預設值來自 `<state>/form_state/form.json` 記住的答案）。要完全不互動就七個都給。這些欄位沒有對應的環境變數。
+選項由 `form.toml` 產生：每個欄位的 `cli_arg` 就是一個選項，`cjtrade --help` 列出全部，加上 `--roster`。命令列只由 argparse 讀一次（不接受縮寫）：不認得的選項、打錯的值直接報錯結束，`--help` 也不會進入表單。值在這裡就轉成型別並檢查，規則和表單提問時一樣：數字要在 `min`/`max` 內、選單要是列出的選項（`--speed=60` 對應選項 `60.0`）、日期要寫成 `YYYY-MM-DD`；`--start-date=`（空字串）可以，表示用伺服器自己的起點。解析結果直接交給表單（`FormEngine.run(given=...)`），表單不再自己掃 `sys.argv`；有給的欄位不再詢問，其餘在終端機提問（預設值來自 `<state>/form_state/form.json` 記住的答案）。要完全不互動就七個都給。這些欄位沒有對應的環境變數。
 
 | `cli_arg` | 欄位 | 預設 | 引擎實際用途 |
 |---|---|---|---|
@@ -349,7 +349,7 @@ uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 \
 | `--days` | days | 365 | 回放天數，區間 `[start, start+days)` |
 | `--start-date` | start_date（選填） | 空 = 用伺服器的時間軸起點 | |
 
-另外一個不經過表單的旗標：`--roster=PATH`（必須是 `=` 形式）。
+另外一個不經過表單的選項：`--roster PATH`（`--roster=PATH` 也可以），同樣由 argparse 讀取。
 
 ### `--roster` 格式
 
@@ -819,7 +819,7 @@ uv run cjtrade --broker=arenax --backend=backtest \
 curl -s http://127.0.0.1:8898/status      # 執行中另開終端機查看
 ```
 
-watch list 必須包含 roster 裡 bot 的 symbol（預設 Bot_B 是 2357）。`--fund` 和 `AX_INITIAL_BALANCE` 不一致時引擎會警告。
+watch list 必須包含 roster 裡 bot 的 symbol（預設 Bot_B 是 2357）。`--fund` 和 arenaxd 的 `--initial-balance` 不一致時引擎會警告。
 
 ### 看回測結果
 

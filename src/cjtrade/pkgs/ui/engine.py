@@ -151,12 +151,27 @@ class FormEngine:
         return overrides
 
     # ------------------------------------------------------------------
-    def run(self) -> dict[str, Any]:
+    def run(self, given: dict[str, Any] | None = None) -> dict[str, Any]:
         """Present the form and **block** until it is submitted.
 
         Persists relevant values and returns the result dict.
-        Fields whose ``cli_arg`` flag was found in ``sys.argv`` are skipped
-        entirely — the renderer never sees them.
+
+        Fields that already have a value are skipped entirely — the renderer
+        never sees them. By default those are the fields whose ``cli_arg`` flag
+        is in ``sys.argv``, which this engine scans itself.
+
+        Parameters
+        ----------
+        given : dict, optional
+            ``{field_name: value}``, already typed. A program that parses its
+            own command line passes what it got, and ``sys.argv`` is then not
+            read at all, so the form cannot disagree with that parser about what
+            was given. ``{}`` means nothing was given.
+
+        Raises
+        ------
+        ValueError
+            `given` names a field the form does not have.
 
         Returns
         -------
@@ -172,7 +187,13 @@ class FormEngine:
 
         self._inject_persisted_defaults()
 
-        cli_overrides = self._parse_cli_args()
+        if given is None:
+            cli_overrides = self._parse_cli_args()
+        else:
+            unknown = sorted(set(given) - {f.name for f in self.schema.fields})
+            if unknown:
+                raise ValueError(f"no such field(s) in the form: {', '.join(unknown)}")
+            cli_overrides = dict(given)
 
         # Build a schema containing only the fields that still need prompting
         if cli_overrides:

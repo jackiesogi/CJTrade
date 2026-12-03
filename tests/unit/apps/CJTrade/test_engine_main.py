@@ -229,9 +229,9 @@ class Run:
             return clock or engine.ReplayClock(FakeMiddleware(), stamps(bars))
 
         monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
-        monkeypatch.setattr(engine.sys, "argv", list(argv))
+        self.argv = list(argv)
         monkeypatch.setattr(engine, "setup_logging", lambda level: None)
-        monkeypatch.setattr(engine, "load_config", lambda: self.cfg)
+        monkeypatch.setattr(engine, "load_config", lambda *a, **k: self.cfg)
         monkeypatch.setattr(engine, "ctx", self.ctx)
         monkeypatch.setattr(engine, "AccountClient", self.account)
         monkeypatch.setattr(engine, "build_clock", build_clock)
@@ -243,7 +243,9 @@ class Run:
         monkeypatch.setattr(engine, "BAR_BARRIER_TIMEOUT_S", 0.05)
 
     def __call__(self):
-        asyncio.run(engine.main())
+        # As cli() does: the command line is parsed once and main() is handed
+        # the result. sys.argv is not touched, so a stray read of it would fail here.
+        asyncio.run(engine.main(engine.build_parser().parse_args(self.argv[1:])))
         return self
 
     @property
