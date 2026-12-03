@@ -5,7 +5,6 @@ install crashed before the prompt appeared. The client is now built the
 first time `llm` runs, and only that command reports the missing extra.
 """
 import cjtrade.apps.CJShell.cjshell as shell
-import cjtrade.apps.CJShell.cjshell_legacy as legacy
 import cjtrade.pkgs.llm.azure_openai as azure
 import pytest
 
@@ -16,15 +15,13 @@ def without_llm_extra(monkeypatch):
     monkeypatch.setattr(azure, "AzureOpenAI", None)
 
 
-@pytest.mark.parametrize("module", [shell, legacy], ids=["shell", "legacy"])
 def test_the_shell_registers_its_commands_without_the_llm_extra(
-        module, without_llm_extra):
-    module.register_commands()
-    assert "llm" in module.command_registry
+        without_llm_extra):
+    shell.register_commands()
+    assert "llm" in shell.command_registry
 
 
-@pytest.mark.parametrize("module", [shell, legacy], ids=["shell", "legacy"])
-def test_using_llm_without_the_extra_names_the_extra(module, without_llm_extra):
-    command = module.LLMCommand()
+def test_using_llm_without_the_extra_names_the_extra(without_llm_extra):
+    command = shell.LLMCommand()
     with pytest.raises(ImportError, match=r"'llm' extra"):
         command.llm

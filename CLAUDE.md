@@ -208,7 +208,7 @@ src/cjtrade/
     FinHub/         web UI for the trading app (`finhub`, FastAPI, 127.0.0.1 only)
     CJEdit/ CJNews/ smaller apps
     oneshot_backtest.py, insight.py, preload_prices.py, strategy_tool.py
-poc/                scratch space: poc/backtest.sh, experiments/ (research scripts)
+poc/                scratch space: experiments/ (research scripts)
 tests/              unit / integration / manual, all pytest
 ref/                developer notes; ref/TOOLS.md lists every entry point
 scripts/            config generators, README checker, price-db report

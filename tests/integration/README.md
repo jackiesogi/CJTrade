@@ -10,7 +10,7 @@
 - `cjshell/`: runs every CJShell command as its own process and expects
   exit code 0, against the same `arenax_server`.
   `--cjshell-broker=sinopac` runs the same commands on Sinopac with
-  `cjshell_legacy.py` and places **real** odd-lot orders unless
+  `cjshell.py --broker=sinopac` and places **real** odd-lot orders unless
   `SINOPAC_SIMULATION=y`. Pick a group with `-k`, e.g. `-k trading`.
 - `tools/`: the command-line tools, each run as the console script a user types:
   `strategy-tool` (template, check, api), `preload-prices` (copy a window into a

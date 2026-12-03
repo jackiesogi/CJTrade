@@ -85,7 +85,6 @@ backtest:
           - 'src/cjtrade/pkgs/analytics/evaluation/**'
           - 'src/cjtrade/apps/oneshot_backtest.py'
           - 'src/cjtrade/apps/insight.py'
-          - 'poc/backtest*'
 
 risk:
   - changed-files:
