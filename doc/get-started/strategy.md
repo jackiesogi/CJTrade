@@ -117,8 +117,8 @@ uv run strategy-tool template --kind dca \
 
 | Name | Value |
 |---|---|
-| `bar.close`, `bar.open`, `bar.volume`, `bar.time` | this bar's values |
-| `bar.closes` | all closes so far, oldest first |
+| `bar.close`, `bar.open`, `bar.high`, `bar.low`, `bar.volume`, `bar.time` | this bar's values |
+| `bar.closes`, `bar.highs`, `bar.lows` | every close, high and low so far, oldest first, all the same length |
 | `bar.ago(n)` | close `n` bars ago |
 | `bar.bars_seen` | number of bars this strategy has seen |
 | `bar.day_high`, `bar.day_low` | **session-to-date** high and low (not this bar's) |
@@ -148,6 +148,7 @@ Tools:
 | Name | Use |
 |---|---|
 | `ta.bb`, `ta.sma`, `ta.ema`, `ta.rsi`, `ta.macd`, `ta.wma`, `ta.highest`, `ta.lowest`, `ta.efficiency` | indicators; each returns the latest value, or `None` until warm |
+| `ta.adx`, `ta.atr`, `ta.stoch` | the same, but called with `bar.highs, bar.lows, bar.closes`, for example `ta.atr(bar.highs, bar.lows, bar.closes)` |
 | `param.int`, `param.float`, `param.bool`, `param.choice` | declare a tunable value |
 | `state.x = ...` | persist a value across bars |
 | `watch(name=value)` | show a value in the bot's status |
@@ -165,8 +166,6 @@ bar.
     a different strategy.
 
 !!! warning "Current limitations"
-    - `bar` keeps close history only, so `ta.adx`, `ta.atr` and `ta.stoch`,
-      which need per-bar high and low, are not available in a strategy file.
     - `param.*` currently always returns the declared default. Edit the
       file to change a value.
 

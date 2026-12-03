@@ -346,11 +346,13 @@ def collect_params(source: str) -> List[dict]:
 # The cheat sheet every template carries. One copy, because three templates
 # with three drifting summaries of the same API is how a reference goes stale.
 _CHEAT_SHEET = """What you can use here:
-  bar      .close .open .volume .time .closes .ago(n) .bars_seen
+  bar      .close .open .high .low .volume .time .bars_seen .ago(n)
+           .closes .highs .lows  (history, oldest first, same length)
            .day_high .day_low  (the DAY's extremes, not this bar's)
   account  .cash .equity .shares .avg_cost .holding
            shares and avg_cost are THIS strategy's, not the whole account's
   ta       .bb .sma .ema .rsi .macd .wma .highest .lowest .efficiency
+           .adx .atr .stoch  (take bar.highs, bar.lows, bar.closes)
            each returns the latest value, or None until it has enough bars
   buy()    as much as the risk budget allows.  buy(100) / buy(amount=10000)
   sell()   everything this strategy holds.     sell(50)
@@ -518,10 +520,9 @@ near 100/sqrt(PERIOD), about 27 at the default; a clean trend approaches 100.
 It is scale-free, so the thresholds below mean the same thing on a 50 ETF and
 a 1,000 semiconductor, and on 1m bars as on daily ones.
 
-This is NOT the Wilder ADX, which needs a series of each bar's own high and
-low. bar carries a history of closes only, and bar.day_high / bar.day_low are
-the trading day's range so far, so ta.adx refuses rather than compute off the
-wrong numbers.
+This is NOT the Wilder ADX. For that, call
+ta.adx(bar.highs, bar.lows, bar.closes); the efficiency ratio is used here
+because it needs closes only and is scale-free.
 
 %CHEAT_SHEET%
 """
@@ -740,6 +741,11 @@ class UserStrategy(BaseStrategy):
         # same under both runners: the trading engine and BacktestEngine both
         # deliver real per-bar highs and lows now.
         self._day_range: Dict[str, tuple] = {}
+        # symbol -> the highs and lows of the bars this bot has seen, for
+        # bar.highs and bar.lows. Appended once per bar, like the engine's
+        # close history.
+        self._highs: Dict[str, List[float]] = {}
+        self._lows: Dict[str, List[float]] = {}
 
     def plots(self) -> Dict[str, float]:
         """See BaseStrategy.plots -- whatever plot() was called with."""
@@ -759,6 +765,7 @@ class UserStrategy(BaseStrategy):
             ctx.params.get("risk_max_position_pct", self._max_pct)))
         authoring.state._reset()
         self._day_range = {}
+        self._highs, self._lows = {}, {}
         self._sink = authoring._Sink()
         self._sink.decision = "no bars yet"
         if self._init is None:
@@ -778,6 +785,23 @@ class UserStrategy(BaseStrategy):
             high, low = max(seen[1], high), min(seen[2], low)
         self._day_range[bar.symbol] = (day, high, low)
         return high, low
+
+    @staticmethod
+    def _history(store: Dict[str, List[float]], symbol: str, value: float,
+                 closes) -> List[float]:
+        """`value` appended to this symbol's series, as long as `closes`.
+
+        Every bar the engine delivers reaches on_bar, so the series grows with
+        the close history. If the engine's history is longer (the bot joined
+        late), the missing front is filled with the closes so the lists stay
+        the same length and indicators never see a mismatch.
+        """
+        series = store.setdefault(symbol, [])
+        series.append(value)
+        missing = len(closes) - len(series)
+        if missing > 0:
+            series[:0] = [float(c) for c in closes[:missing]]
+        return series
 
     def on_bar(self, bar, ctx: StrategyContext) -> List[Signal]:
         """Call the user's on_bar and turn its intents into sized signals.
@@ -801,10 +825,14 @@ class UserStrategy(BaseStrategy):
         closes = ctx.prices(bar.symbol)
         account = self._account(ctx, bar)
         day_high, day_low = self._day_extremes(bar)
+        highs = self._history(self._highs, bar.symbol, float(bar.high), closes)
+        lows = self._history(self._lows, bar.symbol, float(bar.low), closes)
         user_bar = authoring.Bar(
             symbol=bar.symbol, time=bar.timestamp, open=float(bar.open),
+            high=float(bar.high), low=float(bar.low),
             close=float(bar.close), volume=int(bar.volume or 0),
-            closes=closes, day_high=day_high, day_low=day_low,
+            closes=closes, highs=highs, lows=lows,
+            day_high=day_high, day_low=day_low,
         )
 
         self._sink.plotted = {}

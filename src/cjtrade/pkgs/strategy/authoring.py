@@ -53,15 +53,13 @@ every order goes through master's RiskGate because that is the only path that
 exists for the names on offer, and the editor's completion list is exactly the
 supported surface rather than everything that happens to be importable.
 
-What this module deliberately does NOT expose, and why
-------------------------------------------------------
-`ta.adx`, `ta.atr` and `ta.stoch` take a series of (high, low, close) per bar.
-`Bar` carries a history of closes only, and its `day_high` / `day_low` are the
-trading day's range so far, not this bar's. Re-exporting them would have a
-strategy feed the day's range in as if it were each bar's, computing the
-indicator off the wrong numbers -- the bug adx.py carried until it was
-measured, back when the engine's feed was snapshots. They raise an explanatory
-error instead.
+Per-bar highs and lows
+----------------------
+`Bar` carries this bar's own `high` and `low` and the histories `highs`,
+`lows` and `closes`, all oldest first and the same length. They come from the
+closed bars the engine delivers, so `ta.adx`, `ta.atr` and `ta.stoch` get the
+numbers they are defined on. `day_high` / `day_low` are a different thing, the
+trading day's range so far; do not feed them to an indicator.
 """
 from __future__ import annotations
 
@@ -114,12 +112,19 @@ class Bar:
         Time of this bar.
     open : float
         This bar's open.
+    high : float
+        This bar's own high.
+    low : float
+        This bar's own low.
     close : float
         This bar's close.
     volume : int
         This bar's volume, in lots.
     closes : sequence of float
         Close prices seen so far, oldest first, including this bar.
+    highs, lows : sequence of float
+        This bar's highs and lows seen so far, oldest first, including this
+        bar. Always the same length as `closes`.
     day_high : float
         The trading day's high up to this bar, not this bar's own.
     day_low : float
@@ -128,15 +133,19 @@ class Bar:
     Warnings
     --------
     `day_high` / `day_low` are day-to-date extremes, built from the day's
-    bars; this bar's own high and low are not exposed. History length in
-    `closes` is counted in bars.
+    bars; use `high` / `low` for this bar's own range. History length in
+    `closes`, `highs` and `lows` is counted in bars.
     """
     symbol: str
     time: datetime
     open: float
+    high: float
+    low: float
     close: float
     volume: int
     closes: Sequence[float]
+    highs: Sequence[float]
+    lows: Sequence[float]
     # The trading day's extremes up to this bar, NOT this bar's own. Named
     # so that nobody reads them as a bar range.
     day_high: float
@@ -592,20 +601,14 @@ param = _Param()
 #  Indicators
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Takes a single close series, which is what Bar carries.
+# Take a single close series.
 _CLOSE_ONLY = ("bb", "ema", "sma", "rsi", "macd", "wma")
-
-# Takes a series of (high, low, close) per bar, which Bar does not carry.
-# Listed by name so the error can say which, rather than looking like a typo.
-_NEEDS_BAR_RANGE = {
-    "adx": "ta.adx(high, low, close)",
-    "atr": "ta.atr(high, low, close)",
-    "stoch": "ta.stoch(high, low, close)",
-}
+# Take (highs, lows, closes), one value per bar.
+_RANGE_BASED = ("adx", "atr", "stoch")
 
 
 class _Indicators:
-    """The indicators that need nothing but a close series.
+    """The indicators a strategy can call.
 
     Each returns the LATEST value rather than the whole array, and None while
     there is not enough history. That removes the two lines every strategy
@@ -615,9 +618,9 @@ class _Indicators:
 
     Warnings
     --------
-    `ta.adx`, `ta.atr` and `ta.stoch` deliberately raise AttributeError: they
-    need a series of per-bar highs and lows, which `Bar` does not carry. All
-    `timeperiod` / `lookback` arguments are counted in bars.
+    `ta.adx`, `ta.atr` and `ta.stoch` take `bar.highs, bar.lows, bar.closes`,
+    not `bar.day_high` / `bar.day_low`. All `timeperiod` / `lookback`
+    arguments are counted in bars.
     """
 
     @staticmethod
@@ -706,6 +709,51 @@ class _Indicators:
                                         timeperiod=timeperiod)], 1)
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _same_length(highs, lows, closes) -> int:
+        n = len(closes)
+        if len(highs) != n or len(lows) != n:
+            raise ValueError(
+                "highs, lows and closes must be the same length; pass "
+                "bar.highs, bar.lows and bar.closes")
+        return n
+
+    def adx(self, highs: Sequence[float], lows: Sequence[float],
+            closes: Sequence[float], timeperiod: int = 14):
+        """Wilder's average directional index 0-100, or None until `2 * timeperiod` bars."""
+        if self._same_length(highs, lows, closes) < 2 * timeperiod:
+            return None
+        return self._latest([_talib.adx(_as_array(highs), _as_array(lows),
+                                        _as_array(closes), timeperiod=timeperiod)], 1)
+
+    def atr(self, highs: Sequence[float], lows: Sequence[float],
+            closes: Sequence[float], timeperiod: int = 14):
+        """Average true range, in price units, or None until `timeperiod + 1` bars."""
+        if self._same_length(highs, lows, closes) < timeperiod + 1:
+            return None
+        return self._latest([_talib.atr(_as_array(highs), _as_array(lows),
+                                        _as_array(closes), timeperiod=timeperiod)], 1)
+
+    def stoch(self, highs: Sequence[float], lows: Sequence[float],
+              closes: Sequence[float], fastk_period: int = 5,
+              slowk_period: int = 3, slowd_period: int = 3):
+        """Slow stochastic of the latest bar.
+
+        Returns
+        -------
+        tuple
+            (slow %K, slow %D) on a 0-100 scale, or (None, None) until there
+            are enough bars.
+        """
+        need = fastk_period + slowk_period + slowd_period - 2
+        if self._same_length(highs, lows, closes) < need:
+            return (None, None)
+        arrays = _talib.stoch(_as_array(highs), _as_array(lows), _as_array(closes),
+                              fastk_period=fastk_period, slowk_period=slowk_period,
+                              slowd_period=slowd_period)
+        return self._latest(arrays, 2)
+
+    # ------------------------------------------------------------------
 
     def highest(self, closes: Sequence[float], lookback: int):
         """Highest close over the last `lookback` bars (a Donchian top)."""
@@ -724,8 +772,8 @@ class _Indicators:
 
         Scale-free, so the same number means the same thing on any symbol and
         any bar length. A random walk sits near 100/sqrt(lookback); a clean
-        trend approaches 100. This is what adx.py uses, because a real ADX
-        needs a series of per-bar highs and lows, and it keeps closes only.
+        trend approaches 100. This is what adx.py uses; it needs closes only,
+        where `ta.adx` needs `bar.highs` and `bar.lows` as well.
         """
         if len(closes) < lookback + 1:
             return None
@@ -736,17 +784,10 @@ class _Indicators:
         return min(100.0, abs(window[-1] - window[0]) / path * 100.0)
 
     def __getattr__(self, name: str):
-        if name in _NEEDS_BAR_RANGE:
-            raise AttributeError(
-                f"ta.{name} is not available to a strategy. "
-                f"{_NEEDS_BAR_RANGE[name]} needs a series of each bar's own "
-                f"high and low, and bar carries closes only -- bar.day_high and "
-                f"bar.day_low are the trading day's extremes, not this bar's, "
-                f"so feeding them in would compute the indicator off the wrong "
-                f"numbers. For trend strength use ta.efficiency(bar.closes).")
         raise AttributeError(
             f"ta.{name} does not exist. Available: "
-            + ", ".join(sorted(_CLOSE_ONLY + ("highest", "lowest", "efficiency"))))
+            + ", ".join(sorted(_CLOSE_ONLY + _RANGE_BASED
+                               + ("highest", "lowest", "efficiency"))))
 
 
 def _as_array(closes: Sequence[float], tail: Optional[int] = None):
