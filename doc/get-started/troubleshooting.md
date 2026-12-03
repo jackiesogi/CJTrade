@@ -10,7 +10,7 @@ Common failures, their cause, and the fix.
     - `uv run arenaxd` is running and has printed `sim env started`.
     - Server and client use the same port. `arenaxd` listens on 8801 for
       `demo`, 8802 for `backtest` and 8803 for `paper`. `AccountClient`
-      connects to 8801 unless `ARENAX_PORT` is set; `cjtrade --mode=...`
+      connects to 8801 unless `ARENAX_PORT` is set; `cjtrade --backend=...`
       picks the port that matches the mode.
 
 ??? question "`Address already in use` when starting a server or the engine"
@@ -78,7 +78,7 @@ Common failures, their cause, and the fix.
 
 ??? question "The engine warns `broker balance 100000 != requested fund=1000000`"
     The ArenaX account started with the default NT$100,000 → start
-    `arenaxd` with `AX_INITIAL_BALANCE=1000000` to match `--fund`.
+    `arenaxd` with `--initial-balance=1000000` to match `--fund`.
 
 ??? question "The engine says the server does not have prices for the replay"
     The server loaded fewer days than the replay needs → preload a longer

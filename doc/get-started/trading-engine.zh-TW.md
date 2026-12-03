@@ -89,13 +89,13 @@ CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:prices.db --sta
 在第二個終端機：
 
 ```sh
-uv run cjtrade --broker=arenax --mode=backtest --watch-list=2357 --fund=1000000 --days=5 --start-date=2026-11-03 --speed=0
+uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 --fund=1000000 --days=5 --start-date=2026-11-03 --speed=0
 ```
 
 | 選項 | 意思 |
 |---|---|
 | `--broker=arenax` | 在 ArenaX 上交易 |
-| `--mode=backtest` | 連到 port 8802 的 `backtest` 伺服器（`demo` 是 8801，`paper` 是 8803） |
+| `--backend=backtest` | 連到 port 8802 的 `backtest` 伺服器（`demo` 是 8801，`paper` 是 8803） |
 | `--watch-list=2357` | 要餵給 bot 的股票；每個 bot 的股票都必須列入 |
 | `--fund=1000000` | bot 計算下單數量所依據的資金 |
 | `--days=5` | 重播天數 |
@@ -183,7 +183,7 @@ Run be329ab8 — 13 fill(s), 9 round trip(s), net -76,768.08
 
 ## 其他模式
 
-| `--mode` | ArenaX 的啟動方式 | 時鐘 |
+| `--backend` | ArenaX 的啟動方式 | 時鐘 |
 |---|---|---|
 | `backtest` | `uv run arenaxd --backend=backtest` | 重播指定期間，速度由 `--speed` 控制 |
 | `demo` | `uv run arenaxd` | demo 伺服器自己的加速時鐘 |

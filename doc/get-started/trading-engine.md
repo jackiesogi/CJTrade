@@ -102,13 +102,13 @@ start date, arenaxd stops at once and says so instead.
 In a second terminal:
 
 ```sh
-uv run cjtrade --broker=arenax --mode=backtest --watch-list=2357 --fund=1000000 --days=5 --start-date=2026-11-03 --speed=0
+uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 --fund=1000000 --days=5 --start-date=2026-11-03 --speed=0
 ```
 
 | Option | Meaning |
 |---|---|
 | `--broker=arenax` | trade on ArenaX |
-| `--mode=backtest` | connect to the `backtest` server on port 8802 (`demo` is 8801, `paper` 8803) |
+| `--backend=backtest` | connect to the `backtest` server on port 8802 (`demo` is 8801, `paper` 8803) |
 | `--watch-list=2357` | symbols to feed; every bot's symbol must be listed |
 | `--fund=1000000` | capital the bots size orders against |
 | `--days=5` | number of days to replay |
@@ -205,7 +205,7 @@ Then add `--roster=roster.json` to the command in step 3.
 
 ## Other modes
 
-| `--mode` | ArenaX started with | Clock |
+| `--backend` | ArenaX started with | Clock |
 |---|---|---|
 | `backtest` | `uv run arenaxd --backend=backtest` | replays a chosen period, paced by `--speed` |
 | `demo` | `uv run arenaxd` | the demo server's own accelerated clock |

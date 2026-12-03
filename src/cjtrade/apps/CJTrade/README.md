@@ -11,23 +11,27 @@ first, then the app:
 <!-- cjcheck: static -->
 ```sh
 uv run arenaxd --backend=backtest --port=8802 > /dev/null 2>&1 &
-uv run cjtrade --broker=arenax --mode=backtest --watch-list=2357 \
+uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 \
   --fund=1000000 --days=30 --start-date=2025-09-01 --speed=0
 ```
 
 Any field not given on the command line is asked for interactively
-(`form.toml`); the answers are remembered for next time.
+(`form.toml`); the answers are remembered for next time. `cjtrade --help` lists
+every option. The command line is read once, by argparse, which checks each value
+the way the prompt would (a number within its range, a speed from the list, a
+date as `YYYY-MM-DD`) and refuses an unknown or misspelt option instead of
+ignoring it.
 
 | Flag | Meaning |
 |---|---|
 | `--broker` | `arenax` |
-| `--mode` | ArenaX backend: `backtest`, `demo`, `paper` |
+| `--backend` | ArenaX backend, as `arenaxd --backend`: `backtest`, `demo`, `paper` |
 | `--watch-list` | Symbols to publish, comma-separated |
-| `--fund` | The balance bots size against; start `arenaxd` with `AX_INITIAL_BALANCE` set to the same |
+| `--fund` | The balance bots size against; start `arenaxd` with `--initial-balance` set to the same |
 | `--days` | Replay length; the window is `[start, start + days)` |
 | `--start-date` | First replayed day; blank keeps the server's own |
 | `--speed` | Market seconds per real second within a session; `0` is flat out |
-| `--roster=FILE` | Which bots to run, instead of `BOT_ROSTER` in `main.py` |
+| `--roster FILE` | Which bots to run, instead of `BOT_ROSTER` in `main.py` |
 
 A roster file lists bots by script and symbol; `bot_custom.py` runs a
 strategy file written with `cjtrade.pkgs.strategy.authoring`:

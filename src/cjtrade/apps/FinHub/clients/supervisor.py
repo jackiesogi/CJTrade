@@ -481,7 +481,7 @@ class RunSupervisor:
         argv = [
             self.python, "-m", "cjtrade.apps.CJTrade.main",
             f"--broker={cfg.broker}",
-            f"--mode={cfg.mode}",
+            f"--backend={cfg.mode}",
             f"--watch-list={','.join(cfg.symbols)}",
             f"--speed={cfg.speed:g}",
             f"--days={cfg.days}",

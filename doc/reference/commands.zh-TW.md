@@ -55,12 +55,12 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 ## `cjtrade` {#cjtrade}
 
 在 ArenaX 上逐根 K 棒執行 `BOT_ROSTER`（或名單（roster）檔）裡的 bot。未指定的選項
-會以互動方式詢問。見[執行交易引擎](../get-started/trading-engine.md)。
+會以互動方式詢問。`cjtrade --help` 列出所有選項；不認得的選項（例如舊的 `--mode`）會直接報錯，不會被忽略。見[執行交易引擎](../get-started/trading-engine.md)。
 
 | 選項 | 預設值 | 說明 |
 |---|---|---|
 | `--broker` | `arenax` | 交易引擎在 ArenaX 上執行 |
-| `--mode` | `backtest` | `backtest`、`demo` 或 `paper`；分別對應 ArenaX 的埠 8802、8801 或 8803 |
+| `--backend` | `backtest` | 伺服器執行的 ArenaX backend，同 `arenaxd --backend`：`backtest`、`demo` 或 `paper`；分別對應埠 8802、8801 或 8803 |
 | `--watch-list` | | 要餵入的股票代號，以逗號分隔；必須包含每個 bot 的股票代號 |
 | `--fund` | 500000 | bot 計算委託數量時依據的資金 |
 | `--days` | 365 | 要重播的日曆天數 |

@@ -57,7 +57,7 @@ uv run pytest tests/integration/arenax  # real HTTP against an offline arenaxd o
 uv run pytest tests/integration/cjtrade  # engine end to end, offline (~30s, starts arenaxd :8802)
 uv run arenaxd --backend=demo             # ArenaX broker-side server (demo :8801, backtest :8802)
 uv run cjshell --broker=arenax            # interactive shell (CJShell)
-uv run cjtrade --broker=arenax --mode=backtest  # the trading app (engine + bots)
+uv run cjtrade --broker=arenax --backend=backtest  # the trading app (engine + bots); --help lists every option
 uv run finhub                             # web UI on http://127.0.0.1:8000
 uv run backtest --symbol=2330             # one-shot vectorised backtest
 uv run preload-prices --data=cache:exp.db,yfinance --symbols 2330 --start 2026-10-01
@@ -96,7 +96,7 @@ result.
 
 | Option | Backends | Preset (demo / backtest / paper / real) | Use |
 |---|---|---|---|
-| `--port` | all | 8801 / 8802 / 8803 / 8888 | `cjtrade --mode=` expects these; `ARENAX_PORT` points clients elsewhere |
+| `--port` | all | 8801 / 8802 / 8803 / 8888 | `cjtrade --backend=` expects these; `ARENAX_PORT` points clients elsewhere |
 | `--data` | all | `cache,yfinance` / `cache,sinopac,yfinance` / `cache,sinopac` / `cache,sinopac` | where prices come from (grammar below) |
 | `--start-date` | demo, backtest | random day within the sources' reach | first replay day, `YYYY-MM-DD`; a weekend moves to Monday |
 | `--speed` | demo, backtest | 120 / 30000 | simulated s per real s; the engine's ReplayClock steps the clock itself |
@@ -134,7 +134,7 @@ uv run preload-prices --data=cache:/tmp/exp.db,cache --symbols 2357 --start 2025
 CJTRADE_HOME=/tmp/cj-exp CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest \
     --data=cache:/tmp/exp.db --start-date=2025-04-14 --preload-days=20 --initial-balance=1000000 &
 until curl -s localhost:8802/health | grep -q '"running": *true'; do sleep 0.5; done
-uv run cjtrade --broker=arenax --mode=backtest --watch-list=2357 --fund=1000000 --days=10 --start-date=2025-04-14 --speed=0
+uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 --fund=1000000 --days=10 --start-date=2025-04-14 --speed=0
 
 # continue from where a run stopped (walk-forward): the first server's snapshot, written when it stopped
 uv run arenaxd --backend=backtest --data=cache:/tmp/exp.db --start-date=2025-04-28 \
@@ -577,8 +577,12 @@ with history.
 ### Forms (`pkgs/ui`)
 
 Launch parameters are declared in TOML and collected by `FormEngine`, so one
-schema serves a CLI prompt, a GTK dialog and a web form. Fields with a
-`cli_arg` that appears in `sys.argv` are never prompted.
+schema serves a CLI prompt, a GTK dialog and a web form. A field that already
+has a value is never prompted. By default `FormEngine.run()` finds those by
+scanning `sys.argv` for each `cli_arg`; a program with its own parser (cjtrade)
+builds that parser from the schema, types and checks values with
+`FormField.from_text`, and hands the result to `run(given={...})`, so the
+command line is read once and the form does not look at `sys.argv`.
 
 ```python
 from cjtrade.pkgs.ui.engine import FormEngine

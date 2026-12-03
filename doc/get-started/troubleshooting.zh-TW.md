@@ -10,7 +10,7 @@
     - `uv run arenaxd` 正在執行，且已印出 `sim env started`。
     - 伺服器和用戶端使用同一個埠（port）。`arenaxd` 在 `demo` 監聽 8801、
       `backtest` 監聽 8802、`paper` 監聽 8803。`AccountClient` 預設連 8801，
-      除非設定了 `ARENAX_PORT`；`cjtrade --mode=...` 會選用對應模式的埠。
+      除非設定了 `ARENAX_PORT`；`cjtrade --backend=...` 會選用對應模式的埠。
 
 ??? question "啟動伺服器或交易引擎時出現 `Address already in use`"
     另一個執行個體占用了該埠。用 `lsof -nP -iTCP:8801 -sTCP:LISTEN`
@@ -70,7 +70,7 @@
 
 ??? question "交易引擎警告 `broker balance 100000 != requested fund=1000000`"
     ArenaX 帳戶以預設的 NT$100,000 開始 → 以
-    `AX_INITIAL_BALANCE=1000000` 啟動 `arenaxd`，使帳戶金額與 `--fund` 一致。
+    `--initial-balance=1000000` 啟動 `arenaxd`，使帳戶金額與 `--fund` 一致。
 
 ??? question "交易引擎說伺服器沒有重播所需的價格"
     伺服器載入的天數少於重播所需 → 預先下載更長的區間，或以更大的

@@ -224,8 +224,8 @@ CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-
 
 ```sh
 uv run arenaxd                                         # demo，8801，yfinance
-uv run arenaxd --backend=backtest --data=finmind,yfinance   # 8802，不需永豐
-AX_INITIAL_BALANCE=1000000 uv run arenaxd --backend=backtest --data=finmind,yfinance
+uv run arenaxd --backend=backtest --data=cache,finmind,yfinance   # 8802，不需永豐
+uv run arenaxd --backend=backtest --data=cache,finmind,yfinance --initial-balance=1000000
 I_UNDERSTAND_REAL_TRADING_RISKS=y uv run arenaxd --backend=real
 ```
 
@@ -326,30 +326,30 @@ uv run cjshell -B arenax date +24
 
 ### 前置
 
-引擎不會啟動 ArenaX。連線 port 是 `ARENAX_PORT`，沒設就依 `--mode`：demo 8801、backtest 8802、paper 8803。
+引擎不會啟動 ArenaX。連線 port 是 `ARENAX_PORT`，沒設就依 `--backend`：demo 8801、backtest 8802、paper 8803。
 
 ```sh
-uv run arenaxd --backend=backtest --data=finmind,yfinance > /dev/null 2>&1 &
+uv run arenaxd --backend=backtest --data=cache,finmind,yfinance > /dev/null 2>&1 &
 sleep 15
-uv run cjtrade --broker=arenax --mode=backtest --watch-list=2357 \
+uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 \
   --fund=1000000 --days=30 --start-date=2025-09-01 --speed=0
 ```
 
 ### 參數（表單 `src/cjtrade/apps/CJTrade/form.toml`，CLI renderer）
 
-FormEngine 掃描 `sys.argv`，接受 `--flag value`、`--flag=value`。命令列有給的欄位不再詢問，其餘會在終端機提問（預設值來自 `<state>/form_state/form.json` 記住的答案）。要完全不互動就七個都給。
+選項由 `form.toml` 產生：每個欄位的 `cli_arg` 就是一個選項，`cjtrade --help` 列出全部，加上 `--roster`。命令列只由 argparse 讀一次（不接受縮寫）：不認得的選項、打錯的值直接報錯結束，`--help` 也不會進入表單。值在這裡就轉成型別並檢查，規則和表單提問時一樣：數字要在 `min`/`max` 內、選單要是列出的選項（`--speed=60` 對應選項 `60.0`）、日期要寫成 `YYYY-MM-DD`；`--start-date=`（空字串）可以，表示用伺服器自己的起點。解析結果直接交給表單（`FormEngine.run(given=...)`），表單不再自己掃 `sys.argv`；有給的欄位不再詢問，其餘在終端機提問（預設值來自 `<state>/form_state/form.json` 記住的答案）。要完全不互動就七個都給。這些欄位沒有對應的環境變數。
 
 | `cli_arg` | 欄位 | 預設 | 引擎實際用途 |
 |---|---|---|---|
 | `--broker` | broker（arenax、sinopac） | arenax | 只接受 `arenax`；其他值印錯誤後結束 |
-| `--mode` | mode（backtest、paper、demo） | backtest | 決定預設 port；paper 改用 realtime 時鐘 |
+| `--backend` | backend（backtest、paper、demo），同 `arenaxd --backend` | backtest | 決定預設 port；paper 改用 realtime 時鐘 |
 | `--speed` | playback_speed（0、0.5 … 30000） | 1200 | 每真實秒走幾個市場秒；`0` = 全速；paper 忽略 |
 | `--watch-list` | watch_list | 記住的值 | 逗號分隔；空的話引擎直接結束 |
-| `--fund` | fund | 500000 | 不設定餘額；和券商餘額不同時印警告，提示用 `AX_INITIAL_BALANCE` 啟動 `arenaxd`。bot 依券商實際餘額下單 |
+| `--fund` | fund | 500000 | 不設定餘額；和券商餘額不同時印警告，提示用 `--initial-balance` 啟動 `arenaxd`。bot 依券商實際餘額下單 |
 | `--days` | days | 365 | 回放天數，區間 `[start, start+days)` |
 | `--start-date` | start_date（選填） | 空 = 用伺服器的時間軸起點 | |
 
-另外一個不經過表單的旗標：`--roster=PATH`（必須是 `=` 形式）。
+另外一個不經過表單的選項：`--roster PATH`（`--roster=PATH` 也可以），同樣由 argparse 讀取。
 
 ### `--roster` 格式
 
@@ -364,7 +364,7 @@ JSON 陣列，每個元素：
 
 ### CLOCK 模式
 
-模組常數 `CLOCK`（預設 `"replay"`），要改就編輯 `main.py`。`--mode` 是 paper 或 real 時一律改用 realtime。
+模組常數 `CLOCK`（預設 `"replay"`），要改就編輯 `main.py`。`--backend` 是 paper 或 real 時一律改用 realtime。
 
 | 值 | 行為 |
 |---|---|
@@ -415,7 +415,7 @@ cat > /tmp/roster.json <<'EOF'
 [{"bot_id": "Bot_U1", "script": "bot_custom.py", "symbol": "2317", "extra": ["/abs/path/my_strategy.py"]}]
 EOF
 uv run cjtrade --roster=/tmp/roster.json \
-  --broker=arenax --mode=backtest --watch-list=2317 --fund=1000000 \
+  --broker=arenax --backend=backtest --watch-list=2317 --fund=1000000 \
   --days=30 --start-date=2025-09-01 --speed=0
 ```
 
@@ -779,7 +779,7 @@ uv run python -m cjtrade.pkgs.ui poc/backtest.toml --renderer=cli
 ### 不用券商帳號跑回測
 
 ```sh
-uv run arenaxd --backend=backtest --data=finmind,yfinance > /dev/null 2>&1 &
+uv run arenaxd --backend=backtest --data=cache,finmind,yfinance > /dev/null 2>&1 &
 sleep 15
 ARENAX_PORT=8802 uv run backtest --symbol 2330 --start 2024-01-01 --duration 180 --no-browser
 ```
@@ -812,14 +812,14 @@ CJTRADE_OFFLINE=1 uv run arenaxd --backend=backtest --data=cache:exp.db --start-
 ### 用命令列跑交易引擎回測
 
 ```sh
-AX_INITIAL_BALANCE=1000000 uv run arenaxd --backend=backtest --data=finmind,yfinance > /dev/null 2>&1 &
+uv run arenaxd --backend=backtest --data=cache,finmind,yfinance --initial-balance=1000000 > /dev/null 2>&1 &
 sleep 15
-uv run cjtrade --broker=arenax --mode=backtest \
+uv run cjtrade --broker=arenax --backend=backtest \
   --watch-list=2357 --fund=1000000 --days=30 --start-date=2025-09-01 --speed=0
 curl -s http://127.0.0.1:8898/status      # 執行中另開終端機查看
 ```
 
-watch list 必須包含 roster 裡 bot 的 symbol（預設 Bot_B 是 2357）。`--fund` 和 `AX_INITIAL_BALANCE` 不一致時引擎會警告。
+watch list 必須包含 roster 裡 bot 的 symbol（預設 Bot_B 是 2357）。`--fund` 和 arenaxd 的 `--initial-balance` 不一致時引擎會警告。
 
 ### 看回測結果
 

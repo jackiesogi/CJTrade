@@ -12,10 +12,8 @@ from pathlib import Path
 import pytest
 
 BIN = Path(sys.executable).parent
-# cjtrade is left out until its command line is parsed up front: today its
-# form ignores --help and starts prompting.
-COMMANDS = ["arenaxd", "aresh", "cjshell", "backtest", "strategy-tool", "insight",
-            "preload-prices", "finhub"]
+COMMANDS = ["arenaxd", "aresh", "cjtrade", "cjshell", "backtest", "strategy-tool",
+            "insight", "preload-prices", "finhub"]
 
 
 @pytest.mark.parametrize("command", COMMANDS)
