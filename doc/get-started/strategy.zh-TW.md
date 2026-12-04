@@ -106,8 +106,8 @@ uv run strategy-tool template --kind dca \
 
 | 名稱 | 內容 |
 |---|---|
-| `bar.close`、`bar.open`、`bar.volume`、`bar.time` | 這根 K 棒的值 |
-| `bar.closes` | 至今所有收盤價，最舊的在前 |
+| `bar.close`、`bar.open`、`bar.high`、`bar.low`、`bar.volume`、`bar.time` | 這根 K 棒的值 |
+| `bar.closes`、`bar.highs`、`bar.lows` | 至今所有收盤價、最高價、最低價，最舊的在前，長度相同 |
 | `bar.ago(n)` | `n` 根 K 棒前的收盤價 |
 | `bar.bars_seen` | 這個策略已看過的 K 棒數 |
 | `bar.day_high`、`bar.day_low` | **當日至今**的最高價和最低價（不是這根 K 棒的） |
@@ -137,6 +137,7 @@ uv run strategy-tool template --kind dca \
 | 名稱 | 用途 |
 |---|---|
 | `ta.bb`、`ta.sma`、`ta.ema`、`ta.rsi`、`ta.macd`、`ta.wma`、`ta.highest`、`ta.lowest`、`ta.efficiency` | 技術指標；回傳最新值，暖機完成前回傳 `None` |
+| `ta.adx`、`ta.atr`、`ta.stoch` | 用法相同，但要傳入 `bar.highs, bar.lows, bar.closes`，例如 `ta.atr(bar.highs, bar.lows, bar.closes)` |
 | `param.int`、`param.float`、`param.bool`、`param.choice` | 宣告可調參數 |
 | `state.x = ...` | 跨 K 棒保存值 |
 | `watch(name=value)` | 在 bot 的狀態裡顯示數值 |
@@ -150,7 +151,6 @@ uv run strategy-tool template --kind dca \
     `ta.bb(bar.closes, 20)` 是 20 *根 K 棒*：日 K 上是 20 個交易日，1 分 K 上是 20 分鐘。同一個檔案換成其他 K 棒週期，行為等同另一個策略。
 
 !!! warning "目前的限制"
-    - `bar` 只保留收盤價歷史，因此需要每根 K 棒最高價和最低價的 `ta.adx`、`ta.atr`、`ta.stoch` 無法在策略檔中使用。
     - `param.*` 目前一律回傳宣告的預設值。要改值請修改檔案。
 
 下一步：[回測](backtesting.md)。

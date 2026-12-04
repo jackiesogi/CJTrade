@@ -471,7 +471,7 @@ class TestBar:
     def test_the_day_extremes_are_named_for_what_they_are(self):
         """These are the trading day's range, not a bar's, and named so."""
         assert "day_high" in authoring.Bar.__annotations__
-        assert "high" not in authoring.Bar.__annotations__
+        assert {"high", "low", "highs", "lows"} <= set(authoring.Bar.__annotations__)
 
     def test_the_day_extremes_accumulate_over_the_day_and_reset_next_day(self):
         s = _loaded("def on_bar(bar, account):\n"
@@ -490,12 +490,47 @@ class TestBar:
 
 class TestIndicators:
 
-    @pytest.mark.parametrize("name", ["adx", "atr", "stoch"])
-    def test_the_ones_needing_a_bar_range_refuse_and_explain(self, name):
-        with pytest.raises(AttributeError) as caught:
-            getattr(authoring.ta, name)
-        assert "high and low" in str(caught.value)
-        assert "ta.efficiency" in str(caught.value)
+    def test_range_indicators_read_the_bars_own_highs_and_lows(self):
+        import numpy as np
+        rng = np.random.default_rng(1)
+        closes = list(100 + np.cumsum(rng.normal(0, 1, 60)))
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        assert 0 <= authoring.ta.adx(highs, lows, closes) <= 100
+        assert authoring.ta.atr(highs, lows, closes) == pytest.approx(2.0, abs=0.5)
+        k, d = authoring.ta.stoch(highs, lows, closes)
+        assert 0 <= k <= 100 and 0 <= d <= 100
+
+    def test_range_indicators_wait_for_enough_bars(self):
+        few = [10.0] * 5
+        assert authoring.ta.adx(few, few, few) is None
+        assert authoring.ta.atr(few, few, few) is None
+        assert authoring.ta.stoch(few, few, few) == (None, None)
+
+    def test_range_indicators_refuse_series_of_different_lengths(self):
+        with pytest.raises(ValueError, match="same length"):
+            authoring.ta.atr([1.0] * 30, [1.0] * 29, [1.0] * 30)
+
+    def test_the_bar_carries_its_own_range_and_the_histories(self):
+        s = _loaded("def on_bar(bar, account):\n"
+                    "    watch(hi=bar.high, lo=bar.low, n=len(bar.highs),"
+                    " m=len(bar.lows), c=len(bar.closes))\n"
+                    "    return hold()\n")
+        bars = [Kbar(T0, 10, 12, 9, 11, 1, SYM),
+                Kbar(T0 + timedelta(minutes=1), 11, 11.5, 8, 10, 1, SYM)]
+        for i, bar in enumerate(bars):
+            s.on_bar(bar, _ctx([b.close for b in bars[:i + 1]]))
+        mon = s.monitors()
+        assert {k: mon[k] for k in ("hi", "lo", "n", "m", "c")} == {
+            "hi": 11.5, "lo": 8, "n": 2, "m": 2, "c": 2}
+
+    def test_histories_are_padded_when_the_engine_history_is_longer(self):
+        s = _loaded("def on_bar(bar, account):\n"
+                    "    watch(n=len(bar.highs), m=len(bar.lows))\n"
+                    "    return hold()\n")
+        s.on_bar(Kbar(T0, 10, 12, 9, 11, 1, SYM), _ctx([1.0, 2.0, 11.0]))
+        mon = s.monitors()
+        assert (mon["n"], mon["m"]) == (3, 3)
 
     def test_an_unknown_indicator_lists_the_real_ones(self):
         with pytest.raises(AttributeError) as caught:
@@ -588,7 +623,7 @@ class TestTheContract:
                 try:
                     value = getattr(obj, attr)
                 except AttributeError:
-                    continue      # ta.adx and friends refuse on purpose
+                    continue
                 assert not hasattr(value, "buy_stock"), f"{name}.{attr}"
                 assert not hasattr(value, "place_order"), f"{name}.{attr}"
 
@@ -604,12 +639,12 @@ class TestTheContract:
         assert top == set(authoring.__all__)
         assert all(e["signature"] for e in entries)
 
-    def test_the_reference_offers_only_the_usable_indicators(self):
+    def test_the_reference_offers_every_indicator(self):
         offered = {e["name"] for e in us.api_reference()
                    if e["qualified"].startswith("ta.")}
         assert offered == {"bb", "ema", "sma", "rsi", "macd", "wma",
-                           "highest", "lowest", "efficiency"}
-        assert not offered & {"adx", "atr", "stoch"}
+                           "highest", "lowest", "efficiency",
+                           "adx", "atr", "stoch"}
 
     def test_buy_is_documented_because_the_editor_shows_the_docstring(self):
         buy = next(e for e in us.api_reference() if e["qualified"] == "buy")
