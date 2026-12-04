@@ -1,6 +1,6 @@
 # Contributing to CJTrade
 
-Thanks for helping. This is a short guide; `CLAUDE.md` §11 has the full
+Thanks for helping. This is a short guide; `AGENTS.md` §11 has the full
 rules and `ref/TOOLS.md` lists every command.
 
 ## Set up

@@ -222,7 +222,7 @@ uv run --group docs mkdocs serve                    # docs at http://127.0.0.1:8
 The same checks run as pre-commit hooks and in CI. Developer notes, design
 records and the to-do list are in [`ref/`](https://github.com/jackiesogi/CJTrade/tree/master/ref/); every command and
 script is listed in [`ref/TOOLS.md`](https://github.com/jackiesogi/CJTrade/blob/master/ref/TOOLS.md), and the branch,
-commit and PR conventions are in [`CLAUDE.md`](https://github.com/jackiesogi/CJTrade/blob/master/CLAUDE.md) §11.
+commit and PR conventions are in [`AGENTS.md`](https://github.com/jackiesogi/CJTrade/blob/master/AGENTS.md) §11.
 
 ## License
 
