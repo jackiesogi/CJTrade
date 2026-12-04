@@ -1,9 +1,9 @@
 ---
-description: Commit the current change and open a PR following CLAUDE.md §11
+description: Commit the current change and open a PR following AGENTS.md §11
 argument-hint: <type e.g. feat|fix|docs|chore|refactor> <short topic>
 ---
 Turn the current change into a branch, commits and a PR, following §11 of
-CLAUDE.md. Arguments: $ARGUMENTS (type and topic).
+AGENTS.md. Arguments: $ARGUMENTS (type and topic).
 
 1. If on `master`, create `type/short-desc` from the latest `origin/master`.
    Leave unrelated uncommitted files (such as `exp/`) out of the commits.
