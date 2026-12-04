@@ -18,6 +18,11 @@ repos:
       # the static half, which takes well under a second.
       # Ids are `kind-target` and match the CI job ids in
       # .github/workflows/ci.yml; names say what the hook does.
+      - id: "lint-python"
+        name: "Check Python for bugs with ruff"
+        entry: uv run ruff check
+        language: system
+        types: [python]
       - id: "docs-readme"
         name: "Check the README examples still start"
         entry: uv run python scripts/check_readme_examples.py

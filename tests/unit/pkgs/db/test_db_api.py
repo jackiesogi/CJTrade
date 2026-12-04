@@ -142,7 +142,7 @@ class TestSqliteDatabaseConnection:
     def test_close_prevents_further_use(self):
         conn = connect_sqlite(":memory:")
         conn.close()
-        with pytest.raises(Exception):
+        with pytest.raises(Exception, match="closed"):
             conn.execute("SELECT 1")
 
 

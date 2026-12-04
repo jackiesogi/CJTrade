@@ -267,9 +267,6 @@ class ListPositionsCommand(CommandBase):
                         pnl_value = df.iloc[i]['unrealized_pnl']
 
                         # Find the pnl string in the line (handle various float formats)
-                        import re
-                        # Match the number with optional sign, decimals
-                        pnl_pattern = re.escape(f"{pnl_value:.1f}")
                         # Also try matching with more precision in case pandas formats differently
                         pnl_str_alternatives = [
                             f"{pnl_value:.1f}",
@@ -972,7 +969,7 @@ def main():
 
     exit_code = 0  # Default success
     # Load supported config files (recursive search for *.cjconf under directories)
-    loaded = load_supported_config_files()
+    load_supported_config_files()
 
     # .get(): only Sinopac needs these, and an ArenaX shell must start with
     # none of them set. The Sinopac branch below checks they are there.

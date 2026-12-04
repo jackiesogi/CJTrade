@@ -386,7 +386,7 @@ def main():
 
     exit_code = 0  # Default success
     # Load supported config files (recursive search for *.cjconf under directories)
-    loaded = load_supported_config_files()
+    load_supported_config_files()
 
     config = {
         'username': os.environ.get('USERNAME', 'arenax_admin'),
