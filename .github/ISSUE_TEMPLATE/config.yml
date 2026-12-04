@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://jackiesogi.github.io/CJTrade/
+    about: Guides and reference for the SDK, ArenaX, CJShell and FinHub.
+  - name: Report a security problem
+    url: https://github.com/jackiesogi/CJTrade/blob/master/SECURITY.md
+    about: Please do not open a public issue; follow SECURITY.md.
