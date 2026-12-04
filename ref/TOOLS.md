@@ -17,7 +17,6 @@
 | `uv run strategy-tool` | 策略範本／檢查／API 清單（JSON） | 否 | — |
 | `uv run pytest tests/integration/cjshell` | CJShell 冒煙測試（ArenaX） | 否 | 必要時起 8801 |
 | `uv run pytest tests/integration/cjshell --cjshell-broker=sinopac` | CJShell 冒煙測試（永豐，**會下真單**） | 是 | — |
-| `bash poc/backtest.sh` | 表單驅動的 one-shot 回測 | 取決於 mode | 起 8801/8802/8803；表單 9876 |
 | `uv run python scripts/check_readme_examples.py` | 檢查 README 範例 | 否 | smoke 模式會啟動範例 |
 | `uv run python scripts/price_db_report.py` | 價格快取完整度報告 | 否 | — |
 | `uv run python src/cjtrade/apps/CJEdit/main.py` | 快速策略編輯器 | 範本依選擇而定 | — |
@@ -86,7 +85,7 @@ bash scripts/gen_config.sh yuanta     # YUANTA_*，需要元大帳號、憑證�
 | `AZURE_OPENAI_API_KEY`、`AZURE_OPENAI_ENDPOINT`、`AZURE_OPENAI_DEPLOYMENT`、`AZURE_OPENAI_MODEL_NAME`、`CHATPDF_APIKEY`、`CHATPDF_BASIC_SOURCE_FILE`、`GEMINI_API_KEY` | `cjshell` 的 `llm` | LLM 用 |
 | `CJ_CHECK_NO_SMOKE=1` | README 檢查器 | 只做靜態檢查 |
 
-`CJSYS_*`（舊 `system` 啟動器）、`ALLOW_LEGACY_BROKER`、`NTFY_SH_*` 都隨 `apps/cjtrade_system` 一起刪除了。`poc/backtest.sh` 的表單仍輸出 `CJSYS_WATCH_LIST` 這個變數名，但只是腳本內部用。
+`CJSYS_*`（舊 `system` 啟動器）、`ALLOW_LEGACY_BROKER`、`NTFY_SH_*` 都隨 `apps/cjtrade_system` 一起刪除了。
 
 ---
 
@@ -263,7 +262,7 @@ uv run aresh --port 8802 set-time 2025-09-01
 
 ## `cjshell`：互動式交易 shell（CJShell）
 
-入口：`cjtrade.apps.CJShell.cjshell:main`（`src/cjtrade/apps/CJShell/cjshell.py`）。同目錄的 `cjshell_legacy.py` 是只支援 sinopac 的舊版，沒有 console script，只給 `tests/integration/cjshell --cjshell-broker=sinopac` 與單元測試用。
+入口：`cjtrade.apps.CJShell.cjshell:main`（`src/cjtrade/apps/CJShell/cjshell.py`）。`--broker=sinopac` 也由這個檔案處理；舊的 `cjshell_legacy.py` 已刪除。
 
 ### 啟動
 
@@ -550,45 +549,6 @@ uv run strategy-tool check < my_strategy.py
 
 ---
 
-## `poc/backtest.sh`：表單驅動的 one-shot 回測
-
-1. 用 FormEngine 跑 `poc/backtest.toml`（以腳本所在目錄找，任何目錄都找得到），再用 `poc/strategy_params.py` 問該策略的參數。
-2. 檢查必填變數；表單沒完成就結束。
-3. 依 mode 設 `ARENAX_PORT`（backtest 8802、paper 8803、其他 8801），伺服器沒在跑就 `uv run arenaxd --backend=$ARENAX_MODE`（結束時關掉）。
-4. 執行 `python -m cjtrade.apps.oneshot_backtest`。
-
-腳本自己處理的旗標：
-
-| 旗標 | 說明 |
-|---|---|
-| `--renderer=cli\|web\|zenity\|auto` | 預設 `web`（本機 127.0.0.1:9876 並開瀏覽器），兩個表單共用 |
-| `--show-params` | 直接印 1d 參數後離開 |
-
-表單欄位旗標（`poc/backtest.toml`）：
-
-| `cli_arg` | 輸出變數 | 預設 |
-|---|---|---|
-| `--watch-list` | `CJSYS_WATCH_LIST` | 記住的值 |
-| `--fund` | `INITIAL_FUND` | 500000 |
-| `--start` | `START_DATE` | 空 = 隨機 |
-| `--days` | `DURATION_DAYS` | 365 |
-| `--interval` | `INTERVAL` | `1m` |
-| `--mode`（backtest、paper、demo） | `ARENAX_MODE` | backtest |
-| `--strategy` | `STRATEGY` | BollingerStrategy |
-| `--compare` | `COMPARE_MODE` | false |
-
-`poc/strategy_params.py` 選項：`--strategy`（必填）、`--interval {1m,5m,1h,1d}`（必填）、`--params`、`--renderer`（預設 web）。輸出 `export PARAMS=...`。
-
-需要 `curl` 與 `jq`。`poc/backtest_full_simulation.sh/.toml` 與 `poc/StrategyEditor.sh` 已刪除。
-
-```sh
-bash poc/backtest.sh --renderer=cli
-bash poc/backtest.sh --renderer=cli --watch-list 2330 --fund 1000000 --start 2024-01-01 \
-  --days 180 --interval 1d --mode demo --strategy BollingerStrategy
-```
-
----
-
 ## `scripts/`
 
 | 腳本 | 用法 | 說明 |
@@ -662,7 +622,7 @@ uv run pytest tests/integration/cjshell -k trading  # 只跑某一組
 | 指令 | 說明 |
 |---|---|
 | `uv run pytest tests/integration/arenax` | 起一個 offline 的 `arenaxd`（backtest，8810，`tests/integration/arenax/fixtures/prices_1m.csv.gz` 的永豐 1m 資料，時鐘設在 2025-04-14 09:00），對它跑真的 HTTP：一般流程、邊界情況、壓力測試、DB 狀態；不需網路 |
-| `uv run pytest tests/integration/cjshell [--cjshell-broker=arenax\|sinopac]` | 預設 arenax：必要時起 `arenaxd`（demo，8801），逐一執行 `cjshell.py` 的指令。`sinopac` 改跑 `cjshell_legacy.py`，會**下真單**；沒有 `SINOPAC_SIMULATION=y` 時就是正式帳戶，所以只有明確指定才會跑 |
+| `uv run pytest tests/integration/cjshell [--cjshell-broker=arenax\|sinopac]` | 預設 arenax：必要時起 `arenaxd`（demo，8801），逐一執行 `cjshell.py` 的指令。`sinopac` 改跑 `cjshell.py --broker=sinopac`，會**下真單**；沒有 `SINOPAC_SIMULATION=y` 時就是正式帳戶，所以只有明確指定才會跑 |
 | `uv run pytest tests/manual --manual` | 手動測試：永豐正式帳戶（下單測試會**下真單**）與 8801 上的 arenaxd K 線。沒給 `--manual` 全部 skip |
 | `bash tests/find_bad_commit.sh --good <sha> --bad <sha> --script <cmd>` | `git bisect run` 包裝；缺參數會互動詢問 |
 
@@ -755,10 +715,10 @@ uv run python src/cjtrade/apps/CJNews/main.py
 ### `python -m cjtrade.pkgs.ui`
 
 ```sh
-uv run python -m cjtrade.pkgs.ui poc/backtest.toml --renderer=cli
+uv run python -m cjtrade.pkgs.ui path/to/form.toml --renderer=cli
 ```
 
-通用表單執行器：位置參數是 TOML，`--renderer`（預設 `auto`：有 zenity 用 zenity，否則 cli），輸出 `export VAR='...'` 供 `eval`。不接受欄位旗標（用 `parse_args()`）。`poc/backtest.sh` 改用 `python -c` 直接呼叫 FormEngine，所以不受影響。
+通用表單執行器：位置參數是 TOML，`--renderer`（預設 `auto`：有 zenity 用 zenity，否則 cli），輸出 `export VAR='...'` 供 `eval`。不接受欄位旗標（用 `parse_args()`）。
 
 ### `poc/experiments/`（研究用，原 `exp/`）
 
@@ -893,7 +853,7 @@ SKIP=integration-cjshell-sinopac git commit -m "..."
 
 ## 仍待處理
 
-1. **FinHub 起的 backtest 伺服器預設要登入永豐。** 這是 `arenaxd --backend=backtest` 本身的預設資料來源（`sinopac,yfinance`），FinHub 與 `poc/backtest.sh` 沿用它。不想登入時設 `AX_DATA=cache,finmind,yfinance`，或離線用 `AX_DATA=cache:<檔案>`。
+1. **FinHub 起的 backtest 伺服器預設要登入永豐。** 這是 `arenaxd --backend=backtest` 本身的預設資料來源（`sinopac,yfinance`），FinHub 沿用它。不想登入時設 `AX_DATA=cache,finmind,yfinance`，或離線用 `AX_DATA=cache:<檔案>`。
 2. **沿用已在跑的伺服器時，這次的 fund 與天數不會生效。** 伺服器的現金與預載範圍在它啟動時決定；FinHub 的 Runs 頁面顯示引擎實際拿到的餘額。要套用新的值，先停掉該伺服器。
 3. **FinHub 與 `mkdocs serve` 都預設 8000。** 同時開時，其中一個要換 port（`uv run finhub --port 8010`）。
 4. **CJEdit 的 `project_type` 欄位沒有作用；backend 選 `--` 時產生的檔案沒有建立 client。**

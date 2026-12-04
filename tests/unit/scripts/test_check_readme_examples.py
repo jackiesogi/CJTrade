@@ -7,7 +7,7 @@ below reproduces that shape -- a healthy exit status over a broken run -- and
 asserts it is still reported.
 
 The fixtures are synthetic on purpose. Proving the detector works by breaking
-the real poc/backtest.sh would mean a test that leaves the repository damaged
+the real scripts would mean a test that leaves the repository damaged
 if it fails halfway.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ def _block(cjcheck, body: str, mode: str = "smoke", **opts):
 def test_stray_stdout_reaching_eval_is_reported(cjcheck):
     """A line of noise in an eval's input, with a 0 exit status.
 
-    This is poc/backtest.sh's bug in miniature: something printed on the
+    This is the old poc/backtest.sh's bug in miniature: something printed on the
     channel the shell was about to execute. `eval` ran it, bash said `command
     not found`, and because the *last* command in the eval succeeded the script
     carried on and exited 0.
@@ -142,7 +142,7 @@ def test_a_missing_path_is_reported(static):
 
 
 def test_a_real_path_is_accepted(static):
-    assert static("bash poc/backtest.sh\n") == []
+    assert static("bash scripts/gen_config.sh\n") == []
 
 
 def test_an_unknown_entry_point_is_reported(static):
@@ -192,19 +192,19 @@ def test_a_declared_but_dead_entry_point_is_reported(cjcheck):
 
 
 def test_an_unaccepted_flag_is_reported(static):
-    problems = static("bash poc/backtest.sh --no-such-flag\n")
+    problems = static("uv run python -m cjtrade.apps.oneshot_backtest --no-such-flag\n")
     assert problems and "does not accept --no-such-flag" in problems[0]
 
 
 def test_documented_flags_are_accepted(static):
-    body = ("bash poc/backtest.sh --watch-list 2317 --fund 5000000 "
-            "--interval 1d --strategy BollingerStrategy --renderer=cli\n")
+    body = ("uv run python -m cjtrade.apps.oneshot_backtest --symbol 2317 --balance 5000000 "
+            "--interval 1d --strategy BollingerStrategy\n")
     assert static(body) == []
 
 
 def test_flags_are_not_judged_against_another_command(static):
     """Two commands in one block keep their own flag lists."""
-    body = ("bash poc/backtest.sh --renderer=cli\n"
+    body = ("uv run python -m cjtrade.apps.oneshot_backtest --interval 1d\n"
             "uv run cjtrade --speed=60\n")
     assert static(body) == []
 

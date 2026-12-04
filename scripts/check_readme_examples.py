@@ -8,7 +8,7 @@ WHAT THIS IS FOR
 ----------------
 The thing worth catching is a documented command that dies in its first
 seconds -- the reader copies it, it errors, and the docs are now worse than
-nothing. The case that prompted this: `poc/backtest.sh` eval's the form's
+nothing. The case that prompted this: a script (poc/backtest.sh, since removed) eval'd the form's
 stdout, webbrowser.open() wrote a line of its own onto that stdout, and the
 shell tried to execute it.
 
@@ -552,8 +552,8 @@ def _launch(b: Block) -> list[str]:
                     proc.stdin.flush()
                 except (BrokenPipeError, ValueError, OSError):
                     feeding = False
-            # A run can show more than one form in sequence (poc/backtest.sh
-            # shows two), so keep answering rather than answering once.
+            # A run can show more than one form in sequence (the old poc/backtest.sh
+            # showed two), so keep answering rather than answering once.
             now = time.monotonic()
             if now - last_submit > 1.0:
                 if _answer_waiting_form():

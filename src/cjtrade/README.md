@@ -90,7 +90,7 @@ it.
 ## `ui/`
 
 Renders a form from a TOML description, to the CLI, a browser or Zenity, and
-remembers the answers between runs. This is what lets `poc/backtest.sh` be both
+remembers the answers between runs. This is what lets CJEdit and CJNews be both
 interactive and scriptable — a field whose flag is on the command line is never
 prompted for.
 

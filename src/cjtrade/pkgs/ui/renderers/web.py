@@ -353,7 +353,7 @@ def _open_browser_quietly(url: str) -> None:
     """Open the browser without letting the launcher write to our stdout.
 
     This process's stdout is a machine channel: FormEngine.print_exports
-    writes `export VAR=...` lines there and poc/backtest.sh runs them through
+    writes `export VAR=...` lines there and a calling script runs them through
     `eval`. Every human-facing message in this package already goes to stderr
     for that reason -- and then webbrowser.open() punched a hole straight
     through it.
