@@ -1,40 +1,39 @@
 # Write a strategy
 
-A strategy is a Python file that imports one module,
-`cjtrade.pkgs.strategy.authoring`, and defines `on_bar(bar, account)`. The
-file never touches a broker: `buy()` and `sell()` return an intent, and the
-engine decides whether and how it is placed. The same file runs in the
-[trading engine](https://github.com/jackiesogi/CJTrade#trading-engine) and
-in the oneshot [backtester](backtesting.md).
+This page covers writing a strategy file, checking it statically, and the
+strategy API. The next page backtests it over a year of prices.
 
-## Start from a template
+## What a strategy is
 
-```sh
-uv run strategy-tool templates                 # which templates exist
-uv run strategy-tool template --kind bb        # JSON: {"kind": ..., "source": ...}
-```
+A strategy is a Python file with one required function, `on_bar`. CJTrade
+calls it once per new bar, and it returns one of:
 
-The kinds are `bb` (Bollinger mean reversion), `dca` (monthly
-dollar-cost averaging), `adx` (regime switch) and `blank`. To write one to a
-file:
+- `buy(...)`: intent to buy,
+- `sell(...)`: intent to sell,
+- `hold("why")`: no action this bar, with a reason.
 
-```sh
-uv run strategy-tool template --kind bb \
-  | uv run python -c "import json,sys; print(json.load(sys.stdin)['source'])" > my_strategy.py
-```
+The file never talks to a broker. `buy()` expresses intent only; the
+backtester or the trading engine decides whether to place the order, sizes
+it, and sends it. The same file therefore runs unchanged in a backtest, on
+ArenaX and on a real account.
 
-## The shape of a file
+## Your first strategy
 
-```python
+A Bollinger band mean-reversion strategy: buy on a lower-band touch, sell
+on an upper-band touch. Save it as `my_strategy.py`:
+
+```python linenums="1"
 from cjtrade.pkgs.strategy.authoring import *
 
-WINDOW = param.int(100, "Bollinger window", min=5, max=500)
+WINDOW = param.int(20, "Bollinger window", min=5, max=500)
 
 def on_bar(bar, account):
     upper, middle, lower = ta.bb(bar.closes, WINDOW)
     if upper is None:
         return hold(f"warming up: {bar.bars_seen} of {WINDOW} bars")
+
     watch(upper=upper, lower=lower)
+
     if bar.close <= lower and not account.holding:
         return buy(reason="lower band touch")
     if bar.close >= upper and account.holding:
@@ -42,64 +41,133 @@ def on_bar(bar, account):
     return hold("inside the bands")
 ```
 
-`init()`, `on_fill(fill, account)` and `on_end(account)` are optional.
-
-| Name | What it is |
+| Line | Notes |
 |---|---|
-| `bar` | `.close` `.open` `.volume` `.time` `.closes` `.ago(n)` `.bars_seen` `.day_high` `.day_low` |
-| `account` | `.cash` `.equity` `.shares` `.avg_cost` `.holding`; shares and cost are this strategy's own |
-| `ta` | `.bb` `.sma` `.ema` `.rsi` `.macd` `.wma` `.highest` `.lowest` `.efficiency`; each returns the **latest value**, or `None` until there are enough bars |
-| `buy()` / `sell()` | `buy()` buys as much as the risk budget allows; `buy(100)` or `buy(amount=10000)`; `sell()` sells everything this strategy holds |
-| `hold("why")` | do nothing, and say why; the reason shows in the bot's status |
-| `watch(...)` / `plot(...)` | numbers to display, lines to chart |
-| `state.x` | a value that survives from bar to bar |
-| `param.int/float/bool/choice` | a tunable value, rendered as a form field |
+| 1 | The star import provides the whole strategy vocabulary (`ta`, `buy`, `sell`, `hold`, `param`, ...). No other import is needed. |
+| 3 | `param.int(default, label, min=, max=)` declares a tunable parameter, here the band window of 20 bars. Label and range are used when a tool renders it as a form field. |
+| 5 | `on_bar` is called once per bar. `bar` is the newest bar plus its history; `account` is this strategy's cash and shares. |
+| 6 | Bands over `bar.closes`. Inside a strategy, `ta.bb` returns only the **latest** three values, not arrays. |
+| 7-8 | `ta.bb` returns `None` until 20 bars are available; the strategy holds with the reason. The `hold` reason is shown in the bot's status. |
+| 10 | `watch(...)` records values for display while the bot runs. Display only; it does not affect trading. |
+| 12-15 | Entry and exit rules. `account.holding` is per-strategy (true when this strategy holds shares), so it never buys twice in a row or sells shares it does not have. |
+| 16 | Otherwise, hold. |
 
-`uv run strategy-tool api` prints every name with its signature.
+## Check it before running it
 
-!!! warning "Windows are counted in bars"
-    `ta.bb(bar.closes, 100)` is 100 bars: 100 minutes on 1m bars, 100
-    trading days on 1d bars. Changing the interval changes the strategy.
-
-!!! warning "`bar.day_high` and `bar.day_low` are the day's, not the bar's"
-    They are the trading day's high and low up to this bar. `bar.open`,
-    `bar.close` and `bar.volume` are this bar's own. `bar` keeps a history
-    of closes only, so `ta.adx`, `ta.atr` and `ta.stoch`, which need each
-    bar's high and low, are deliberately not available.
-
-!!! warning "Parameters cannot be overridden yet"
-    `param.*` always returns the declared default. Edit the file to change
-    a value.
-
-## Check a file before running it
+`strategy-tool check` reports errors without running any trades:
 
 ```sh
 uv run strategy-tool check < my_strategy.py
 ```
 
-It prints JSON with `ok`, a list of `diagnostics` (line, message,
-severity) and the declared `params`. Undefined names and a missing `on_bar`
-are caught here rather than on the first bar.
-
-!!! danger "A strategy file is ordinary Python"
-    Loading a strategy (`check` included) executes the file with full
-    builtins. It is not a sandbox: only run files you trust.
-
-## Run it in the trading engine
-
-The engine starts the bots listed in a roster. `bot_custom.py` runs a
-strategy file; pass the file's path in `extra`:
+Expected output:
 
 ```json
-[
-  {"bot_id": "Bot_U", "script": "bot_custom.py", "symbol": "2357",
-   "extra": ["/absolute/path/to/my_strategy.py"]}
-]
+{"ok": true, "diagnostics": [], "params": [{"kind": "int", "default": 20, "label": "Bollinger window", "min": 5, "max": 500}]}
 ```
 
-Then add `--roster=/path/to/roster.json` to the engine command in the
-[README](https://github.com/jackiesogi/CJTrade#trading-engine), with the
-bot's symbol in `--watch-list`.
+`"ok": true` with an empty `diagnostics` list means no problems. `params`
+lists the declared parameters.
 
+With `on_bar` renamed to `on_bar_typo` and `WINDOW` misspelled as `WINDW`
+on line 6:
+
+```json
+{"ok": false, "diagnostics": [
+  {"message": "a strategy needs a function called on_bar(bar, account)", "line": 1, "offset": 1, "severity": "error"},
+  {"message": "WINDW is not defined. It is not part of the strategy API and nothing in this file sets it.", "line": 6, "offset": 1, "severity": "error"}
+], "params": []}
+```
+
+Each diagnostic carries the line and the error, so these are caught before
+a run rather than on its first bar.
+
+!!! danger "A strategy file is ordinary Python"
+    Checking or running a strategy executes the file. There is no sandbox:
+    run only strategy files you trust.
+
+## Start from a template instead
+
+`strategy-tool` generates complete starter files:
+
+```sh
+uv run strategy-tool templates
+```
+
+lists the available kinds:
+
+| Kind | Strategy |
+|---|---|
+| `bb` | Bollinger mean reversion (as above) |
+| `dca` | Dollar-cost averaging: fixed amount every month, never sells |
+| `adx` | Regime switch: breakouts in a trend, range trading otherwise |
+| `blank` | Empty `on_bar` |
+
+To write one to a file (the tool prints JSON; the second command extracts
+the `source` field):
+
+```sh
+uv run strategy-tool template --kind dca \
+  | uv run python -c "import json,sys; print(json.load(sys.stdin)['source'])" > dca.py
+```
+
+## What a strategy can use
+
+`bar`, the current bar and its history:
+
+| Name | Value |
+|---|---|
+| `bar.close`, `bar.open`, `bar.volume`, `bar.time` | this bar's values |
+| `bar.closes` | all closes so far, oldest first |
+| `bar.ago(n)` | close `n` bars ago |
+| `bar.bars_seen` | number of bars this strategy has seen |
+| `bar.day_high`, `bar.day_low` | **session-to-date** high and low (not this bar's) |
+
+`account`, this strategy's own cash and shares:
+
+| Name | Value |
+|---|---|
+| `account.cash` | cash available to this strategy |
+| `account.equity` | cash plus market value of its shares |
+| `account.shares`, `account.avg_cost` | shares held and average cost |
+| `account.holding` | `True` if it holds any shares |
+
+Decisions:
+
+| Call | Meaning |
+|---|---|
+| `buy()` | buy up to the risk budget |
+| `buy(100)` | buy exactly 100 shares |
+| `buy(amount=10_000)` | buy about NT$10,000, rounded to whole shares |
+| `buy(price=250.0)` | limit price 250 instead of the bar's close |
+| `sell()` | sell all shares this strategy holds |
+| `hold("why")` | no action; the reason shows in the bot's status |
+
+Tools:
+
+| Name | Use |
+|---|---|
+| `ta.bb`, `ta.sma`, `ta.ema`, `ta.rsi`, `ta.macd`, `ta.wma`, `ta.highest`, `ta.lowest`, `ta.efficiency` | indicators; each returns the latest value, or `None` until warm |
+| `param.int`, `param.float`, `param.bool`, `param.choice` | declare a tunable value |
+| `state.x = ...` | persist a value across bars |
+| `watch(name=value)` | show a value in the bot's status |
+| `plot(name=value)` | plot a line on the chart |
+
+Optional hooks: `init()` runs once before the first bar,
+`on_fill(fill, account)` after each fill, `on_end(account)` after the last
+bar.
+
+`uv run strategy-tool api` prints every name with its full signature.
+
+!!! warning "Windows are counted in bars, not days"
+    `ta.bb(bar.closes, 20)` is 20 *bars*: 20 trading days on daily bars, 20
+    minutes on 1-minute bars. The same file on another interval behaves as
+    a different strategy.
+
+!!! warning "Current limitations"
+    - `bar` keeps close history only, so `ta.adx`, `ta.atr` and `ta.stoch`,
+      which need per-bar high and low, are not available in a strategy file.
+    - `param.*` currently always returns the declared default. Edit the
+      file to change a value.
 
 Next: [Backtesting](backtesting.md).

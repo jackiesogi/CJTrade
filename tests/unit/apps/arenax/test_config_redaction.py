@@ -1,5 +1,4 @@
 """Unit tests for _redact_secrets — GET /api/v1/config must not serve credentials."""
-import pytest
 from cjtrade.apps.ArenaX.brokerside_server import _redact_secrets
 from cjtrade.apps.ArenaX.brokerside_server import _REDACTED
 
@@ -24,8 +23,8 @@ class TestRedactSecrets:
         assert out["simulation"] is False
         assert out["ca_cert_path"] == "/Users/me/Sinopac.pfx"
 
-    def test_keeps_internal_config_readable(self):
-        cfg = {"launch_mode": "demo", "playback_speed": 120.0, "host_port": "8801"}
+    def test_keeps_settings_readable(self):
+        cfg = {"backend": "demo", "speed": 120.0, "port": 8801}
         assert _redact_secrets(cfg) == cfg
 
     def test_matches_on_substring_so_new_keys_are_covered(self):
@@ -43,7 +42,3 @@ class TestRedactSecrets:
 
     def test_tolerates_a_non_dict(self):
         assert _redact_secrets(None) is None
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

@@ -1,12 +1,13 @@
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.6.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
+        args: [--unsafe]   # mkdocs.yml uses !!python/name for the Mermaid fence
   - repo: https://github.com/asottile/reorder-python-imports
-    rev: v3.16.0
+    rev: v3.19.0
     hooks:
       - id: reorder-python-imports
   - repo: local
@@ -15,28 +16,41 @@ repos:
       # command no longer starts -- and because a reader hitting that is worse
       # off than having no docs at all. Set CJ_CHECK_NO_SMOKE=1 to keep only
       # the static half, which takes well under a second.
-      - id: "readme-examples"
+      # Ids are `kind-target` and match the CI job ids in
+      # .github/workflows/ci.yml; names say what the hook does.
+      - id: "docs-readme"
         name: "Check the README examples still start"
         entry: uv run python scripts/check_readme_examples.py
         language: system
         pass_filenames: false
-      - id: "unit-tests"
-        name: "Run unit tests (tests/unit/)"
+      - id: "unit"
+        name: "Run the unit tests"
         entry: uv run pytest tests/unit/ --tb=short -q --cov=src/cjtrade --cov-report=term-missing --cov-report=html:htmlcov/unit
         language: system
         pass_filenames: false
-      - id: "ArenaX-broker-integration-test"  # We skip the sinopac integration test
-        name: "Run integration test: ArenaX (tests/integration/arenax/)"
-        entry: bash tests/run_broker_stability_tests.sh --broker=arenax --coverage
+      - id: "integration-arenax"
+        name: "Run the ArenaX API integration tests"
+        entry: uv run pytest tests/integration/arenax -q --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
         language: system
         pass_filenames: false
-      - id: "arenax-shell"
-        name: "Run CJTrade shell test: ArenaX"
-        entry: bash tests/test_cjtrade_integration_arenax.sh --broker=arenax --group=all
+      - id: "integration-engine"
+        name: "Run the CJTrade engine integration tests"
+        entry: uv run pytest tests/integration/cjtrade -q
         language: system
         pass_filenames: false
-      - id: "sinopac-shell"
-        name: "Run CJTrade shell test: Sinopac"
-        entry: bash tests/test_cjtrade_integration.sh --broker=sinopac --group=all
+      - id: "integration-apps"
+        name: "Run the app integration tests"
+        entry: uv run pytest tests/integration/tools tests/integration/finhub -q
+        language: system
+        pass_filenames: false
+      - id: "integration-cjshell-arenax"
+        name: "Run the CJShell integration tests on ArenaX"
+        entry: uv run pytest tests/integration/cjshell -q
+        language: system
+        pass_filenames: false
+      # Logs in to the real Sinopac account and places real odd-lot orders.
+      - id: "integration-cjshell-sinopac"
+        name: "Run the CJShell integration tests on Sinopac (real orders)"
+        entry: uv run pytest tests/integration/cjshell -q --cjshell-broker=sinopac
         language: system
         pass_filenames: false

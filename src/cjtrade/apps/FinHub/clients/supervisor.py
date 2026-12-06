@@ -445,35 +445,32 @@ class RunSupervisor:
 
     def _spawn_broker(self, cfg: RunConfig) -> None:
         argv = [self.python, "-m", "cjtrade.apps.ArenaX.brokerside_server",
-                f"--backend={cfg.mode}", f"--port={cfg.arenax_port}"]
-        env = dict(os.environ)
-        # The server's own clock speed, which is a different thing from the
-        # engine's: under ReplayClock the engine steps the server's clock bar
-        # by bar, so this only matters to code that reads the server's clock
-        # directly. Clamped away from 0 because the server multiplies by it
-        # (start_date + elapsed * speed), where 0 means a frozen clock -- and
-        # 0 here means the opposite, "do not pace the engine".
-        env["AX_BACKTEST_PLAYBACK_SPEED"] = str(cfg.speed if cfg.speed > 0 else 1.0)
-        # How many days of prices the server loads. It has to be told: nothing
-        # passed --days along, so it used its .cjsys value (300) whatever the
-        # form asked for, and the overrun was silent -- the snapshot route
-        # cannot report having run out, so it repeated its last price for every
-        # bar past the end and the run reported on a flat feed.
-        #
-        # days + 1, and the +1 is load-bearing: the server snaps start_date to
-        # 09:00 and loads [start_date, start_date + N], so at N == --days the
-        # final day's session after 09:00 falls outside. Run 18 asked for 300
-        # against a 300-day server and still froze for all 233 bars of its
-        # last day.
-        #
-        # Via the environment because arenaxd has no such flag; load_cjsys
-        # loads its file with override=False, then reads os.environ, so this
-        # wins.
-        env["AX_BACKTEST_DURATION_DAYS"] = str(cfg.days + 1)
-        # The run's fund as the server's starting cash, so the account the
-        # bots size against is the one the form asked for.
-        env["AX_INITIAL_BALANCE"] = f"{cfg.fund:g}"
-        self._children.append(self._spawn("broker", argv, env))
+                f"--backend={cfg.mode}", f"--port={cfg.arenax_port}",
+                # The run's fund as the server's starting cash, so the account
+                # the bots size against is the one the form asked for.
+                f"--initial-balance={cfg.fund:g}"]
+        if cfg.mode in ("backtest", "demo"):
+            argv += [
+                # The server's own clock speed, which is a different thing from
+                # the engine's: under ReplayClock the engine steps the server's
+                # clock bar by bar, so this only matters to code that reads the
+                # server's clock directly. Clamped away from 0 because the
+                # server multiplies by it (start_date + elapsed * speed), where
+                # 0 means a frozen clock -- and 0 here means the opposite, "do
+                # not pace the engine".
+                f"--speed={cfg.speed if cfg.speed > 0 else 1.0:g}",
+                # days + 1, and the +1 is load-bearing: the server snaps the
+                # start to 09:00 and loads [start, start + N], so at N == --days
+                # the final day's session after 09:00 falls outside. Run 18
+                # asked for 300 against a 300-day server and still froze for
+                # all 233 bars of its last day.
+                f"--preload-days={cfg.days + 1}",
+            ]
+        if cfg.mode in ("backtest", "demo") and cfg.start_date:
+            # The server starts on that day instead of searching for a random
+            # one, which the engine would move away from anyway.
+            argv.append(f"--start-date={cfg.start_date}")
+        self._children.append(self._spawn("broker", argv, dict(os.environ)))
 
     def _spawn_engine(self, cfg: RunConfig,
                       roster_path: Optional[Path] = None) -> None:
@@ -484,7 +481,7 @@ class RunSupervisor:
         argv = [
             self.python, "-m", "cjtrade.apps.CJTrade.main",
             f"--broker={cfg.broker}",
-            f"--mode={cfg.mode}",
+            f"--backend={cfg.mode}",
             f"--watch-list={','.join(cfg.symbols)}",
             f"--speed={cfg.speed:g}",
             f"--days={cfg.days}",

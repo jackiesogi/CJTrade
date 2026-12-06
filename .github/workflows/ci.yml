@@ -1,8 +1,9 @@
 # Runs every hook in .pre-commit-config.yaml, one job per hook (the
 # whitespace/import hooks share one job), so a red check names what broke.
+# A job has the id of its hook (`kind-target`) and a name `kind: target`.
 #
 # Secrets (Settings > Secrets and variables > Actions) are needed only by the
-# sinopac-shell job, which skips itself when they are absent:
+# integration-cjshell-sinopac job, which skips itself when they are absent:
 #   SINOPAC_API_KEY, SINOPAC_SECRET_KEY, SINOPAC_CA_CERT_BASE64,
 #   SINOPAC_CA_PASSWORD
 name: CI
@@ -27,15 +28,15 @@ env:
   UV_LOCKED: "1"   # fail instead of silently re-resolving if uv.lock is stale
 
 jobs:
-  file-hooks:
-    name: whitespace, EOF, YAML, import order
+  lint:
+    name: "lint: whitespace, EOF, YAML, import order"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
@@ -45,7 +46,7 @@ jobs:
       # thing here: the files this push or pull request changed.
       - name: Run the file hooks on the changed files
         env:
-          SKIP: readme-examples,unit-tests,ArenaX-broker-integration-test,arenax-shell,sinopac-shell
+          SKIP: docs-readme,unit,integration-arenax,integration-engine,integration-apps,integration-cjshell-arenax,integration-cjshell-sinopac
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
@@ -66,26 +67,26 @@ jobs:
           echo "Checking files changed in $base...HEAD"
           uv run pre-commit run --show-diff-on-failure --from-ref "$base" --to-ref HEAD
 
-  readme-examples:
-    name: README examples still start
+  docs-readme:
+    name: "docs: README examples start"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
       - run: uv sync
       - run: uv run python scripts/check_readme_examples.py
 
-  unit-tests:
-    name: unit tests
+  unit:
+    name: "unit: tests/unit"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
@@ -93,54 +94,79 @@ jobs:
       - run: >-
           uv run pytest tests/unit/ --tb=short -q
           --cov=src/cjtrade --cov-report=term-missing --cov-report=html:htmlcov/unit
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: coverage-unit
           path: htmlcov/unit
           if-no-files-found: ignore
 
-  arenax-integration:
-    name: integration tests (ArenaX)
+  integration-arenax:
+    name: "integration: ArenaX API"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
       - run: uv sync
-      # Starts arenaxd (demo backend, prices from yfinance) and stops it again.
-      - run: bash tests/run_broker_stability_tests.sh --broker=arenax --coverage
-      - uses: actions/upload-artifact@v4
+      # Starts an offline arenaxd on recorded bars (no network) and stops it again.
+      - run: uv run pytest tests/integration/arenax -v --cov=src/cjtrade --cov-report=html:htmlcov/integration_arenax
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: integration-arenax
-          path: |
-            htmlcov/integration_arenax
-            LAST_BROKER_STABILITY_TEST.log
+          path: htmlcov/integration_arenax
           if-no-files-found: ignore
 
-  arenax-shell:
-    name: shell test (ArenaX)
+  # Starts its own arenaxd on 8802 with prices from a file in the repo; no
+  # network, no secrets, so Dependabot PRs run it too.
+  integration-engine:
+    name: "integration: CJTrade engine"
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
       - run: uv sync
-      # The shell reads API_KEY etc. from a *.cjconf; ArenaX's needs no secret.
-      - run: bash tests/test_cjtrade_integration_arenax.sh --broker=arenax --group=all
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - run: uv run pytest tests/integration/cjtrade -v
+
+  # The apps the jobs above and below do not cover: the command-line tools
+  # (strategy-tool, preload-prices, aresh, backtest, insight) and FinHub, on
+  # the same offline arenaxd as the ArenaX job. No network, no secrets, so
+  # Dependabot PRs run it too.
+  integration-apps:
+    name: "integration: app test"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          name: shell-arenax
-          path: LAST_CJTRADE_INTEGRATION_TEST.log
-          if-no-files-found: ignore
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      - run: uv run pytest tests/integration/tools tests/integration/finhub -v
+
+  integration-cjshell-arenax:
+    name: "integration: CJShell on ArenaX"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      # Starts arenaxd if none is running. The shell reads ArenaX's API_KEY
+      # from a *.cjconf; it needs no secret.
+      - run: uv run pytest tests/integration/cjshell -v
 
   # Whether the Sinopac secrets are set, so the job below can be skipped by
   # GitHub (shown as skipped) instead of running and passing without testing
@@ -170,25 +196,26 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-  sinopac-shell:
-    name: shell test (Sinopac, simulation)
+  integration-cjshell-sinopac:
+    name: "integration: CJShell on Sinopac, simulation"
     needs: sinopac-secrets
     if: needs.sinopac-secrets.outputs.present == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One Sinopac login at a time across all branches.
     concurrency:
-      group: sinopac-shell
+      group: integration-cjshell-sinopac
       cancel-in-progress: false
     env:
-      # Never real orders from CI: SIMULATION=y logs in to Sinopac's sandbox.
+      # Never real orders from CI: SINOPAC_SIMULATION=y logs in to Sinopac's
+      # sandbox, and no other setting can turn it off (either name saying y wins).
       # Set here, not from a secret, so no repository setting can turn it off.
-      SIMULATION: "y"
+      SINOPAC_SIMULATION: "y"
     # The secrets are handed only to the steps that read them, so checkout,
     # setup-uv and `uv sync` (third-party code) never see them.
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
@@ -199,12 +226,12 @@ jobs:
         run: |
           umask 077
           printf '%s' "$CA_CERT_BASE64" | base64 -d > "$RUNNER_TEMP/Sinopac.pfx"
-          echo "CA_CERT_PATH=$RUNNER_TEMP/Sinopac.pfx" >> "$GITHUB_ENV"
+          echo "SINOPAC_CA_CERT_PATH=$RUNNER_TEMP/Sinopac.pfx" >> "$GITHUB_ENV"
       - env:
-          API_KEY: ${{ secrets.SINOPAC_API_KEY }}
-          SECRET_KEY: ${{ secrets.SINOPAC_SECRET_KEY }}
-          CA_PASSWORD: ${{ secrets.SINOPAC_CA_PASSWORD }}
-        run: bash tests/test_cjtrade_integration.sh --broker=sinopac --group=all
+          SINOPAC_API_KEY: ${{ secrets.SINOPAC_API_KEY }}
+          SINOPAC_SECRET_KEY: ${{ secrets.SINOPAC_SECRET_KEY }}
+          SINOPAC_CA_PASSWORD: ${{ secrets.SINOPAC_CA_PASSWORD }}
+        run: uv run pytest tests/integration/cjshell -v --cjshell-broker=sinopac
       # No log artifact here: the shell prints account details, and artifacts
       # of a public repository can be downloaded by anyone.
       - name: Remove the CA certificate

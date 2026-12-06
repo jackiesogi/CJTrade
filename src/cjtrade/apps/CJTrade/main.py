@@ -41,6 +41,7 @@ Three clocks, same interface:
 
 Pick one with CLOCK below.
 """
+import argparse
 import asyncio
 import json
 import logging
@@ -154,20 +155,14 @@ BOT_DIR = Path(__file__).resolve().parent
 # problem and a roster is structured anyway. Read straight from argv rather
 # than through the form: the form asks a person questions, and this is one
 # process telling another what to run.
-ROSTER_FLAG = "--roster="
-
-
-def roster_from_argv(argv: list[str] | None = None) -> list[tuple] | None:
-    """The roster `--roster=` points at, or None to use BOT_ROSTER.
+def load_roster(path: str | None) -> list[tuple] | None:
+    """The roster in the file `--roster` named, or None to use BOT_ROSTER.
 
     Raises on a file that exists but cannot be used. A caller that asked for a
     specific set of bots and silently got the default instead would be the
     worst outcome here -- it would look like a successful run of the wrong
     thing.
     """
-    args = sys.argv if argv is None else argv
-    path = next((a[len(ROSTER_FLAG):] for a in args
-                 if a.startswith(ROSTER_FLAG)), None)
     if not path:
         return None
 
@@ -489,8 +484,8 @@ def _assert_server_data_covers(mw, timestamps: list[datetime]) -> None:
     """Refuse to replay past the end of the server's price data.
 
     The two ranges are built independently: the engine replays
-    `start + --days`, the server loads `start_date + AX_BACKTEST_DURATION_DAYS`
-    from its own .cjsys, and nothing passes --days along. When the engine's is
+    `start + --days`, the server loads `start_date + --preload-days`
+    (AX_PRELOAD_DAYS, or its .cjsys preset), and nothing passes --days along. When the engine's is
     larger the overrun is silent: the server matches orders and prices
     positions against the bars it preloaded, and past their end it keeps
     using the last one. Session 738a640c, back when the feed was snapshots,
@@ -502,11 +497,11 @@ def _assert_server_data_covers(mw, timestamps: list[datetime]) -> None:
     that looks like any other, with the flat tail findable only by hand.
     """
     cfg = mw.get_config()
-    days = (cfg or {}).get("internal_config", {}).get("backtest_duration_days")
+    days = (((cfg or {}).get("settings") or {}).get("preload_days") or {}).get("value")
     if not isinstance(days, int):
         # Not evidence of a mismatch, so not fatal -- but say the check was
         # skipped rather than pass silently.
-        log_clock.warning("server did not report backtest_duration_days; "
+        log_clock.warning("server did not report preload_days; "
                           "cannot verify it covers the replay")
         return
 
@@ -529,9 +524,8 @@ def _assert_server_data_covers(mw, timestamps: list[datetime]) -> None:
         f"the server's end would silently repeat its last price.\n"
         f"Fix either side:\n"
         f"  - replay less: --days={days} or lower, or\n"
-        f"  - load more: AX_BACKTEST_DURATION_DAYS={needed} (env, or "
-        f"src/cjtrade/apps/ArenaX/configs/<mode>.cjsys) and RESTART the "
-        f"server — it reads that only at startup."
+        f"  - load more: restart arenaxd with --preload-days={needed} "
+        f"(or AX_PRELOAD_DAYS={needed}) — it reads that only at startup."
     )
 
 
@@ -1542,18 +1536,23 @@ class EngineConfig:
         return self.backend_mode in ("paper", "real")
 
 
-def load_config(schema: Path = FORM_SCHEMA) -> EngineConfig:
-    """Ask the shared form, or take answers from CLI flags when given.
+def load_config(args: argparse.Namespace | None = None,
+                schema: Path = FORM_SCHEMA) -> EngineConfig:
+    """Ask the shared form for what `args` (build_parser's result) did not give.
 
-    Fields whose cli_arg appears in sys.argv are never prompted (FormEngine.run
-    drops them from the schema), so this is interactive by default and scriptable
-    on demand:
+    A field given as an option is never prompted: its value goes to the form
+    already typed, and the form does not read sys.argv. With no `args`
+    everything is asked. So this is interactive by default and scriptable on
+    demand:
 
         uv run cjtrade \\
-            --broker=arenax --mode=backtest --watch-list=0050,2317 \\
+            --broker=arenax --backend=backtest --watch-list=0050,2317 \\
             --speed=60 --days=30 --fund=1000000 --start-date=2025-09-01
     """
-    answers = FormEngine(str(schema), renderer="cli").run()
+    given = {} if args is None else {
+        name: value for name, value in vars(args).items()
+        if value is not None and name != "roster"}
+    answers = FormEngine(str(schema), renderer="cli").run(given=given)
 
     raw_symbols = (answers.get("watch_list") or "").strip()
     symbols = [s.strip() for s in raw_symbols.split(",") if s.strip()]
@@ -1574,7 +1573,7 @@ def load_config(schema: Path = FORM_SCHEMA) -> EngineConfig:
 
     return EngineConfig(
         broker=answers.get("broker", "arenax"),
-        backend_mode=answers.get("mode", "backtest"),
+        backend_mode=answers.get("backend", "backtest"),
         symbols=symbols,
         initial_balance=answered("fund", 1_000_000),
         duration_days=int(answered("days", 365)),
@@ -1628,11 +1627,11 @@ def build_clock(client: AccountClient, clock: str, cfg: EngineConfig):
     raise ValueError(f"unknown clock: {clock!r}")
 
 
-async def main():
+async def main(args: argparse.Namespace | None = None):
     setup_logging(LOG_LEVEL)
     # Ask before binding anything: the form blocks on stdin, and there is no
     # point holding sockets or a broker session open while it waits.
-    cfg = await asyncio.to_thread(load_config)
+    cfg = await asyncio.to_thread(load_config, args)
     if not cfg.symbols:
         log.error("no symbols: set a watch list in the form or pass "
                   "--watch-list=0050,2317")
@@ -1652,7 +1651,7 @@ async def main():
         # The engine drives a simulated exchange through ArenaX's control
         # plane; a live broker is reached through ArenaX's paper/real backend.
         log.error("--broker=%s is not supported; the engine runs on arenax "
-                  "(use --mode=paper for live prices)", cfg.broker)
+                  "(use --backend=paper for live prices)", cfg.broker)
         return
     port = arenax_port(cfg.backend_mode)
     account_client = AccountClient(broker_type=BrokerType.ARENAX,
@@ -1682,10 +1681,10 @@ async def main():
     bot_balance = await asyncio.to_thread(account_client.get_balance)
     if abs(bot_balance - cfg.initial_balance) > 1e-6:
         # The engine cannot set the broker's cash; the server's starting
-        # balance is AX_INITIAL_BALANCE, which FinHub sets from the same fund.
+        # balance is --initial-balance, which FinHub sets from the same fund.
         log.warning("broker balance %.0f != requested fund=%.0f; bots size "
                     "against the broker's. Start arenaxd with "
-                    "AX_INITIAL_BALANCE=%.0f to match", bot_balance,
+                    "--initial-balance=%.0f to match", bot_balance,
                     cfg.initial_balance, cfg.initial_balance)
 
     # Stamped on every order the bots place, so the server tags this run's
@@ -1708,7 +1707,7 @@ async def main():
     # in the log looks like a crash rather than a misconfiguration. Say so
     # instead, before spawning anything.
     try:
-        roster = roster_from_argv() or BOT_ROSTER
+        roster = load_roster(getattr(args, "roster", None)) or BOT_ROSTER
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         # Aborted rather than falling back: a caller that asked for a specific
         # set of bots and silently got the built-in default would be a
@@ -2058,9 +2057,57 @@ async def main():
         account_client.disconnect()
 
 
-def cli() -> None:
-    """The ``cjtrade`` command."""
-    asyncio.run(main())
+_METAVARS = {"select": "X", "number": "N", "text": "TEXT", "date": "YYYY-MM-DD"}
+
+
+def _typed(field):
+    """argparse `type` for a form field: typed, range- and choice-checked text."""
+    def convert(text: str):
+        try:
+            return field.from_text(text)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+    convert.__name__ = field.name
+    return convert
+
+
+def build_parser(schema: Path = FORM_SCHEMA) -> argparse.ArgumentParser:
+    """``cjtrade``'s options: one per form field, plus --roster.
+
+    Built from form.toml, so an option and the prompt it skips cannot drift
+    apart. A value is typed and checked here (a number within its range, a
+    choice among its options, a date as YYYY-MM-DD) and handed to the form as
+    given, so this is the only place the command line is read.
+    """
+    from cjtrade.pkgs.ui.schema import FormSchema
+    parser = argparse.ArgumentParser(
+        prog="cjtrade", allow_abbrev=False,
+        description="Run the bots in BOT_ROSTER (or --roster) against an ArenaX server, "
+                    "bar by bar. Every option left out is asked for interactively.")
+    for f in FormSchema.load(schema).fields:
+        if not f.cli_arg:
+            continue
+        options = f.eff_options or []
+        text = all(isinstance(o, str) for o in options) and options
+        detail = f" One of: {', '.join(map(str, options))}." if options else ""
+        default = "" if f.default in (None, "") else f" Default: {f.default}."
+        parser.add_argument(f.cli_arg, dest=f.name, default=None, type=_typed(f),
+                            choices=options if text else None,
+                            metavar=None if text else _METAVARS.get(f.type, "VALUE"),
+                            help=f"{f.label}.{detail if not text else ''}{default}")
+    parser.add_argument("--roster", metavar="FILE",
+                        help="A JSON list of {bot_id, script, symbol, extra} to run "
+                             "instead of BOT_ROSTER.")
+    return parser
+
+
+def cli(argv=None) -> None:
+    """The ``cjtrade`` command.
+
+    The command line is parsed first, so --help and an unknown or misspelt
+    option answer at once: the form used to ignore both and start prompting.
+    """
+    asyncio.run(main(build_parser().parse_args(argv)))
 
 
 if __name__ == "__main__":

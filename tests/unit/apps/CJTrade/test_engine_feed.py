@@ -151,6 +151,7 @@ def test_a_bot_waiting_on_a_quiet_symbol_is_not_reported_silent():
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     from cjtrade.apps.ArenaX.brokerside_server import ArenaX_BrokerSideServer
+    from cjtrade.apps.ArenaX.settings import resolve
     from cjtrade.apps.ArenaX.demo_backend import ArenaX_Backend_None
     from cjtrade.pkgs.marketdata import Capabilities
     from cjtrade.pkgs.marketdata import MarketData
@@ -169,8 +170,8 @@ def server(tmp_path, monkeypatch):
             return in_window([bar(symbol, m) for m in range(10)], start, end)
 
     monkeypatch.setattr(ArenaX_Backend_None, "_initialize_market_time", lambda self: None)
-    srv = ArenaX_BrokerSideServer(backend_str="demo", market_data=Day(),
-                                  price_db_path=str(tmp_path / "p.db"))
+    settings = resolve("demo", cli={"data": f"cache:{tmp_path / 'p.db'}"}, env={})
+    srv = ArenaX_BrokerSideServer(settings=settings, market_data=Day())
     srv.backend.market.set_historical_time_abs(real_init_time=datetime.now(),
                                                mock_init_time=T0)
     srv.backend.market.set_market_time(T0 + timedelta(minutes=2))

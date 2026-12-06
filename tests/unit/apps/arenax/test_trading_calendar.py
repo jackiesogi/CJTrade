@@ -99,7 +99,3 @@ class TestNextOpen:
 
     def test_odd_lot_second_session_same_day(self):
         assert CAL.next_open(ODD, at(MON, 13, 35)) == at(MON, 13, 40)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

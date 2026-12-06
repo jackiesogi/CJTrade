@@ -9,11 +9,12 @@ investigate it:
 3. `uv run --group docs mkdocs build --strict -d /tmp/cjtrade-site`
 4. `uv lock --check`
 
-Do not run `bash tests/test_cjtrade_integration.sh --broker=sinopac` or the
-`sinopac-shell` pre-commit
-hook: it logs in to a real Sinopac account and places real odd-lot orders.
-The ArenaX integration tests (`tests/integration/arenax`) start a local
-server on 8801; run them only if nothing else is using that port.
+Do not run `pytest tests/integration/cjshell --cjshell-broker=sinopac`,
+`pytest tests/manual --manual`, or the `integration-cjshell-sinopac`
+pre-commit hook: they log in to a real Sinopac account and place real
+odd-lot orders.
+The ArenaX integration tests (`tests/integration/arenax`) start an offline
+server on 8810; run them only if nothing else is using that port.
 
 Report each step as passed or failed, with the failing test names and the
 first error, and nothing else.

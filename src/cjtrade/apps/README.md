@@ -6,7 +6,7 @@ of what the SDK can do.
 
 | App | What it is | Launch | Reference |
 |-----|------------|--------|-----------|
-| CJTrade | The trading app: an engine running each strategy as a bot | `uv run cjtrade --broker=arenax --mode=backtest` | [README](./CJTrade/README.md) |
+| CJTrade | The trading app: an engine running each strategy as a bot | `uv run cjtrade --broker=arenax --backend=backtest` | [README](./CJTrade/README.md) |
 | FinHub | Web UI for the trading app: runs, bots, manual trading | `uv run finhub` | [README](./FinHub/README.md) |
 | CJShell | Interactive shell for trading and poking at the API | `uv run cjshell --broker=arenax` | [README](./CJShell/README.md) |
 | ArenaX | Simulated broker: market data, matching, portfolio | `uv run arenaxd` | [README](./ArenaX/README.md) |

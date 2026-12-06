@@ -221,13 +221,13 @@ done
 
 ```bash
 cd ~/Downloads/gitrepo/CJTrade
-(unset AX_HOST_PORT AX_HOST_ADDRESS AX_LAUNCH_MODE AX_STATE_FILE; \
+(unset $(env | grep -o '^AX_[A-Z_]*'); \
  nohup uv run arenaxd --backend=backtest --port=8802 > /tmp/arenaxd.log 2>&1 &)
 until curl -s --max-time 3 http://127.0.0.1:8802/health | jq -e '.running==true' >/dev/null; do sleep 1; done
 echo ready
 ```
 
-約 8–10 秒 ready。`unset` 是必要的：預存的 `AX_*` 環境變數會蓋掉 `backtest.cjsys`（first-wins 優先序）。
+約 8–10 秒 ready。`unset` 是必要的：預存的 `AX_*` 環境變數會蓋掉 `backtest.cjsys`（優先序：參數 > 環境變數 > `.cjsys` > 內建預設）。
 
 **一律用 port 8802（`backtest` backend）。** `demo`（8801）只有 yfinance 資料，會拿到完全不同的 bar。
 

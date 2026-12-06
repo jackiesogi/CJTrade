@@ -175,6 +175,55 @@ class FormField:
                 raise ValueError(f"'{raw}' is not a valid number for field '{self.name}'")
         return str(raw)
 
+    def from_text(self, raw: str) -> Any:
+        """`raw`, typed and checked as a command-line value for this field.
+
+        ``coerce`` plus what the prompt enforces, so a value given as an option
+        is held to the same rules as one typed at the prompt: a number within
+        ``min``/``max``, a select value among ``options`` (returned as the option
+        itself, so ``60`` gives ``60.0`` when that is how the form lists it), a
+        date written ``YYYY-MM-DD``. Empty text is accepted for a text or
+        optional field, and returned as ``""``.
+
+        Raises
+        ------
+        ValueError
+            With a message fit for a usage error.
+        """
+        text = str(raw).strip()
+        if text == "" and (self.optional or self.type == "text"):
+            return ""
+        if self.type == "date":
+            import re
+            from datetime import datetime
+            try:
+                # strptime alone takes 2025-9-1; the prompt and the data want zero-padding.
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+                    raise ValueError
+                datetime.strptime(text, "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("must be a date written YYYY-MM-DD") from None
+            return text
+        if self.type == "number":
+            value = self.coerce(text)
+            if self.eff_min is not None and value < self.eff_min:
+                raise ValueError(f"must be at least {self.eff_min:g}")
+            if self.eff_max is not None and value > self.eff_max:
+                raise ValueError(f"must be at most {self.eff_max:g}")
+            return value
+        if self.type == "select" and self.eff_options:
+            for option in self.eff_options:
+                if str(option) == text:
+                    return option
+            try:
+                for option in self.eff_options:
+                    if float(option) == float(text):
+                        return option
+            except (TypeError, ValueError):
+                pass
+            raise ValueError(f"must be one of {', '.join(map(str, self.eff_options))}")
+        return self.coerce(text)
+
 
 # ---------------------------------------------------------------------------
 # FormSchema
