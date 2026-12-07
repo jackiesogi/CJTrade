@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit is a GitHub App, not a workflow: it needs no CI job and reads this
+# file from the default branch. Install the app on the repository once
+# (https://github.com/apps/coderabbitai); this file only says how it reviews.
+#
+# While the repository has fewer than 10 stars CodeRabbit does not review on
+# its own: comment `@coderabbitai review` (or `@coderabbitai full review`) on a
+# pull request. That rule is enforced by CodeRabbit, not by this file, so
+# nothing here has to change at 10 stars; automatic review is already on and
+# starts by itself.
+language: en-US
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    # Dependabot bumps are reviewed by CI; a bot review of them is noise.
+    ignore_usernames:
+      - dependabot[bot]
+  # Keep the summary comment, drop the extras that make a PR thread long.
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  # Not worth a review: generated, vendored or binary content.
+  path_filters:
+    - "!uv.lock"
+    - "!site/**"
+    - "!htmlcov/**"
+    - "!dist/**"
+    - "!**/*.png"
+    - "!**/*.svg"
+    - "!**/*.csv.gz"
+    - "!doc/assets/**"
+    - "!src/cjtrade/apps/FinHub/tools/**"
+  path_instructions:
+    - path: "src/cjtrade/pkgs/brokers/**"
+      instructions: >-
+        These adapters place real orders. Check that an order is never sent
+        without an explicit call, that credentials are not logged, that a
+        refused order comes back as a status and not a silent success, and that
+        a change to Sinopac, Fubon or Yuanta has a unit test.
+    - path: "src/cjtrade/apps/ArenaX/**"
+      instructions: >-
+        ArenaX is the simulated broker and must behave like a real one: fills
+        are matched by bar timestamp, costs include TWSE commission and tax,
+        and the server listens on loopback only.
+    - path: "src/cjtrade/pkgs/strategy/**"
+      instructions: >-
+        A strategy window is counted in bars, not days. Flag anything that
+        reads the current bar's close before it is closed, or that changes what
+        a strategy file can see without updating the docs and the editor's API
+        reference.
+    - path: "tests/**"
+      instructions: >-
+        Tests must not need the network or a broker account. Anything that
+        places a real order belongs under tests/manual behind --manual.
+    - path: "doc/**"
+      instructions: >-
+        Every page has a zh-TW twin (*.zh-TW.md). A change to one without the
+        other is a finding.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+chat:
+  auto_reply: true
