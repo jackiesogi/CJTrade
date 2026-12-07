@@ -24,7 +24,7 @@ def _first_open_trade(api):
     import shioaji as sj
 
     api.update_status()
-    done = {sj.constant.Status.Filled, sj.constant.Status.Cancelled}
+    done = {sj.OrderStatus.Filled, sj.OrderStatus.Cancelled}
     return next((t for t in api.list_trades() if t.status.status not in done), None)
 
 

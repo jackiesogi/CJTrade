@@ -201,7 +201,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
 
         try:
             # Get position (inventory) via shioaji api (in shares)
-            positions = self.api.list_positions(unit=sj.constant.Unit.Share)
+            positions = self.api.list_positions(unit=sj.Unit.Share)
             result = []
 
             for pos in positions:
@@ -284,8 +284,8 @@ class SinopacBrokerAPI(BrokerAPIBase):
         self.api.quote.set_on_bidask_stk_v1_callback(quote_callback)
 
         subscribe_kwargs = {
-            "quote_type": sj.constant.QuoteType.BidAsk,
-            "version": sj.constant.QuoteVersion.v1
+            "quote_type": sj.QuoteType.BidAsk,
+            "version": sj.QuoteVersion.v1
         }
         if intraday_odd:
             subscribe_kwargs["intraday_odd"] = True
@@ -644,9 +644,9 @@ class SinopacBrokerAPI(BrokerAPIBase):
             from ._internal_func import STATUS_MAP
 
             for c, s in cj_sj_order_map.items():
-                if s.status.status not in [sj.constant.Status.Cancelled,
-                                           sj.constant.Status.Failed,
-                                           sj.constant.Status.Filled]:
+                if s.status.status not in [sj.OrderStatus.Cancelled,
+                                           sj.OrderStatus.Failed,
+                                           sj.OrderStatus.Filled]:
                     # Map actual Shioaji status to CJ status
                     cj_status = STATUS_MAP.get(s.status.status, OrderStatus.UNKNOWN)
                     res.append(_from_sinopac_result(s))
@@ -699,7 +699,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
             if trade_obj is None:
                 raise Exception(f"Order with ID {order_id} not found")
 
-            if trade_obj.status.status in [sj.constant.Status.Filled, sj.constant.Status.Cancelled, sj.constant.Status.Failed]:
+            if trade_obj.status.status in [sj.OrderStatus.Filled, sj.OrderStatus.Cancelled, sj.OrderStatus.Failed]:
                 raise Exception(f"Cannot be cancelled because it is already {trade_obj.status.status}")
 
             self.api.cancel_order(trade_obj)

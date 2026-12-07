@@ -35,7 +35,7 @@ from cjtrade.pkgs.models.rank_type import RankType
 from cjtrade.pkgs.models.trade import Trade
 
 NS = types.SimpleNamespace
-Status = sj.constant.Status
+Status = sj.OrderStatus
 CREDS = dict(api_key="fake-key", secret_key="fake-secret", ca_path="fake.pfx", ca_passwd="fake-pw")
 
 
@@ -68,8 +68,8 @@ class FakeShioaji:
         self.calls = []
         self.stock_account = NS(account_id="FAKE-ACC")
         self.Contracts = NS(Stocks={
-            "2330": NS(code="2330", exchange=sj.constant.Exchange.TSE),
-            "0050": NS(code="0050", exchange=sj.constant.Exchange.TSE),
+            "2330": NS(code="2330", exchange=sj.Exchange.TSE),
+            "0050": NS(code="0050", exchange=sj.Exchange.TSE),
         })
         self.quote = FakeQuote()
         self.trades = []
@@ -134,9 +134,9 @@ class FakeShioaji:
 
 
 def sj_trade(sj_id="sj1", status=Status.Submitted, seqno="000001", code="2330", **order_fields):
-    order = dict(id=sj_id, seqno=seqno, ordno="A0001", action=sj.constant.Action.Buy,
-                 price=500.0, quantity=3, price_type=sj.constant.StockPriceType.LMT,
-                 order_type=sj.constant.OrderType.ROD, order_lot=sj.constant.StockOrderLot.IntradayOdd)
+    order = dict(id=sj_id, seqno=seqno, ordno="A0001", action=sj.Action.Buy,
+                 price=500.0, quantity=3, price_type=sj.StockPriceType.LMT,
+                 order_type=sj.OrderType.ROD, order_lot=sj.StockOrderLot.IntradayOdd)
     order.update(order_fields)
     return NS(
         contract=NS(code=code),
@@ -303,7 +303,7 @@ class TestNotConnected:
 class TestGetPositions:
     def test_positions_are_requested_in_shares(self, broker):
         broker.get_positions()
-        assert broker.api.calls == [("list_positions", (), {"unit": sj.constant.Unit.Share})]
+        assert broker.api.calls == [("list_positions", (), {"unit": sj.Unit.Share})]
 
     def test_each_shioaji_position_becomes_a_cj_position(self, broker):
         broker.api.positions = [
@@ -353,7 +353,7 @@ class TestGetBidAsk:
         assert book.symbol == "2330"
         assert book.bid_price == [600.0, 599.5]
         contract = broker.api.Contracts.Stocks["2330"]
-        expected = {"quote_type": sj.constant.QuoteType.BidAsk, "version": sj.constant.QuoteVersion.v1}
+        expected = {"quote_type": sj.QuoteType.BidAsk, "version": sj.QuoteVersion.v1}
         assert broker.api.quote.subscribed == [(contract, expected)]
         assert broker.api.quote.unsubscribed == [(contract, expected)]
 
@@ -441,7 +441,7 @@ class TestGetMarketMovers:
         monkeypatch.setattr(broker, "is_market_open", lambda: True)
         broker.get_market_movers(top_n=5, by=RankType.VOLUME, ascending=False)
         assert broker.api.calls[0] == ("scanners", (), {
-            "scanner_type": sj.constant.ScannerType.VolumeRank, "ascending": False, "count": 5})
+            "scanner_type": sj.ScannerType.VolumeRank, "ascending": False, "count": 5})
 
     def test_movers_are_keyed_by_name_with_the_name_on_the_snapshot(self, broker, monkeypatch):
         monkeypatch.setattr(broker, "is_market_open", lambda: True)
@@ -473,22 +473,22 @@ class TestPlaceOrder:
         broker.place_order(make_order(action=OrderAction.BUY, price=31.65, quantity=2))
         contract, sj_order = self.sent(broker)
         assert contract is broker.api.Contracts.Stocks["2330"]
-        assert sj_order.action == sj.constant.Action.Buy
+        assert sj_order.action == sj.Action.Buy
         assert sj_order.price == 31.65
         assert sj_order.quantity == 2
-        assert sj_order.price_type == sj.constant.StockPriceType.LMT
-        assert sj_order.order_type == sj.constant.OrderType.ROD
-        assert sj_order.order_lot == sj.constant.StockOrderLot.IntradayOdd
+        assert sj_order.price_type == sj.StockPriceType.LMT
+        assert sj_order.order_type == sj.OrderType.ROD
+        assert sj_order.order_lot == sj.StockOrderLot.IntradayOdd
 
     def test_a_sell_market_ioc_common_lot_order_is_sent_as_such(self, broker):
         broker.api.next_trade = sj_trade()
         broker.place_order(make_order(action=OrderAction.SELL, price_type=PriceType.MKT,
                                       order_type=OrderType.IOC, order_lot=OrderLot.Common))
         _, sj_order = self.sent(broker)
-        assert sj_order.action == sj.constant.Action.Sell
-        assert sj_order.price_type == sj.constant.StockPriceType.MKT
-        assert sj_order.order_type == sj.constant.OrderType.IOC
-        assert sj_order.order_lot == sj.constant.StockOrderLot.Common
+        assert sj_order.action == sj.Action.Sell
+        assert sj_order.price_type == sj.StockPriceType.MKT
+        assert sj_order.order_type == sj.OrderType.IOC
+        assert sj_order.order_lot == sj.StockOrderLot.Common
 
     def test_the_result_carries_the_shioaji_status_and_links_the_cj_order_id(self, broker):
         broker.api.next_trade = sj_trade(sj_id="sjX", status=Status.PendingSubmit)
@@ -670,24 +670,24 @@ class TestBuySellStock:
         broker.api.next_trade = sj_trade()
         broker.buy_stock("2330", quantity=5, price=480.0)
         sj_order = self.sent_order(broker)
-        assert sj_order.action == sj.constant.Action.Buy
+        assert sj_order.action == sj.Action.Buy
         assert (sj_order.quantity, sj_order.price) == (5, 480.0)
-        assert sj_order.price_type == sj.constant.StockPriceType.LMT
-        assert sj_order.order_type == sj.constant.OrderType.ROD
-        assert sj_order.order_lot == sj.constant.StockOrderLot.IntradayOdd
+        assert sj_order.price_type == sj.StockPriceType.LMT
+        assert sj_order.order_type == sj.OrderType.ROD
+        assert sj_order.order_lot == sj.StockOrderLot.IntradayOdd
 
     def test_sell_stock_places_a_limit_sell(self, broker):
         broker.api.next_trade = sj_trade()
         broker.sell_stock("2330", quantity=5, price=520.0)
         sj_order = self.sent_order(broker)
-        assert sj_order.action == sj.constant.Action.Sell
+        assert sj_order.action == sj.Action.Sell
         assert sj_order.price == 520.0
 
     @pytest.mark.parametrize("method", ["buy_stock", "sell_stock"])
     def test_intraday_odd_false_sends_a_common_lot(self, broker, method):
         broker.api.next_trade = sj_trade()
         getattr(broker, method)("2330", quantity=1, price=500.0, intraday_odd=False)
-        assert self.sent_order(broker).order_lot == sj.constant.StockOrderLot.Common
+        assert self.sent_order(broker).order_lot == sj.StockOrderLot.Common
 
     @pytest.mark.parametrize("method", ["buy_stock", "sell_stock"])
     def test_the_wrapper_refreshes_state_after_placing(self, broker, method):
@@ -741,7 +741,7 @@ class TestShioajiOrderCallback:
 
     def test_a_new_order_push_emits_a_committed_event(self, wired):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg("New"))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg("New"))
         (e,) = events
         assert e.event_type == EventType.ORDER_STATUS_CHANGE
         assert (e.order_id, e.symbol, e.action, e.quantity, e.price) == \
@@ -761,33 +761,33 @@ class TestShioajiOrderCallback:
     ])
     def test_the_operation_type_sets_the_new_status_and_the_db(self, wired, op_type, cj_status):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg(op_type))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg(op_type))
         assert events[0].new_status == cj_status
         assert order_status_in_db(broker.db, "cj1") == cj_status.value
 
     def test_the_previous_event_status_becomes_the_next_old_status(self, wired):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg("New"))
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg("Cancel"))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg("New"))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg("Cancel"))
         assert events[1].old_status == OrderStatus.COMMITTED_WAIT_MATCHING
         assert events[1].new_status == OrderStatus.CANCELLED
 
     @pytest.mark.parametrize("action, cj_action", [("Sell", OrderAction.SELL), ("Hold", None)])
     def test_the_action_string_is_mapped_to_a_cj_action(self, wired, action, cj_action):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg(action=action))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg(action=action))
         assert events[0].action == cj_action
 
     def test_deal_figures_in_an_order_push_give_the_filled_value(self, wired):
         broker, events = wired
         msg = self.order_msg("New", status={"deal_quantity": 2, "deal_price": 499.5})
-        self.fire(broker, sj.constant.OrderState.StockOrder, msg)
+        self.fire(broker, sj.OrderState.StockOrder, msg)
         assert (events[0].filled_quantity, events[0].filled_price) == (2, 499.5)
         assert events[0].filled_value == 999.0
 
     def test_a_deal_push_is_matched_by_seqno_and_reported_filled(self, wired):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockDeal, self.deal_msg())
+        self.fire(broker, sj.OrderState.StockDeal, self.deal_msg())
         (e,) = events
         assert e.order_id == "cj1"
         assert e.new_status == OrderStatus.FILLED
@@ -800,29 +800,29 @@ class TestShioajiOrderCallback:
         broker, events = wired
         cj_sj_order_map.clear()
         broker.api.trades = [NS(), sj_trade(sj_id="sj1", seqno="000777")]
-        self.fire(broker, sj.constant.OrderState.StockDeal, self.deal_msg())
+        self.fire(broker, sj.OrderState.StockDeal, self.deal_msg())
         assert [e.order_id for e in events] == ["cj1"]
 
     def test_a_deal_with_an_unknown_seqno_is_ignored(self, wired):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockDeal, self.deal_msg(seqno="999999"))
+        self.fire(broker, sj.OrderState.StockDeal, self.deal_msg(seqno="999999"))
         assert events == []
         assert order_status_in_db(broker.db, "cj1") == "PLACED"
 
     def test_a_push_for_an_order_cjtrade_did_not_place_is_ignored(self, wired):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg(sj_id="foreign"))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg(sj_id="foreign"))
         assert events == []
 
     def test_a_push_whose_trade_cannot_be_retrieved_is_ignored(self, wired):
         broker, events = wired
         cj_sj_order_map.clear()                 # mapped in DB, but not at the broker
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg())
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg())
         assert events == []
 
     def test_a_malformed_push_is_swallowed(self, wired):
         broker, events = wired
-        self.fire(broker, sj.constant.OrderState.StockOrder, {"order": {}})
+        self.fire(broker, sj.OrderState.StockOrder, {"order": {}})
         assert events == []
 
     def test_a_failing_user_callback_does_not_stop_the_others_or_the_db_update(self, wired):
@@ -830,6 +830,6 @@ class TestShioajiOrderCallback:
         def bad(event):
             raise RuntimeError("user bug")
         broker._order_callbacks.insert(0, bad)
-        self.fire(broker, sj.constant.OrderState.StockOrder, self.order_msg("Cancel"))
+        self.fire(broker, sj.OrderState.StockOrder, self.order_msg("Cancel"))
         assert len(events) == 1
         assert order_status_in_db(broker.db, "cj1") == "CANCELLED"

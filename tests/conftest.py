@@ -60,3 +60,21 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(getattr(pytest.mark, top))
         if top == "manual" and not config.getoption("--manual"):
             item.add_marker(skip_manual)
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    """Give str-like values without __len__ a plain parametrize ID.
+
+    shioaji >= 1.7 enums (Action, OrderStatus, ...) pass isinstance(val, str)
+    but are compiled types with no __len__. pytest >= 9.2 calls len() on every
+    str parameter while building IDs, so collection aborts. Only root-level
+    conftests can define this hook; it is not called per directory.
+    """
+    if isinstance(val, str):
+        try:
+            len(val)
+        except TypeError:
+            # The member's value ("Buy", "Filled"), which is what pytest used
+            # as the ID before 9.2, so existing test IDs do not change.
+            return str(getattr(val, "value", val))
+    return None

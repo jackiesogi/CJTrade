@@ -18,44 +18,44 @@ from cjtrade.pkgs.models.rank_type import *
 ##### Cjtrade -> Shioaji #####
 # Note that price_type may need to support futures and options.
 PRICE_TYPE_MAP = {
-    PriceType.LMT: sj.constant.StockPriceType.LMT,
-    PriceType.MKT: sj.constant.StockPriceType.MKT,
-    # PriceType.STOP: sj.constant.StockPriceType.STOP,  # Not available in shioaji
+    PriceType.LMT: sj.StockPriceType.LMT,
+    PriceType.MKT: sj.StockPriceType.MKT,
+    # PriceType.STOP: sj.StockPriceType.STOP,  # Not available in shioaji
 }
 
 EXCHANGE_MAP = {
-    Exchange.TSE: sj.constant.Exchange.TSE,
-    # Exchange.NYSE: sj.constant.Exchange.NYSE,
-    # Exchange.NASDAQ: sj.constant.Exchange.NASDAQ,
+    Exchange.TSE: sj.Exchange.TSE,
+    # Exchange.NYSE: sj.Exchange.NYSE,
+    # Exchange.NASDAQ: sj.Exchange.NASDAQ,
 }
 
 ORDER_TYPE_MAP = {
-    OrderType.ROD: sj.constant.OrderType.ROD,
-    OrderType.IOC: sj.constant.OrderType.IOC,
-    OrderType.FOK: sj.constant.OrderType.FOK,
+    OrderType.ROD: sj.OrderType.ROD,
+    OrderType.IOC: sj.OrderType.IOC,
+    OrderType.FOK: sj.OrderType.FOK,
 }
 
 RANK_SCANNER_MAP = {
-    RankType.PRICE_PERCENTAGE_CHANGE: sj.constant.ScannerType.ChangePercentRank,
-    RankType.PRICE_CHANGE: sj.constant.ScannerType.ChangePriceRank,
-    RankType.VOLUME: sj.constant.ScannerType.VolumeRank
-    # sj also provide sj.constant.ScannerType.AmountRank
+    RankType.PRICE_PERCENTAGE_CHANGE: sj.ScannerType.ChangePercentRank,
+    RankType.PRICE_CHANGE: sj.ScannerType.ChangePriceRank,
+    RankType.VOLUME: sj.ScannerType.VolumeRank
+    # sj also provide sj.ScannerType.AmountRank
 }
 
 ACTION_MAP = {
-    OrderAction.BUY: sj.constant.Action.Buy,
-    OrderAction.SELL: sj.constant.Action.Sell,
+    OrderAction.BUY: sj.Action.Buy,
+    OrderAction.SELL: sj.Action.Sell,
 }
 
-# Shioaji constant.Status enumeration mapping (for list_trades, place_order result)
+# Shioaji OrderStatus enumeration mapping (for list_trades, place_order result)
 STATUS_MAP = {
-    sj.constant.Status.PendingSubmit: OrderStatus.PLACED,
-    sj.constant.Status.PreSubmitted: OrderStatus.COMMITTED_WAIT_MARKET_OPEN,
-    sj.constant.Status.Submitted: OrderStatus.COMMITTED_WAIT_MATCHING,
-    sj.constant.Status.Filled: OrderStatus.FILLED,
-    sj.constant.Status.PartFilled: OrderStatus.PARTIAL,
-    sj.constant.Status.Cancelled: OrderStatus.CANCELLED,
-    sj.constant.Status.Failed: OrderStatus.REJECTED,
+    sj.OrderStatus.PendingSubmit: OrderStatus.PLACED,
+    sj.OrderStatus.PreSubmitted: OrderStatus.COMMITTED_WAIT_MARKET_OPEN,
+    sj.OrderStatus.Submitted: OrderStatus.COMMITTED_WAIT_MATCHING,
+    sj.OrderStatus.Filled: OrderStatus.FILLED,
+    sj.OrderStatus.PartFilled: OrderStatus.PARTIAL,
+    sj.OrderStatus.Cancelled: OrderStatus.CANCELLED,
+    sj.OrderStatus.Failed: OrderStatus.REJECTED,
 }
 
 # OrderState.operation.op_type mapping (from exchange, used in callback)
@@ -70,8 +70,8 @@ OPERATION_TYPE_MAP = {
 }
 
 ORDER_LOT_MAP = {
-    OrderLot.IntraDayOdd: sj.constant.StockOrderLot.IntradayOdd,
-    OrderLot.Common: sj.constant.StockOrderLot.Common,
+    OrderLot.IntraDayOdd: sj.StockOrderLot.IntradayOdd,
+    OrderLot.Common: sj.StockOrderLot.Common,
 }
 
 # Since the conversion from sj to cj loses information, we need to keep a mapping
@@ -192,9 +192,9 @@ def _from_sinopac_snapshot(sj_snapshot) -> Snapshot:
                 volume=getattr(sj_snapshot, 'volume', 0),
                 average_price=getattr(sj_snapshot, 'average_price', 0.0),
                 action=OrderAction.BUY if getattr(sj_snapshot, 'tick_type', None)
-                    == sj.constant.TickType.Buy else (
+                    == sj.TickType.Buy else (
                         OrderAction.SELL if getattr(sj_snapshot, 'tick_type', None)
-                        == sj.constant.TickType.Sell else 'N/A'
+                        == sj.TickType.Sell else 'N/A'
                     ),
                 buy_price=getattr(sj_snapshot, 'buy_price', 0.0),
                 buy_volume=getattr(sj_snapshot, 'buy_volume', 0),
@@ -317,7 +317,7 @@ def _to_sinopac_product(api, cj_product: Product) -> sj.contracts.Contract:
         ) from e
 
 
-def _to_sinopac_ranktype(cj_rank_type: RankType) -> sj.constant.ScannerType:
+def _to_sinopac_ranktype(cj_rank_type: RankType) -> sj.ScannerType:
     try:
         return RANK_SCANNER_MAP[cj_rank_type]
     except KeyError as e:
