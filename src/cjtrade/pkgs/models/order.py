@@ -54,10 +54,10 @@ class OrderStatus(str, Enum):
 # order = api.Order(
 #     price=17,
 #     quantity=3,
-#     action=sj.constant.Action.Buy,
-#     price_type=sj.constant.StockPriceType.LMT,
-#     order_type=sj.constant.OrderType.ROD,
-#     order_lot=sj.constant.StockOrderLot.Common,
+#     action=sj.Action.Buy,
+#     price_type=sj.StockPriceType.LMT,
+#     order_type=sj.OrderType.ROD,
+#     order_lot=sj.StockOrderLot.Common,
 #     # daytrade_short=False,
 #     custom_field="test",
 #     account=api.stock_account

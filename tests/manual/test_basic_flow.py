@@ -56,8 +56,8 @@ def test_every_open_order_can_be_cancelled(sinopac_client):
     """Emergency use: cancels everything still open on the account."""
     import shioaji as sj
 
-    open_states = {sj.constant.Status.PreSubmitted, sj.constant.Status.Submitted,
-                   sj.constant.Status.PartFilled}
+    open_states = {sj.OrderStatus.PreSubmitted, sj.OrderStatus.Submitted,
+                   sj.OrderStatus.PartFilled}
     api = sinopac_client.broker_api.api
 
     def open_trades():

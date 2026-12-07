@@ -79,30 +79,30 @@ class TestToSinopacOrder:
     """CJ Order -> sj.Order carries side, price type, time in force and lot."""
 
     @pytest.mark.parametrize("cj_action, sj_action", [
-        (OrderAction.BUY, sj.constant.Action.Buy),
-        (OrderAction.SELL, sj.constant.Action.Sell),
+        (OrderAction.BUY, sj.Action.Buy),
+        (OrderAction.SELL, sj.Action.Sell),
     ])
     def test_the_side_is_mapped_to_the_matching_shioaji_action(self, cj_action, sj_action):
         assert _to_sinopac_order(None, make_order(action=cj_action)).action == sj_action
 
     @pytest.mark.parametrize("cj_type, sj_type", [
-        (PriceType.LMT, sj.constant.StockPriceType.LMT),
-        (PriceType.MKT, sj.constant.StockPriceType.MKT),
+        (PriceType.LMT, sj.StockPriceType.LMT),
+        (PriceType.MKT, sj.StockPriceType.MKT),
     ])
     def test_the_price_type_is_mapped(self, cj_type, sj_type):
         assert _to_sinopac_order(None, make_order(price_type=cj_type)).price_type == sj_type
 
     @pytest.mark.parametrize("cj_type, sj_type", [
-        (OrderType.ROD, sj.constant.OrderType.ROD),
-        (OrderType.IOC, sj.constant.OrderType.IOC),
-        (OrderType.FOK, sj.constant.OrderType.FOK),
+        (OrderType.ROD, sj.OrderType.ROD),
+        (OrderType.IOC, sj.OrderType.IOC),
+        (OrderType.FOK, sj.OrderType.FOK),
     ])
     def test_the_order_type_is_mapped(self, cj_type, sj_type):
         assert _to_sinopac_order(None, make_order(order_type=cj_type)).order_type == sj_type
 
     @pytest.mark.parametrize("cj_lot, sj_lot", [
-        (OrderLot.IntraDayOdd, sj.constant.StockOrderLot.IntradayOdd),
-        (OrderLot.Common, sj.constant.StockOrderLot.Common),
+        (OrderLot.IntraDayOdd, sj.StockOrderLot.IntradayOdd),
+        (OrderLot.Common, sj.StockOrderLot.Common),
     ])
     def test_the_order_lot_is_mapped(self, cj_lot, sj_lot):
         assert _to_sinopac_order(None, make_order(order_lot=cj_lot)).order_lot == sj_lot
@@ -131,7 +131,7 @@ class TestFromSinopacOrder:
     def test_a_round_trip_preserves_every_mapped_field(self, action, price_type, order_type, order_lot):
         original = make_order(action=action, price_type=price_type,
                               order_type=order_type, order_lot=order_lot)
-        contract = NS(code="2330", exchange=sj.constant.Exchange.TSE)
+        contract = NS(code="2330", exchange=sj.Exchange.TSE)
         back = _from_sinopac_order(_to_sinopac_order(None, original), contract)
         assert (back.action, back.price_type, back.order_type, back.order_lot) == \
             (action, price_type, order_type, order_lot)
@@ -141,9 +141,9 @@ class TestFromSinopacOrder:
         assert back.broker == "sinopac"
 
     def test_an_unknown_shioaji_field_value_raises_value_error(self):
-        sj_order = NS(action="Hold", price_type=sj.constant.StockPriceType.LMT,
-                      order_type=sj.constant.OrderType.ROD,
-                      order_lot=sj.constant.StockOrderLot.Common, price=1.0, quantity=1)
+        sj_order = NS(action="Hold", price_type=sj.StockPriceType.LMT,
+                      order_type=sj.OrderType.ROD,
+                      order_lot=sj.StockOrderLot.Common, price=1.0, quantity=1)
         with pytest.raises(ValueError, match="Unsupported Shioaji order field"):
             _from_sinopac_order(sj_order, NS(code="2330"))
 
@@ -152,7 +152,7 @@ class TestFromSinopacProduct:
     """Shioaji contracts become STOCK products, falling back to TSE."""
 
     def test_a_tse_stock_contract_maps_to_a_tse_stock_product(self):
-        contract = NS(security_type=NS(value="STK"), exchange=sj.constant.Exchange.TSE, code="2330")
+        contract = NS(security_type=NS(value="STK"), exchange=sj.Exchange.TSE, code="2330")
         product = _from_sinopac_product(contract)
         assert product == Product(type=ProductType.STOCK, exchange=Exchange.TSE, symbol="2330")
 
@@ -196,9 +196,9 @@ class TestToSinopacProduct:
 
 class TestToSinopacRanktype:
     @pytest.mark.parametrize("rank, scanner", [
-        (RankType.PRICE_PERCENTAGE_CHANGE, sj.constant.ScannerType.ChangePercentRank),
-        (RankType.PRICE_CHANGE, sj.constant.ScannerType.ChangePriceRank),
-        (RankType.VOLUME, sj.constant.ScannerType.VolumeRank),
+        (RankType.PRICE_PERCENTAGE_CHANGE, sj.ScannerType.ChangePercentRank),
+        (RankType.PRICE_CHANGE, sj.ScannerType.ChangePriceRank),
+        (RankType.VOLUME, sj.ScannerType.VolumeRank),
     ])
     def test_each_rank_type_maps_to_its_scanner(self, rank, scanner):
         assert _to_sinopac_ranktype(rank) == scanner
@@ -212,14 +212,14 @@ class TestFromSinopacResult:
     """Trade status -> OrderResult; missing data becomes UNKNOWN, never an exception."""
 
     @pytest.mark.parametrize("sj_status, cj_status", [
-        (sj.constant.Status.PendingSubmit, OrderStatus.PLACED),
-        (sj.constant.Status.PreSubmitted, OrderStatus.COMMITTED_WAIT_MARKET_OPEN),
-        (sj.constant.Status.Submitted, OrderStatus.COMMITTED_WAIT_MATCHING),
-        (sj.constant.Status.Filled, OrderStatus.FILLED),
-        (sj.constant.Status.PartFilled, OrderStatus.PARTIAL),
-        (sj.constant.Status.Cancelled, OrderStatus.CANCELLED),
-        (sj.constant.Status.Failed, OrderStatus.REJECTED),
-        (sj.constant.Status.Inactive, OrderStatus.UNKNOWN),   # not in STATUS_MAP
+        (sj.OrderStatus.PendingSubmit, OrderStatus.PLACED),
+        (sj.OrderStatus.PreSubmitted, OrderStatus.COMMITTED_WAIT_MARKET_OPEN),
+        (sj.OrderStatus.Submitted, OrderStatus.COMMITTED_WAIT_MATCHING),
+        (sj.OrderStatus.Filled, OrderStatus.FILLED),
+        (sj.OrderStatus.PartFilled, OrderStatus.PARTIAL),
+        (sj.OrderStatus.Cancelled, OrderStatus.CANCELLED),
+        (sj.OrderStatus.Failed, OrderStatus.REJECTED),
+        (sj.OrderStatus.Inactive, OrderStatus.UNKNOWN),   # not in STATUS_MAP
     ])
     def test_each_shioaji_status_maps_to_its_cj_status(self, sj_status, cj_status):
         trade = NS(status=NS(status=sj_status, id="sj1", deals=[]))
@@ -227,7 +227,7 @@ class TestFromSinopacResult:
 
     def test_the_result_links_to_the_shioaji_order_id_and_keeps_the_deals(self):
         deals = [NS(price=10.0, quantity=1)]
-        status = NS(status=sj.constant.Status.PartFilled, id="abc123", deals=deals)
+        status = NS(status=sj.OrderStatus.PartFilled, id="abc123", deals=deals)
         result = _from_sinopac_result(NS(status=status))
         assert result.linked_order == "abc123"
         assert result.metadata["broker"] == "sinopac"
@@ -235,7 +235,7 @@ class TestFromSinopacResult:
         assert result.metadata["raw_status"] is status
 
     def test_a_status_without_id_or_deals_gets_empty_defaults(self):
-        result = _from_sinopac_result(NS(status=NS(status=sj.constant.Status.Submitted)))
+        result = _from_sinopac_result(NS(status=NS(status=sj.OrderStatus.Submitted)))
         assert result.linked_order == ""
         assert result.metadata["deals"] == []
 
@@ -261,7 +261,7 @@ class TestFromSinopacSnapshot:
         fields = dict(
             ts=1_705_291_200_000_000_000, code="2330", exchange="TSE",
             open=600.0, close=605.0, high=610.0, low=598.0, volume=12345,
-            average_price=603.2, tick_type=sj.constant.TickType.Buy,
+            average_price=603.2, tick_type=sj.TickType.Buy,
             buy_price=604.0, buy_volume=10, sell_price=605.0, sell_volume=20,
         )
         fields.update(overrides)
@@ -282,9 +282,9 @@ class TestFromSinopacSnapshot:
         assert snap.timestamp == datetime.fromtimestamp(raw / 1_000_000_000 - 8 * 3600)
 
     @pytest.mark.parametrize("tick_type, action", [
-        (sj.constant.TickType.Buy, OrderAction.BUY),
-        (sj.constant.TickType.Sell, OrderAction.SELL),
-        (sj.constant.TickType.No, "N/A"),
+        (sj.TickType.Buy, OrderAction.BUY),
+        (sj.TickType.Sell, OrderAction.SELL),
+        (sj.TickType.No, "N/A"),
     ])
     def test_the_tick_type_becomes_the_snapshot_action(self, tick_type, action):
         assert _from_sinopac_snapshot(self.full_snapshot(tick_type=tick_type)).action == action
@@ -470,4 +470,4 @@ class TestMappingTables:
         }
 
     def test_the_exchange_map_only_routes_tse(self):
-        assert internal.EXCHANGE_MAP == {Exchange.TSE: sj.constant.Exchange.TSE}
+        assert internal.EXCHANGE_MAP == {Exchange.TSE: sj.Exchange.TSE}

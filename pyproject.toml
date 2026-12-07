@@ -49,7 +49,7 @@ Issues = "https://github.com/jackiesogi/CJTrade/issues"
 # `pip install cjtrade` covers ArenaX, backtesting, the shell and reports;
 # see src/cjtrade/pkgs/utils/extras.py for how a missing one is reported.
 [project.optional-dependencies]
-sinopac = ["shioaji>=1.2.8"]
+sinopac = ["shioaji>=1.5.7"]
 fubon = ["fubon-neo>=2.5.0"]
 # Yuanta's Spark API is a .NET 8 assembly that Yuanta distributes itself;
 # this installs only the bridge to it.
