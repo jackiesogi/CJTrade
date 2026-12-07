@@ -45,6 +45,9 @@ use Sinopac's sandbox.
 - **Pull request description**: the template asks for a short summary, then
   `### Changes`, `### Notes` and `### Before merging`.
 - PRs are merged with a merge commit (no squash, no rebase).
+- [CodeRabbit](https://coderabbit.ai) reviews pull requests. While the repository has
+  fewer than 10 stars it does not start by itself: comment `@coderabbitai review`
+  on your PR. Its comments are suggestions; a maintainer makes the call.
 
 ## Reporting bugs and security issues
 
