@@ -104,7 +104,7 @@ class TestRefused:
         ("backtest", {"start_date": "14/04/2025"}, "--start-date='14/04/2025' must be YYYY-MM-DD"),
         ("demo", {"skip_data_preload": "maybe"}, "must be y or n"),
         ("demo", {"speed": "0"}, "--speed='0' must be > 0"),
-        ("demo", {"account_start": "/no/such/snapshot.json"}, "neither fresh, live nor an existing"),
+        ("demo", {"account_start": "/no/such/snapshot.json"}, "neither fresh, live, a session id"),
     ])
     def test_a_setting_that_cannot_apply_is_refused_with_why(self, backend, cli, says):
         assert any(says in p for p in problems(backend, cli)), problems(backend, cli)
@@ -160,3 +160,60 @@ class TestFromArgv:
     def test_a_conflict_on_the_command_line_raises(self):
         with pytest.raises(SettingsError, match="--start-date does not apply to --backend=paper"):
             from_argv(["--backend=paper", "--start-date=2025-04-14"], env={})
+
+
+class TestResumeBySessionId:
+    """--resume / --account-start accepting a saved session's id or a prefix."""
+
+    def _snapshot(self, states_dir, session_id, text="{}"):
+        states_dir.mkdir(parents=True, exist_ok=True)
+        (states_dir / f"{session_id}.json").write_text(text)
+
+    def test_a_short_prefix_resolves_to_its_snapshot_file(self, tmp_path, monkeypatch):
+        import cjtrade.pkgs.paths as paths
+        states_dir = tmp_path / "account_states"
+        self._snapshot(states_dir, "2320523ac76047a48d61978403c94e8c")
+        monkeypatch.setattr(paths, "account_states_dir", lambda: states_dir)
+        s = resolve("demo", cli={"account_start": "2320523"}, env={})
+        assert s.account_start == str(states_dir / "2320523ac76047a48d61978403c94e8c.json")
+
+    def test_resume_is_the_same_setting_as_account_start(self, tmp_path, monkeypatch):
+        import cjtrade.pkgs.paths as paths
+        states_dir = tmp_path / "account_states"
+        self._snapshot(states_dir, "aaaaaaaabbbbccccddddeeeeffff0000")
+        monkeypatch.setattr(paths, "account_states_dir", lambda: states_dir)
+        s = from_argv(["--backend=demo", "--resume=aaaaaaa"], env={})
+        assert s.account_start == str(states_dir / "aaaaaaaabbbbccccddddeeeeffff0000.json")
+        # --resume feeds the same "account_start" setting as --account-start,
+        # so the source is reported under that name either way.
+        assert s.source["account_start"] == "--account-start"
+
+    def test_resume_and_account_start_together_are_refused(self):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(
+                ["--backend=demo", "--resume=1234567", "--account-start=fresh"])
+
+    def test_an_unknown_prefix_names_list_session(self, tmp_path, monkeypatch):
+        import cjtrade.pkgs.paths as paths
+        monkeypatch.setattr(paths, "account_states_dir", lambda: tmp_path / "account_states")
+        got = problems("demo", {"account_start": "1234567"})
+        assert any("no session starts with" in p and "--list-session" in p for p in got)
+
+    def test_an_ambiguous_prefix_lists_every_match(self, tmp_path, monkeypatch):
+        import cjtrade.pkgs.paths as paths
+        states_dir = tmp_path / "account_states"
+        self._snapshot(states_dir, "1234567aaaaa0000000000000000000a")
+        self._snapshot(states_dir, "1234567bbbbb0000000000000000000b")
+        monkeypatch.setattr(paths, "account_states_dir", lambda: states_dir)
+        got = problems("demo", {"account_start": "1234567"})
+        assert any("matches 2 sessions" in p for p in got)
+
+    def test_a_short_prefix_is_not_confused_with_a_path(self, tmp_path):
+        # Under 7 hex digits: too short to be treated as a session id, and
+        # not an existing file either, so it is reported as neither.
+        got = problems("demo", {"account_start": "abc123"})
+        assert any("neither fresh, live, a session id" in p for p in got)
+
+    def test_fresh_and_live_still_work_unambiguously(self):
+        assert resolve("demo", cli={"account_start": "fresh"}, env={}).account_start == "fresh"
+        assert resolve("paper", cli={"account_start": "live"}, env={}).account_start == "live"
