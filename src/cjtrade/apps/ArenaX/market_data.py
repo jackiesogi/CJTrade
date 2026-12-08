@@ -257,9 +257,16 @@ class ArenaX_Market:
             return self._compute_raw_mock_time()
 
         baseline = self.paused_time or self._compute_raw_mock_time()
-        # Rebase timeline so no jump occurs and pause duration is ignored
+        # Rebase timeline so no jump occurs and pause duration is ignored.
+        # baseline already includes manual_time_offset (pause_time_progress()
+        # and _compute_raw_mock_time() both add it in), and the new start_date
+        # IS baseline -- so the offset is now folded into start_date. Leaving
+        # manual_time_offset non-zero would add it a second time on every
+        # later get_market_time(), jumping mock time forward by that amount
+        # the instant resume takes effect.
         self.start_date = baseline
         self.real_init_time = datetime.now()
+        self.manual_time_offset = timedelta(0)
         self.paused_time = None
         self.paused = False
         return baseline
