@@ -10,6 +10,30 @@ the [GitHub Releases page](https://github.com/jackiesogi/CJTrade/releases).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
+### Added
+- `bar.high`, `bar.low` and the per-bar histories `bar.highs` / `bar.lows` in
+  strategy files, so `ta.adx`, `ta.atr` and `ta.stoch` can be used.
+- `examples/`, `AGENTS.md` (replaces `CLAUDE.md`), `.editorconfig` and
+  `.python-version`.
+- `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and pull
+  request templates, and a CodeRabbit configuration for pull request reviews.
+
+### Changed
+- `sj.constant.*` is replaced by shioaji's top-level names (`sj.X`,
+  `sj.OrderStatus`) in the Sinopac adapter and its tests.
+- A `pytest_make_parametrize_id` hook keeps collection working on pytest 9.2
+  with shioaji's native enum types.
+
+### Removed
+- `poc/backtest.sh` and `cjshell_legacy.py`; use `uv run backtest --symbol
+  <ticker>` and `cjshell --broker=sinopac`.
+
+### Fixed
+- The `sinopac` extra now requires `shioaji>=1.5.7` (was `>=1.2.8`); older
+  versions do not have the top-level enum names.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
@@ -39,6 +63,7 @@ First release on PyPI. The trading engine (`cjtrade`) with risk controls, the
 ArenaX simulated broker, market data separate from the broker, FinHub,
 `insight`, `strategy-tool` and the documentation site.
 
-[Unreleased]: https://github.com/jackiesogi/CJTrade/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/jackiesogi/CJTrade/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/jackiesogi/CJTrade/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jackiesogi/CJTrade/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jackiesogi/CJTrade/releases/tag/v0.5.0
