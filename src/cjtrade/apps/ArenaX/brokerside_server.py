@@ -1084,8 +1084,11 @@ def _raise_keyboard_interrupt(signum, frame):
 
 def main():
     # The command line first, before anything is logged, read or created, so
-    # --help and a bad option answer at once and touch nothing.
+    # --help, --version and --list-session answer at once and touch nothing.
     args = build_parser().parse_args()
+    if args.list_session:
+        _print_session_list()
+        return
     setup_logging()
     # setup_logging() holds werkzeug at WARNING; the server shows its HTTP
     # access lines, minus werkzeug's own "IP - - [time]" prefix.
@@ -1119,6 +1122,48 @@ def main():
         log.info("shutting down")
         server.stop_http()
         server.stop_backend()
+        session_id = getattr(server.backend, "session_id", None)
+        if session_id:
+            print(f"use `uv run arenaxd --resume {session_id[:7]}` to resume this session")
+
+
+def _print_session_list() -> None:
+    """List every saved account snapshot: short id, saved time, fills, balance.
+
+    Reads straight off disk; starts nothing, needs no backend or settings, so
+    it works the same for every --backend and never fails on a settings error
+    unrelated to this. The "date" a session covers is not recorded -- only
+    when its snapshot was written -- so that is what is shown; a run's own
+    mock_current_time is gone once the process exits.
+    """
+    import json
+
+    files = sorted(paths.account_states_dir().glob("*.json"))
+    if not files:
+        print(f"no saved sessions in {paths.account_states_dir()}")
+        return
+
+    sessions = []
+    for path in files:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError) as exc:
+            print(f"{path.stem[:7]}  (unreadable: {exc})")
+            continue
+        meta = data.get("_meta", {})
+        sessions.append((
+            path.stem[:7],
+            meta.get("created_at", "?")[:19],
+            len(data.get("fill_history", [])),
+            data.get("balance"),
+        ))
+    if not sessions:
+        return
+    print(f"{'session':9}{'saved':21}{'fills':7}balance")
+    for short_id, created_at, n_fills, balance in sessions:
+        bal = f"{balance:,.2f}" if isinstance(balance, (int, float)) else "?"
+        print(f"{short_id:9}{created_at:21}{n_fills:<7}{bal}")
+
 
 if __name__ == "__main__":
     main()

@@ -112,13 +112,39 @@ def _data(text: str) -> str:
     return ",".join(str(e) for e in parse(text))
 
 
+def _is_hex_id(text: str) -> bool:
+    """True for a uuid4 hex string or a prefix of one, 7 chars or longer.
+
+    7 is git's own default short-hash length, chosen for the same reason: short
+    enough to read and type, long enough that a collision among a handful of
+    sessions on one machine is not worth guarding against.
+    """
+    return 7 <= len(text) <= 32 and all(c in "0123456789abcdef" for c in text.lower())
+
+
+def _resolve_session_id(prefix: str) -> Path:
+    """The one snapshot file in account_states_dir() whose name starts with `prefix`."""
+    from cjtrade.pkgs import paths
+    low = prefix.strip().lower()
+    matches = sorted(paths.account_states_dir().glob(f"{low}*.json"))
+    if not matches:
+        raise ValueError(f"no session starts with {prefix!r}; see --list-session")
+    if len(matches) > 1:
+        ids = ", ".join(m.stem[:12] for m in matches)
+        raise ValueError(f"{prefix!r} matches {len(matches)} sessions ({ids}); use more digits")
+    return matches[0]
+
+
 def _account_start(text: str) -> str:
     low = text.strip().lower()
     if low in ("fresh", "live"):
         return low
+    if _is_hex_id(low) and "/" not in text and "\\" not in text:
+        return str(_resolve_session_id(low))
     path = Path(os.path.expanduser(text.strip())).resolve()
     if not path.is_file():
-        raise ValueError(f"is neither fresh, live nor an existing snapshot file ({path})")
+        raise ValueError(
+            f"is neither fresh, live, a session id nor an existing snapshot file ({path})")
     return str(path)
 
 
@@ -343,9 +369,20 @@ def build_parser():
                              "period. paper: live Sinopac quotes, simulated orders. real: "
                              "orders to Sinopac. Default: demo.")
     for s in SETTINGS:
+        if s.name == "account_start":
+            group = parser.add_mutually_exclusive_group()
+            group.add_argument(s.option, dest="account_start", metavar=s.metavar,
+                               default=None, help=f"{s.help} ({s.env})")
+            group.add_argument("--resume", dest="account_start", metavar="SESSION_ID",
+                               help="Same as --account-start, given a saved session's id "
+                                   "or its first 7+ hex digits (see --list-session).")
+            continue
         only = "" if tuple(s.backends) == BACKENDS else f" [{', '.join(s.backends)}]"
         parser.add_argument(s.option, dest=s.name, metavar=s.metavar, default=None,
                             help=f"{s.help} ({s.env}){only}")
+    parser.add_argument("--list-session", action="store_true",
+                        help="List saved account snapshots (short id, saved time, "
+                             "fills, balance) and exit. Starts no server.")
     return parser
 
 
