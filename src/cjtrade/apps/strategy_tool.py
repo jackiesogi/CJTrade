@@ -42,9 +42,12 @@ def _read_source(path: str | None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     setup_logging()
+    import cjtrade
     parser = argparse.ArgumentParser(
         prog="strategy-tool",
         description="Validate, describe and scaffold CJTrade strategies.")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_template = sub.add_parser(

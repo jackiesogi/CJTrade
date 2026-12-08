@@ -107,9 +107,12 @@ def preload(data: str, symbols: List[str], start: str, end: str,
 
 def main(argv: Optional[List[str]] = None) -> int:
     setup_logging()
+    import cjtrade
     parser = argparse.ArgumentParser(
         prog="preload-prices",
         description="Download bars into a price cache file for offline ArenaX runs.")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     parser.add_argument("--data", default="cache,finmind,yfinance",
                         help="Read the window through this, as arenaxd would; its caches "
                              "(cache, cache:PATH) keep what is read, and a missing file is "

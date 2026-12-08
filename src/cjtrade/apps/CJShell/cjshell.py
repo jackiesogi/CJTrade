@@ -966,7 +966,11 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     sys.stderr.reconfigure(line_buffering=True)
 
+    import cjtrade
+
     parser = argparse.ArgumentParser()
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     parser.add_argument("-B", "--broker", type=str, required=True)
     args, shell_argv = parser.parse_known_args()
 

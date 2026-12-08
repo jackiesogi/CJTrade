@@ -2080,10 +2080,13 @@ def build_parser(schema: Path = FORM_SCHEMA) -> argparse.ArgumentParser:
     given, so this is the only place the command line is read.
     """
     from cjtrade.pkgs.ui.schema import FormSchema
+    import cjtrade
     parser = argparse.ArgumentParser(
         prog="cjtrade", allow_abbrev=False,
         description="Run the bots in BOT_ROSTER (or --roster) against an ArenaX server, "
                     "bar by bar. Every option left out is asked for interactively.")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     for f in FormSchema.load(schema).fields:
         if not f.cli_arg:
             continue
