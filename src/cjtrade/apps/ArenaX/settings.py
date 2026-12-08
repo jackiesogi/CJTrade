@@ -338,6 +338,8 @@ def build_parser():
                     "AX_ variable taking the same text; first hit wins: option, "
                     "environment, configs/<backend>.cjsys, built-in default.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
+    from cjtrade import __version__
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--backend", choices=BACKENDS, default="demo",
                         help="demo: a recent day from yfinance, no account. backtest: any "
                              "period. paper: live Sinopac quotes, simulated orders. real: "

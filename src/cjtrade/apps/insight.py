@@ -1519,11 +1519,14 @@ def resolve(target: Optional[str]) -> Path:
 def main(argv: Optional[List[str]] = None) -> int:
     setup_logging()
     out = get_console("insight")
+    import cjtrade
     parser = argparse.ArgumentParser(
         prog="insight",
         description="Distil a finished run into a report an expert can "
                     "diagnose: what the strategy did, what the market was "
                     "doing, and what stands out.")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     parser.add_argument("run", nargs="?", default=None,
                         help="session id, a unique prefix of one, or a path to "
                              "an engine_*.pkl. Omit for the most recent run.")

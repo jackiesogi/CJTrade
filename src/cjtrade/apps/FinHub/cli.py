@@ -8,8 +8,11 @@ import argparse
 
 
 def build_parser() -> argparse.ArgumentParser:
+    import cjtrade
     parser = argparse.ArgumentParser(prog="finhub",
                                      description="Serve the FinHub web UI on 127.0.0.1.")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     parser.add_argument("--port", type=int, default=8000, help="Port on 127.0.0.1 (default 8000).")
     parser.add_argument("--reload", action="store_true",
                         help="Restart when the code changes (development).")

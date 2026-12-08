@@ -377,7 +377,11 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     sys.stderr.reconfigure(line_buffering=True)
 
+    import cjtrade
+
     parser = argparse.ArgumentParser(prog="aresh")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {cjtrade.__version__}")
     parser.add_argument("--host", default=os.environ.get("ARENAX_HOST", "localhost"),
                         help="ArenaX server host (default: $ARENAX_HOST or localhost)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("ARENAX_PORT", 8801)),

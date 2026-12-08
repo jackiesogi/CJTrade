@@ -427,7 +427,10 @@ def main():
     import argparse
     setup_logging(logging.INFO)
 
+    import cjtrade
     ap = argparse.ArgumentParser(description="CJTrade one-shot backtest")
+    ap.add_argument("--version", action="version",
+                    version=f"%(prog)s {cjtrade.__version__}")
     ap.add_argument("--symbol",       required=True, help="Ticker(s), e.g. 2330 or 2330,0050")
     ap.add_argument("--start",        default=None, help="Optional: Start date YYYY-MM-DD (default: random)")
     ap.add_argument("--duration",     type=int, default=365, help="Duration in days (default: 365)")
