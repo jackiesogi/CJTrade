@@ -27,8 +27,8 @@ the [GitHub Releases page](https://github.com/jackiesogi/CJTrade/releases).
   with shioaji's native enum types.
 
 ### Removed
-- `poc/backtest.sh` and `cjshell_legacy.py`; use `uv run backtest` and
-  `cjshell --broker=sinopac`.
+- `poc/backtest.sh` and `cjshell_legacy.py`; use `uv run backtest --symbol
+  <ticker>` and `cjshell --broker=sinopac`.
 
 ### Fixed
 - The `sinopac` extra now requires `shioaji>=1.5.7` (was `>=1.2.8`); older
