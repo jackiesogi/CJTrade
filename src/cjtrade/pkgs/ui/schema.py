@@ -27,6 +27,7 @@ Type-specific options live in a ``[field.config]`` sub-table:
 """
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from dataclasses import dataclass
@@ -169,16 +170,23 @@ class FormField:
             return str(raw)
         if self.type == "number":
             raw = str(raw).strip()
-            # float() parses everything a number field should accept --
-            # "1000000", "1e+06", "1_000_000", "2.5" -- so try that first and
-            # only then decide whether the result is whole. Checking the text
-            # itself for a "." rejected "1e+06" as if it had none: that string
-            # has no decimal point, so it went to int("1e+06"), which is not
-            # valid Python and raised. The value, not its spelling, decides
-            # the type.
+            # int() first, for an integer text exact float() would round --
+            # float has only 53 bits of mantissa, so float("9007199254740993")
+            # silently rounds to ...992. Only when the text is not a plain
+            # integer (it has a ".", an exponent, or a sign float() alone
+            # understands) does this fall through to float(): that is also
+            # what makes "1e+06" parse, where checking the text itself for a
+            # "." read it as meant for int() -- which raises on it -- instead
+            # of float(), which has always parsed it correctly.
+            try:
+                return int(raw)
+            except ValueError:
+                pass
             try:
                 value = float(raw)
             except ValueError:
+                raise ValueError(f"'{raw}' is not a valid number for field '{self.name}'")
+            if not math.isfinite(value):
                 raise ValueError(f"'{raw}' is not a valid number for field '{self.name}'")
             return int(value) if value.is_integer() else value
         return str(raw)
