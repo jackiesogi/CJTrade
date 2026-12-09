@@ -275,6 +275,15 @@ class TestCommandLine:
     def test_a_blank_start_date_is_allowed_as_finhub_passes_it(self):
         assert self.parse("--start-date=").start_date == ""
 
+    def test_a_fund_in_scientific_notation_is_allowed_as_finhub_passes_it(self):
+        """FinHub builds --fund with Python's :g format, which switches a
+        whole number to scientific notation once it reaches 1e+06. A fund
+        this large must still parse, not be refused as a bad number.
+        """
+        args = self.parse("--fund=1e+06")
+        assert args.fund == 1_000_000
+        assert isinstance(args.fund, int)
+
     @pytest.mark.parametrize("argv, says", [
         (["--mode=backtest"], "unrecognized arguments: --mode=backtest"),
         (["--backend=real"], "must be one of backtest, paper, demo"),

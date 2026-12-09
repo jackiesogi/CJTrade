@@ -7,6 +7,7 @@ only one: the form is told what was given and asks for the rest.
 import pytest
 from cjtrade.pkgs.ui.base_renderer import FormRenderer
 from cjtrade.pkgs.ui.engine import FormEngine
+from cjtrade.pkgs.ui.schema import FormField
 from cjtrade.pkgs.ui.schema import FormSchema
 
 TOML = """
@@ -123,6 +124,45 @@ class TestFromText:
                           ("", "not a valid number")):
             with pytest.raises(ValueError, match=says):
                 field("days").from_text(bad)
+
+    def test_a_number_still_becomes_an_int_when_written_in_scientific_notation(self, field):
+        """f"{1_000_000:g}" is "1e+06": Python's own %g formatting, used to
+        build another program's command line (FinHub building cjtrade's), can
+        hand a whole number back in this spelling. "1e+06" has no ".", so
+        checking the text for one read it as meant for int() -- which raises
+        on it -- instead of float(), which parses it correctly. The value
+        decides the type now, not how the caller chose to spell it.
+        """
+        assert field("days").from_text("3e+02") == 300
+        assert isinstance(field("days").from_text("3e+02"), int)
+        assert field("days").from_text("3.5e+02") == 350
+        assert isinstance(field("days").from_text("3.5e+02"), int)
+
+    def test_a_number_with_a_fractional_part_in_scientific_notation_stays_a_float(self, field):
+        assert field("days").from_text("3.005e+02") == pytest.approx(300.5)
+        assert isinstance(field("days").from_text("3.005e+02"), float)
+
+    def test_a_plain_integer_keeps_its_exact_value_above_floats_53_bits(self):
+        """float() alone rounds "9007199254740993" to ...992: int() first,
+        falling back to float() only when the text is not a plain integer, is
+        what keeps an exact value exact while still accepting "1e+06".
+        """
+        number = FormField(name="n", label="N", type="number")
+        assert number.coerce("9007199254740993") == 9_007_199_254_740_993
+        assert number.coerce("1000000") == 1_000_000
+        assert isinstance(number.coerce("1000000"), int)
+
+    @pytest.mark.parametrize("text", ["nan", "NaN", "inf", "-inf", "Infinity"])
+    def test_nan_and_infinity_are_refused_not_accepted(self, text):
+        """float() alone accepts these, and both defeat the range checks in
+        from_text(): NaN compares False against every bound, and a field with
+        only a minimum (like "days") never rejects +inf on its own.
+        """
+        number = FormField(name="n", label="N", type="number", config={"min": 1})
+        with pytest.raises(ValueError, match="not a valid number"):
+            number.coerce(text)
+        with pytest.raises(ValueError, match="not a valid number"):
+            number.from_text(text)
 
     def test_a_select_returns_the_option_as_the_form_lists_it(self, field):
         assert field("mode").from_text("b") == "b"
