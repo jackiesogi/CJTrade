@@ -130,7 +130,7 @@ def _from_sinopac_kbar(sj_kbar, symbol: str = "") -> List[Kbar]:
 
 
 # sj_order + sj_contract = cj_order
-def _from_sinopac_order(sj_order: sj.Order, sj_contract: sj.contracts.Contract) -> Order:
+def _from_sinopac_order(sj_order: sj.StockOrder, sj_contract: sj.Contract) -> Order:
     try:
         action = next(key for key, value in ACTION_MAP.items() if value == sj_order.action)
         price_type = next(key for key, value in PRICE_TYPE_MAP.items() if value == sj_order.price_type)
@@ -284,7 +284,13 @@ def _from_sinopac_result(sj_result) -> OrderResult:
 
 # Convert CJTrade Order to Shioaji Order
 # cj_order - cj_product = sj_order (sj_order only contains the actions)
-def _to_sinopac_order(api, cj_order: Order) -> sj.Order:
+#
+# StockOrder, not the generic Order: shioaji 1.8 deprecates Order() in favour
+# of StockOrder() / FuturesOrder(). CJTrade only trades stocks, and for the six
+# fields passed here the two build identical objects (same values, same
+# derived time_in_force); StockOrder only drops Order's futures-only `octype`,
+# which was never passed.
+def _to_sinopac_order(api, cj_order: Order) -> sj.StockOrder:
     try:
         action = ACTION_MAP[cj_order.action]
         price_type = PRICE_TYPE_MAP[cj_order.price_type]
@@ -293,7 +299,7 @@ def _to_sinopac_order(api, cj_order: Order) -> sj.Order:
     except KeyError as e:
         raise ValueError(f"Unsupported order field: {e.args[0]}") from e
 
-    return sj.Order(
+    return sj.StockOrder(
         price=cj_order.price,
         quantity=cj_order.quantity,
         action=action,
@@ -304,7 +310,7 @@ def _to_sinopac_order(api, cj_order: Order) -> sj.Order:
 
 
 # sj.contracts.Contracts.Stocks["2330"]
-def _to_sinopac_product(api, cj_product: Product) -> sj.contracts.Contract:
+def _to_sinopac_product(api, cj_product: Product) -> sj.Contract:
     """Convert CJTrade Product to Shioaji Contract"""
     try:
         # Get contracts from the API instance

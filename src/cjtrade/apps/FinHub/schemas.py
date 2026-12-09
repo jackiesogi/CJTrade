@@ -29,8 +29,7 @@ class UserSchema(BaseModel):
     username: str
     email: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class Token(BaseModel):
@@ -83,8 +82,7 @@ class RunSchema(BaseModel):
     win_rate: Optional[float] = None
     halt_reason: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ── Manual trading ────────────────────────────────────────────────────────────
@@ -123,8 +121,7 @@ class ManualOrderSchema(BaseModel):
     message: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ── Audit ─────────────────────────────────────────────────────────────────────
@@ -136,8 +133,7 @@ class AuditLogSchema(BaseModel):
     details: str
     timestamp: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ── Strategies ────────────────────────────────────────────────────────────────

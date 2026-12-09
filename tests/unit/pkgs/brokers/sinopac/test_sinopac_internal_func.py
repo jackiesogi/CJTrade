@@ -1,6 +1,6 @@
 """Unit tests for the CJTrade <-> shioaji conversions in sinopac/_internal_func.py.
 
-Only shioaji's constant enums and its plain `sj.Order` model are used; both
+Only shioaji's constant enums and its plain `sj.StockOrder` model are used; both
 build without a session. Contracts, trades and quotes are SimpleNamespace
 fakes carrying just the attributes the converters read.
 """
@@ -76,7 +76,7 @@ def bar(ts, o=10.0, h=11.0, l=9.0, c=10.5, v=100, symbol="2330"):
 
 
 class TestToSinopacOrder:
-    """CJ Order -> sj.Order carries side, price type, time in force and lot."""
+    """CJ Order -> sj.StockOrder carries side, price type, time in force and lot."""
 
     @pytest.mark.parametrize("cj_action, sj_action", [
         (OrderAction.BUY, sj.Action.Buy),
@@ -112,6 +112,10 @@ class TestToSinopacOrder:
         assert sj_order.price == 31.65
         assert sj_order.quantity == 7
 
+    def test_the_order_is_a_stock_order_not_the_deprecated_generic_one(self):
+        # shioaji 1.8 deprecates sj.Order() for StockOrder() / FuturesOrder().
+        assert type(_to_sinopac_order(None, make_order())) is sj.StockOrder
+
     def test_a_gtc_order_is_rejected_as_an_unsupported_field(self):
         with pytest.raises(ValueError, match="Unsupported order field"):
             _to_sinopac_order(None, make_order(order_type=OrderType.GTC))
@@ -122,7 +126,7 @@ class TestToSinopacOrder:
 
 
 class TestFromSinopacOrder:
-    """sj.Order + contract -> CJ Order is the inverse of _to_sinopac_order."""
+    """sj.StockOrder + contract -> CJ Order is the inverse of _to_sinopac_order."""
 
     @pytest.mark.parametrize("action", [OrderAction.BUY, OrderAction.SELL])
     @pytest.mark.parametrize("price_type", [PriceType.LMT, PriceType.MKT])
