@@ -124,6 +124,23 @@ class TestFromText:
             with pytest.raises(ValueError, match=says):
                 field("days").from_text(bad)
 
+    def test_a_number_still_becomes_an_int_when_written_in_scientific_notation(self, field):
+        """f"{1_000_000:g}" is "1e+06": Python's own %g formatting, used to
+        build another program's command line (FinHub building cjtrade's), can
+        hand a whole number back in this spelling. "1e+06" has no ".", so
+        checking the text for one read it as meant for int() -- which raises
+        on it -- instead of float(), which parses it correctly. The value
+        decides the type now, not how the caller chose to spell it.
+        """
+        assert field("days").from_text("3e+02") == 300
+        assert isinstance(field("days").from_text("3e+02"), int)
+        assert field("days").from_text("3.5e+02") == 350
+        assert isinstance(field("days").from_text("3.5e+02"), int)
+
+    def test_a_number_with_a_fractional_part_in_scientific_notation_stays_a_float(self, field):
+        assert field("days").from_text("3.005e+02") == pytest.approx(300.5)
+        assert isinstance(field("days").from_text("3.005e+02"), float)
+
     def test_a_select_returns_the_option_as_the_form_lists_it(self, field):
         assert field("mode").from_text("b") == "b"
         assert field("speed").from_text("60") == 60.0

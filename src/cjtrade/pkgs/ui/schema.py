@@ -169,10 +169,18 @@ class FormField:
             return str(raw)
         if self.type == "number":
             raw = str(raw).strip()
+            # float() parses everything a number field should accept --
+            # "1000000", "1e+06", "1_000_000", "2.5" -- so try that first and
+            # only then decide whether the result is whole. Checking the text
+            # itself for a "." rejected "1e+06" as if it had none: that string
+            # has no decimal point, so it went to int("1e+06"), which is not
+            # valid Python and raised. The value, not its spelling, decides
+            # the type.
             try:
-                return int(raw) if "." not in raw else float(raw)
+                value = float(raw)
             except ValueError:
                 raise ValueError(f"'{raw}' is not a valid number for field '{self.name}'")
+            return int(value) if value.is_integer() else value
         return str(raw)
 
     def from_text(self, raw: str) -> Any:
