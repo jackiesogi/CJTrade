@@ -10,11 +10,27 @@ the [GitHub Releases page](https://github.com/jackiesogi/CJTrade/releases).
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-07
+## [0.7.1] - 2026-12-09
+
+### Fixed
+- Starting a FinHub run with a fund of 1,000,000 or more failed with
+  `--fund: '1e+06' is not a valid number`. Number fields now accept
+  scientific notation, keep large integers exact, and reject `nan` and `inf`.
+
+### Changed
+- The Sinopac adapter builds `sj.StockOrder` instead of the deprecated
+  `sj.Order`, checked against a real order that was placed and cancelled.
+  51 fewer warnings in the unit tests.
+
+## [0.7.0] - 2026-12-08
 
 ### Added
 - `bar.high`, `bar.low` and the per-bar histories `bar.highs` / `bar.lows` in
   strategy files, so `ta.adx`, `ta.atr` and `ta.stoch` can be used.
+- `arenaxd --resume SESSION_ID` resumes a saved snapshot by its id or a 7+
+  digit prefix, and `--list-session` lists saved snapshots. A clean shutdown
+  prints the `--resume` command to continue the session.
+- `--version` on every console script.
 - `examples/`, `AGENTS.md` (replaces `CLAUDE.md`), `.editorconfig` and
   `.python-version`.
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and pull
@@ -33,6 +49,8 @@ the [GitHub Releases page](https://github.com/jackiesogi/CJTrade/releases).
 ### Fixed
 - The `sinopac` extra now requires `shioaji>=1.5.7` (was `>=1.2.8`); older
   versions do not have the top-level enum names.
+- `arenaxd`'s clock jumped forward after `resume` whenever a non-trading-hours
+  skip had run before the pause.
 
 ## [0.6.0] - 2026-12-03
 
@@ -63,7 +81,8 @@ First release on PyPI. The trading engine (`cjtrade`) with risk controls, the
 ArenaX simulated broker, market data separate from the broker, FinHub,
 `insight`, `strategy-tool` and the documentation site.
 
-[Unreleased]: https://github.com/jackiesogi/CJTrade/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/jackiesogi/CJTrade/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/jackiesogi/CJTrade/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/jackiesogi/CJTrade/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jackiesogi/CJTrade/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jackiesogi/CJTrade/releases/tag/v0.5.0
