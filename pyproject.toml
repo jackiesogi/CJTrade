@@ -1,6 +1,6 @@
 [project]
 name = "cjtrade"
-version = "0.7.0"
+version = "0.7.1"
 description = "Taiwan stock trading framework: brokers, market data, a simulated exchange and backtesting"
 readme = "README.md"
 license = "MIT"
