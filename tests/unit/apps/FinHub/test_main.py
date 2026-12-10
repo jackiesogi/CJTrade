@@ -142,39 +142,78 @@ def logged(monkeypatch):
     return rec
 
 
-def test_polling_with_nothing_running_logs_once_not_every_poll(client, authed,
-                                                              monkeypatch, logged):
-    """The pages poll every 2 s. Between runs neither upstream is there, which
-    is normal, so it is said once at INFO rather than warned about each poll."""
-    async def boom(*a, **k):
-        raise EngineUnavailable("connection refused")
-
-    async def broker_boom(*a, **k):
-        raise BrokerError("broker unreachable at http://127.0.0.1:8802")
-    monkeypatch.setattr(main.engine_client, "status", boom)
-    monkeypatch.setattr(main.broker_client, "health", broker_boom)
-    for _ in range(5):
-        client.get("/api/v1/engine/status", headers=authed)
-        client.get("/api/v1/broker/health", headers=authed)
-    assert logged.levels().count("info") == 2
-    assert "warning" not in logged.levels()
-    assert logged.levels().count("debug") == 8
+async def _engine_down(*a, **k):
+    raise EngineUnavailable("connection refused")
 
 
-def test_an_upstream_that_should_be_up_is_warned_about_once():
-    r = main._Reachability("engine status API")
-    rec = _LogRecorder()
-    real, main.log = main.log, rec
-    try:
-        r.down(RuntimeError("refused"), expected=False)   # idle: info
-        r.down(RuntimeError("refused"), expected=True)    # a run started: warn
-        r.down(RuntimeError("refused"), expected=True)    # still down: debug
-        r.up()                                            # back: info
-        r.up()                                            # stays up: nothing
-    finally:
-        main.log = real
-    assert rec.levels() == ["info", "warning", "debug", "info"]
-    assert rec.records[-1][1] == "engine status API reachable again"
+async def _broker_down(*a, **k):
+    raise BrokerError("broker unreachable at http://127.0.0.1:8802")
+
+
+class TestPollingLogs:
+    """The routes the pages poll every 2 s."""
+
+    def test_polling_with_nothing_running_logs_once_not_every_poll(
+            self, client, authed, monkeypatch, logged):
+        """Between runs neither upstream is there, which is normal, so it is
+        said once at INFO rather than warned about each poll."""
+        monkeypatch.setattr(main.engine_client, "status", _engine_down)
+        monkeypatch.setattr(main.broker_client, "health", _broker_down)
+        for _ in range(5):
+            client.get("/api/v1/engine/status", headers=authed)
+            client.get("/api/v1/broker/health", headers=authed)
+        assert logged.levels().count("info") == 2
+        assert "warning" not in logged.levels()
+        assert logged.levels().count("debug") == 8
+
+    @pytest.mark.parametrize("route,method", [
+        ("/api/v1/engine/bots", "bots"),
+        ("/api/v1/bots", "bots"),
+        ("/api/v1/engine/bots/Bot_A/history", "bot_history"),
+        ("/api/v1/engine/equity", "equity"),
+        ("/api/v1/engine/roundtrips", "roundtrips"),
+    ])
+    def test_any_successful_engine_read_ends_the_outage(
+            self, client, authed, monkeypatch, logged, route, method):
+        """Not only /engine/status: a consumer polling one of these alone must
+        see the recovery, so the next outage is logged as one."""
+        async def ok(*a, **k):
+            return {}
+        monkeypatch.setattr(main.engine_client, method, _engine_down)
+        client.get(route, headers=authed)
+        monkeypatch.setattr(main.engine_client, method, ok)
+        client.get(route, headers=authed)
+        assert logged.records[-1] == ("info", "engine status API reachable again")
+
+
+class TestReachability:
+    @pytest.fixture
+    def reach(self, logged):
+        return main._Reachability("engine status API"), logged
+
+    def test_an_upstream_a_run_needs_is_warned_about_once(self, reach):
+        r, logged = reach
+        r.down(RuntimeError("refused"), run=None)    # idle: info
+        r.down(RuntimeError("refused"), run=7)       # run 7 started: warn
+        r.down(RuntimeError("refused"), run=7)       # still down: debug
+        r.up()                                       # back: info
+        r.up()                                       # stays up: nothing
+        assert logged.levels() == ["info", "warning", "debug", "info"]
+        assert logged.records[-1][1] == "engine status API reachable again"
+
+    def test_each_run_gets_its_own_warning(self, reach):
+        """Run 7 never reached its engine. That must not silence run 8's."""
+        r, logged = reach
+        r.down(RuntimeError("refused"), run=7)
+        r.down(RuntimeError("refused"), run=8)
+        assert logged.levels() == ["warning", "warning"]
+
+    def test_an_outage_after_a_recovery_is_warned_about_again(self, reach):
+        r, logged = reach
+        r.down(RuntimeError("refused"), run=7)
+        r.up()
+        r.down(RuntimeError("refused"), run=7)
+        assert logged.levels() == ["warning", "info", "warning"]
 
 
 def test_engine_status_is_passed_through_untouched(client, authed, monkeypatch):
