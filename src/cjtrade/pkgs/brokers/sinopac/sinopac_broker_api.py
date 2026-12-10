@@ -587,25 +587,40 @@ class SinopacBrokerAPI(BrokerAPIBase):
             sinopac_product = _to_sinopac_product(self.api, order.product)
             sinopac_order = _to_sinopac_order(self.api, order)
             sinopac_trade = self.api.place_order(sinopac_product, sinopac_order)
-
-            # Store mapping using shioaji order id, not cj order id
-            sj_order_id = sinopac_trade.order.id
-            cj_sj_order_map[order.id] = sinopac_trade
-            insert_new_ordermap_item_to_db(conn=self.db, cj_order_id=order.id, bkr_order_id=sj_order_id, broker='sinopac')  # Store mapping in DB
-
-            order_result = _from_sinopac_result(sinopac_trade)
-            order_result.linked_order = order.id
-
-            # Maintain local records
-            insert_new_order_to_db(conn=self.db, username=self.username, order=order)
-            return order_result
-
+            sj_order_id = getattr(getattr(sinopac_trade, "order", None), "id", None)
+            if not sj_order_id:
+                raise ValueError("Sinopac returned no order id")
         except Exception as e:
             return OrderResult(
                 status=OrderStatus.REJECTED,
                 message=f"Order failed: {e}",
                 metadata={},
                 linked_order=""
+            )
+
+        # From here on Sinopac holds the order. A failure in the bookkeeping
+        # below is not a refusal: reporting it as REJECTED invites placing the
+        # same order again, a second live order. So it comes back UNKNOWN,
+        # with Sinopac's id to look it up. The in-memory map goes first, as it
+        # cannot fail and is what cancel_order() finds the trade by.
+        cj_sj_order_map[order.id] = sinopac_trade
+        try:
+            insert_new_ordermap_item_to_db(conn=self.db, cj_order_id=order.id, bkr_order_id=sj_order_id, broker='sinopac')  # Store mapping in DB
+            order_result = _from_sinopac_result(sinopac_trade)
+            order_result.linked_order = order.id
+            # Maintain local records
+            insert_new_order_to_db(conn=self.db, username=self.username, order=order)
+            return order_result
+        except Exception as e:
+            log.error("order %s accepted by Sinopac as %s, but recording it failed: %s",
+                      order.id, sj_order_id, e)
+            return OrderResult(
+                status=OrderStatus.UNKNOWN,
+                message=(f"Sinopac accepted the order (id {sj_order_id}) but recording "
+                         f"it failed: {e}. Check the order in Sinopac before placing "
+                         f"it again."),
+                metadata={"broker": "sinopac", "sinopac_order_id": str(sj_order_id)},
+                linked_order=order.id
             )
 
     # Replaces the old commit_order(): sinopac has no staging area, so place_order()
