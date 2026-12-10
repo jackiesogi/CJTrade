@@ -122,6 +122,61 @@ def test_engine_absent_is_a_200_not_a_502(client, authed, monkeypatch):
     assert res.json()["available"] is False
 
 
+class _LogRecorder:
+    def __init__(self):
+        self.records = []
+
+    def __getattr__(self, level):
+        return lambda msg, *args: self.records.append((level, msg % args))
+
+    def levels(self):
+        return [level for level, _ in self.records]
+
+
+@pytest.fixture
+def logged(monkeypatch):
+    rec = _LogRecorder()
+    monkeypatch.setattr(main, "log", rec)
+    monkeypatch.setattr(main, "_engine_reach", main._Reachability("engine status API"))
+    monkeypatch.setattr(main, "_broker_reach", main._Reachability("broker"))
+    return rec
+
+
+def test_polling_with_nothing_running_logs_once_not_every_poll(client, authed,
+                                                              monkeypatch, logged):
+    """The pages poll every 2 s. Between runs neither upstream is there, which
+    is normal, so it is said once at INFO rather than warned about each poll."""
+    async def boom(*a, **k):
+        raise EngineUnavailable("connection refused")
+
+    async def broker_boom(*a, **k):
+        raise BrokerError("broker unreachable at http://127.0.0.1:8802")
+    monkeypatch.setattr(main.engine_client, "status", boom)
+    monkeypatch.setattr(main.broker_client, "health", broker_boom)
+    for _ in range(5):
+        client.get("/api/v1/engine/status", headers=authed)
+        client.get("/api/v1/broker/health", headers=authed)
+    assert logged.levels().count("info") == 2
+    assert "warning" not in logged.levels()
+    assert logged.levels().count("debug") == 8
+
+
+def test_an_upstream_that_should_be_up_is_warned_about_once():
+    r = main._Reachability("engine status API")
+    rec = _LogRecorder()
+    real, main.log = main.log, rec
+    try:
+        r.down(RuntimeError("refused"), expected=False)   # idle: info
+        r.down(RuntimeError("refused"), expected=True)    # a run started: warn
+        r.down(RuntimeError("refused"), expected=True)    # still down: debug
+        r.up()                                            # back: info
+        r.up()                                            # stays up: nothing
+    finally:
+        main.log = real
+    assert rec.levels() == ["info", "warning", "debug", "info"]
+    assert rec.records[-1][1] == "engine status API reachable again"
+
+
 def test_engine_status_is_passed_through_untouched(client, authed, monkeypatch):
     """Not re-modelled on purpose: a Pydantic mirror would drop any monitor
     field the strategy added until this file was edited too."""

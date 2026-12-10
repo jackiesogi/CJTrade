@@ -398,8 +398,52 @@ BROKER_DOWN = "the broker is not reachable; see FinHub's log for why"
 TOOL_DOWN = "strategy-tool is not available; see FinHub's log for why"
 
 
+class _Reachability:
+    """Log an upstream going away and coming back, not every failed poll.
+
+    The pages poll every 2 s, and between runs the engine, and often the
+    broker, is simply not there. Logging each failure printed warnings every
+    2 s with nothing wrong. Now the first failure of an outage is logged, at
+    WARNING if the upstream should be up (FinHub's own run has it alive) and
+    INFO if not, plus one WARNING if it should have come up since; repeats go
+    to DEBUG, and the recovery is logged once.
+    """
+
+    def __init__(self, name: str):
+        self.name = name
+        self._down = False
+        self._warned = False
+
+    def down(self, exc: Exception, expected: bool) -> None:
+        if not self._down:
+            self._down, self._warned = True, expected
+            (log.warning if expected else log.info)("%s not reachable: %s", self.name, exc)
+        elif expected and not self._warned:
+            self._warned = True
+            log.warning("%s still not reachable: %s", self.name, exc)
+        else:
+            log.debug("%s not reachable: %s", self.name, exc)
+
+    def up(self) -> None:
+        if self._down:
+            self._down = self._warned = False
+            log.info("%s reachable again", self.name)
+
+
+_engine_reach = _Reachability("engine status API")
+_broker_reach = _Reachability("broker")
+
+
+def _engine_down(exc: Exception) -> None:
+    _engine_reach.down(exc, expected=supervisor.engine_alive)
+
+
+def _broker_down(exc: Exception) -> None:
+    _broker_reach.down(exc, expected=supervisor.broker_alive)
+
+
 def _engine_absent(exc: Exception) -> dict:
-    log.warning("engine status API: %s", exc)
+    _engine_down(exc)
     return _absent(ENGINE_DOWN)
 
 
@@ -418,6 +462,7 @@ async def engine_status(current_user: models.User = Depends(get_current_user)):
         status = await engine_client.status()
     except EngineUnavailable as exc:
         return _engine_absent(exc)
+    _engine_reach.up()
     return {"available": True, "status": status,
             "supervisor": supervisor.describe()}
 
@@ -452,7 +497,7 @@ async def bots_overview(db: Session = Depends(get_db),
         live = await engine_client.bots() or {}
     except EngineUnavailable as exc:
         engine_available = False
-        log.warning("engine status API: %s", exc)
+        _engine_down(exc)
         engine_reason = ENGINE_DOWN
 
     # bot_id -> the most recent slot that used it, across this user's runs.
@@ -571,10 +616,12 @@ def _broker_call(coro):
 @app.get("/api/v1/broker/health", tags=["Broker"])
 async def broker_health(current_user: models.User = Depends(get_current_user)):
     try:
-        return {"available": True, **(await broker_client.health())}
+        health = await broker_client.health()
     except BrokerError as exc:
-        log.warning("broker: %s", exc)
+        _broker_down(exc)
         return _absent(BROKER_DOWN)
+    _broker_reach.up()
+    return {"available": True, **health}
 
 
 @app.get("/api/v1/broker/account", tags=["Broker"])
