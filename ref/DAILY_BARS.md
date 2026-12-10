@@ -56,6 +56,7 @@
 - `form.toml` 新增 `interval` 欄位（`--interval`，選項先只開 `1m`、`1d`），`EngineConfig.interval`。
 - `build_clock` 把 interval 傳給 `ReplayClock.for_server`；時間軸照 `main2.py` 的做法：從 1m 建，用 `_period_key` 縮成每天最後一分鐘。
 - `_new_bars` 和每根 bar 的 kbar 請求改用 `cfg.interval`，`BAR_INTERVAL_SEC` 改成 `bar_seconds(cfg.interval)`。
+- **日線的請求起點要另外算。** 日線時間戳標在 09:00，但 `_new_bars` 的起點是「現在減一個 bar 長度再加一秒」。13:30 減 270 分鐘再加一秒是 09:00:01，半開區間會把 09:00 那根排除，`_last_bar` 一直沒設，之後每天都重複失敗。1d 的起點要改成當天 00:00（或上一根的時間戳），1m 的行為不變。
 - `_assert_server_data_covers` 仍以天數檢查，`--preload-days` 意義不變。
 - bot 端：`protocol.Bar` 加 `interval`，或沿用 `CJ_BAR_INTERVAL` 環境變數，讓 `authoring.Bar` 和內建策略的 interval preset 知道一根 bar 是一天。
 - 驗收：
@@ -71,7 +72,8 @@
 ### 3. live（paper/real）的日線排程
 
 - `RealtimeClock` 對 1d 不能「等 270 分鐘」，要改成依時刻排程：每個交易日在指定時間（預設 13:25，`--decide-at=HHMM` 可調）推一根「當天到目前為止」的日線 bar，非交易日不推。`main2.py` 的 `next_bar` docstring 已註明這點沒做。
-- 交易日判斷沿用 `account_client.is_market_open`。
+- **當天的部分日線要自己做。** 13:25 時 ArenaX 和 Sinopac 都還不會回傳當天的日線，兩者都要等 13:30 收盤後才給，所以只改 clock 拿不到決策要用的 bar。做法：在決策時刻抓當天到目前為止已收盤的 1m bar，用 `pkgs/marketdata/aggregate.py` 的 `aggregate(..., "1d")` 聚合成部分日線，再當作當天的 bar 送出。13:25 的 replay（`--decide-at`）也要走同一條路，backtest 和 live 才一致。
+- **交易日要用有假日的行事曆。** `account_client.is_market_open` 只看當下時間，平日的國定假日 13:25 也會回 true；ArenaX 的 `TradingCalendar.is_trading_day` 目前也只排除週末（`ArenaX/trading_calendar.py` 自己註明了）。排程要用有假日資料的行事曆。repo 裡目前沒有假日資料（`trading_calendar.py` 註解提到的 `pkgs/utils/ncal.py` 只是月曆顯示），所以要先加一份證交所休市日資料來源並接上 `is_trading_day`，這是這一步的前置工作。
 - 先在 paper 跑，確認每天只決策一次、時間正確。
 - 驗收：C3 在 paper 連續跑數個交易日，log 顯示每天一次決策；13:25 決策的回測結果（步驟 1 加 `--decide-at` 的 replay 版本）先確認可以接受，才進 real。
 
