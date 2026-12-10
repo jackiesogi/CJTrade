@@ -153,6 +153,19 @@ class TestResultsAndTrades:
     def test_an_unknown_order_gets_na_as_its_id(self):
         assert fx.to_cj_trade(result(), "").id == "N/A"
 
+    def test_executions_are_in_order_units_at_the_average_execution_price(self):
+        """1,000 shares of a board-lot order is 1 lot; 995,000 TWD for them is
+        995 a share, below the 1,000 limit."""
+        t = fx.to_cj_trade(result(market_type=MarketType.Common, after_qty=2000,
+                                  filled_qty=1000, filled_money=995_000), "cj1")
+        assert (t.filled_quantity, t.filled_value) == (1, 995.0)
+        odd = fx.to_cj_trade(result(filled_qty=3, filled_money=2_985), "cj2")
+        assert (odd.filled_quantity, odd.filled_value) == (3, 2_985.0)
+
+    def test_nothing_executed_is_zero_not_missing(self):
+        t = fx.to_cj_trade(result(), "cj1")
+        assert (t.filled_quantity, t.filled_value) == (0, 0.0)
+
 
 class TestAccount:
     def test_amounts_sent_as_strings_are_numbers(self):

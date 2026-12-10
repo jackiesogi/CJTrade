@@ -32,7 +32,9 @@ class Trade:
     filled_value : float
         Sum of price x quantity over those executions. With filled_quantity
         it gives the average execution price, which need not be the order's
-        limit price.
+        limit price. 0 with a nonzero filled_quantity means the broker does
+        not report execution prices (Yuanta); readers then value the
+        executions at the order's price.
     """
     id: str
     symbol: str
