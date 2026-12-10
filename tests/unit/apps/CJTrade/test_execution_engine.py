@@ -510,7 +510,16 @@ class TestRealPreTradeChecks:
         i.order.price_type = PriceType.MKT
         report = run(eng.execute(i))
         assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
-        assert "limit orders only" in report.event.message
+        assert "limit orders" in report.event.message
+
+    @pytest.mark.parametrize("price", [float("nan"), float("inf"), 0.0, -1.0])
+    def test_a_price_that_is_not_a_positive_finite_number_is_refused(self, price):
+        """NaN made every comparison False, so it passed the cash check and
+        left a NaN reservation that let every later buy pass too."""
+        eng, broker = real_engine()
+        report = run(eng.execute(intent(qty=1, price=price)))
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert eng._open == {}
 
     def test_simulated_runs_are_not_checked_here(self):
         eng = engine.ExecutionEngine(FakeBroker(), initial_balance=100)

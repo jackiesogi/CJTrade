@@ -665,3 +665,14 @@ class TestRealStatusApi:
         monkeypatch.delenv(engine.status_api.CONTROL_TOKEN_ENV, raising=False)
         r()
         assert r.views == [] and len(r.procs) == 1      # ran, without the listener
+
+    def test_a_whitespace_token_is_no_token(self, run, tmp_path, monkeypatch):
+        """status_api strips it, so it would have started with reads open."""
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))
+        monkeypatch.setenv(engine.status_api.CONTROL_TOKEN_ENV, "   ")
+        r()
+        assert r.views == []

@@ -46,6 +46,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import os
 import random
 import secrets
@@ -1054,11 +1055,15 @@ class ExecutionEngine:
         holdings check, and neither the gate nor the broker knows which of
         the account's shares are the run's.
         """
-        if order.price_type != PriceType.LMT or not order.price or order.price <= 0:
+        if (order.price_type != PriceType.LMT or not isinstance(order.price, (int, float))
+                or not math.isfinite(order.price) or order.price <= 0):
             # The cash check reserves price x quantity. A market order has no
             # price that bounds what it costs, so it could spend past the run's
-            # budget; a real run takes limit orders only.
-            return "a real run takes limit orders only, so the budget bounds what it costs"
+            # budget; a real run takes limit orders only. A NaN price (an
+            # indicator with missing data) would make every comparison False
+            # and pass the cash check, for this order and every later one.
+            return ("a real run takes limit orders with a positive, finite price, "
+                    "so the budget bounds what it costs")
         symbol = order.product.symbol
         resting = [(o, o.quantity - self._booked.get(oid, (0, 0.0))[0])
                    for oid, (_, o) in self._open.items()]
@@ -2554,7 +2559,9 @@ async def main(args: argparse.Namespace | None = None):
     # are open on loopback unless a token is set. So a real run serves them
     # only behind one: FinHub always sets it; started by hand, set
     # CJ_ENGINE_CONTROL_TOKEN to get the status API.
-    if cfg.backend_mode == "real" and not os.environ.get(status_api.CONTROL_TOKEN_ENV):
+    # Stripped, as status_api reads it: a whitespace-only token would start
+    # the listener with reads open.
+    if cfg.backend_mode == "real" and not os.environ.get(status_api.CONTROL_TOKEN_ENV, "").strip():
         log.info("status API off for this real run: set %s to serve it, "
                  "token-gated", status_api.CONTROL_TOKEN_ENV)
         status_runner = None
