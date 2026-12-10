@@ -450,8 +450,12 @@ class TestStopBot:
         assert (first["ok"], first["reason"], first["position_flattened"]) == \
             (True, "bad fills", False)
         assert first["orders_cancelled"] == [r.account.placed[0].id]
+        # The second press runs while the first is still cancelling, so it may
+        # still see that order as live; after the first, nothing is.
+        assert set(second.pop("orders_unresolved")) <= {r.account.placed[0].id}
         assert second == {"ok": True, "bot_id": "Bot_B", "already_stopped": True,
                           "reason": "bad fills"}
+        assert first["orders_unresolved"] == []
         assert unknown["ok"] is False and unknown["bots"] == ["Bot_A", "Bot_B"]
         [cmd] = wire.of(protocol.BotCommand)
         assert (cmd.bot_id, cmd.action, cmd.reason) == ("Bot_B", protocol.BOT_STOP,

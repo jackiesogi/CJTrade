@@ -27,6 +27,12 @@ class Trade:
         Number of deals (fills) so far.
     ordno : str
         Broker order number.
+    filled_quantity : int
+        How much of the order has executed so far, in the order's units.
+    filled_value : float
+        Sum of price x quantity over those executions. With filled_quantity
+        it gives the average execution price, which need not be the order's
+        limit price.
     """
     id: str
     symbol: str
@@ -40,6 +46,8 @@ class Trade:
     order_datetime: str
     deals: int
     ordno: str
+    filled_quantity: int = 0
+    filled_value: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the trade as a dict."""
@@ -56,4 +64,6 @@ class Trade:
             "order_datetime": self.order_datetime,
             "deals": self.deals,
             "ordno": self.ordno,
+            "filled_quantity": self.filled_quantity,
+            "filled_value": self.filled_value,
         }

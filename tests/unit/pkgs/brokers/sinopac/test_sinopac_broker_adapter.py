@@ -710,6 +710,16 @@ class TestListOrders:
         assert t.deals == 2
         assert t.ordno == "A0001"
 
+    def test_executions_are_summed_from_the_deals_at_their_own_prices(self, broker):
+        """A limit order can fill below its limit and in parts; the deal count
+        alone said neither."""
+        broker.api.trades = [sj_trade(sj_id="sj1", status=Status.PartFilled, price=100.0,
+                                      quantity=10)]
+        broker.api.trades[0].status.deals = [NS(price=99.0, quantity=3),
+                                             NS(price=98.5, quantity=5)]
+        (t,) = broker.list_orders()
+        assert (t.deals, t.filled_quantity, t.filled_value) == (2, 8, 99.0 * 3 + 98.5 * 5)
+
     def test_a_trade_without_a_cj_mapping_gets_na_as_its_id(self, broker):
         broker.api.trades = [sj_trade(sj_id="unmapped")]
         assert broker.list_orders()[0].id == "N/A"
