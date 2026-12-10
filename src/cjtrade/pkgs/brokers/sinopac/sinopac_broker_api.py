@@ -774,6 +774,12 @@ class SinopacBrokerAPI(BrokerAPIBase):
                 # Convert Sinopac status to CJ status
                 from ._internal_func import STATUS_MAP
                 cj_status = STATUS_MAP.get(trade.status.status, OrderStatus.UNKNOWN)
+                # What actually executed, deal by deal: a limit order can fill
+                # below its limit, and in parts.
+                deals = list(getattr(trade.status, 'deals', None) or [])
+                filled_qty = sum(int(getattr(d, 'quantity', 0) or 0) for d in deals)
+                filled_value = sum(float(getattr(d, 'price', 0) or 0) * int(getattr(d, 'quantity', 0) or 0)
+                                   for d in deals)
 
                 order_info = Trade(
                     # id=trade.status.id,
@@ -788,8 +794,10 @@ class SinopacBrokerAPI(BrokerAPIBase):
                     price_type=trade.order.price_type.value if hasattr(trade.order, 'price_type') else 'N/A',
                     order_lot=trade.order.order_lot.value if hasattr(trade.order, 'order_lot') else 'N/A',
                     order_datetime=trade.status.order_datetime.strftime('%Y-%m-%d %H:%M:%S') if hasattr(trade.status, 'order_datetime') else 'N/A',
-                    deals=len(trade.status.deals) if hasattr(trade.status, 'deals') else 0,
-                    ordno=trade.order.ordno if hasattr(trade.order, 'ordno') else 'N/A'
+                    deals=len(deals),
+                    ordno=trade.order.ordno if hasattr(trade.order, 'ordno') else 'N/A',
+                    filled_quantity=filled_qty,
+                    filled_value=filled_value,
                 )
 
                 orders.append(order_info)

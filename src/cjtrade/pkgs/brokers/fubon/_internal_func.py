@@ -231,7 +231,24 @@ def to_cj_trade(result: Any, cj_order_id: str) -> Trade:
         order_datetime=f"{getattr(result, 'date', '') or ''} {getattr(result, 'last_time', '') or ''}".strip(),
         deals=1 if int(getattr(result, "filled_qty", 0) or 0) else 0,
         ordno=str(getattr(result, "order_no", "") or "N/A"),
+        **_executions(result),
     )
+
+
+def _executions(result: Any) -> dict:
+    """Trade.filled_quantity / filled_value from Fubon's running totals.
+
+    Fubon reports executed shares (``filled_qty``) and what they cost in TWD
+    (``filled_money``): their ratio is the average execution price, which a
+    limit order can beat. Converted to the order's units, like the quantity.
+    """
+    shares = int(getattr(result, "filled_qty", 0) or 0)
+    money = float(getattr(result, "filled_money", 0) or 0)
+    if shares <= 0:
+        return {"filled_quantity": 0, "filled_value": 0.0}
+    qty = to_cj_quantity(result, shares)
+    return {"filled_quantity": qty,
+            "filled_value": (money / shares) * qty if money > 0 else 0.0}
 
 
 def to_number(value: Any) -> float:

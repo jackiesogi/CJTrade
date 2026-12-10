@@ -160,3 +160,29 @@ class TestRealBackendReads:
     def test_a_failed_positions_read_raises(self):
         with pytest.raises(RuntimeError):
             self._real().list_positions()
+
+
+class TestListedExecutions:
+    """list_trades says how much of each order executed, and for how much."""
+
+    def test_a_filled_order_reports_its_settled_quantity_and_value(self):
+        b = _backend(100_000.0)
+        b.account_state.orders_placed = []
+        b.account_state.orders_cancelled = []
+        b._check_if_any_order_filled = lambda: None
+        b.expire_resting_orders = lambda: None
+        o = _order(qty=20, price=240.0)
+        b.account_state.orders_committed.append(o)
+        b._apply_fill(o, 238.0, FILL_TIME)
+        [t] = b.list_trades()
+        assert (t.filled_quantity, t.filled_value) == (20, 20 * 238.0)
+
+    def test_an_order_with_no_fill_reports_none(self):
+        b = _backend()
+        b.account_state.orders_placed = []
+        b.account_state.orders_cancelled = []
+        b._check_if_any_order_filled = lambda: None
+        b.expire_resting_orders = lambda: None
+        b.account_state.orders_committed.append(_order())
+        [t] = b.list_trades()
+        assert (t.filled_quantity, t.filled_value) == (0, 0.0)

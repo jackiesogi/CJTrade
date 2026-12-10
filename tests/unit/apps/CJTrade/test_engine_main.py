@@ -47,6 +47,8 @@ class FakeWire:
         self.handshakes = set(self.bots if handshakes is None else handshakes)
         self.orders = dict(orders or {})
         self.sent, self.bound, self.hooks = [], [], []
+        # Each bot's token, as main() handed it over at spawn.
+        self.tokens: dict[str, str] = {}
         self._queue = None
         self._shaken = set()
 
@@ -73,7 +75,8 @@ class FakeWire:
                 if sym != topic or bot not in self.answers:
                     continue
                 if self.orders.get(bot) == msg.seq:
-                    self._push(protocol.OrderIntent(bot_id=bot, order=buy(sym)))
+                    self._push(protocol.OrderIntent(bot_id=bot, order=buy(sym),
+                                                    token=self.tokens.get(bot, "")))
                 self._push(status(bot, msg.seq, msg.bar.timestamp))
 
     def _push(self, msg):
@@ -227,9 +230,12 @@ class Run:
             self.runner.cleaned += 1
         self.runner.cleanup = cleanup
 
-        async def spawn(*argv):
+        async def spawn(*argv, env=None):
             proc = FakeProc(argv)
+            proc.env = env or {}
             self.procs.append(proc)
+            # argv is python -u -m <module> <bot_id> ...
+            self.wire.tokens[argv[4]] = proc.env.get(protocol.BOT_TOKEN_ENV, "")
             return proc
 
         async def start_status(view, port):
@@ -243,6 +249,9 @@ class Run:
             return clock or engine.ReplayClock(FakeMiddleware(), stamps(bars))
 
         monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
+        if mode == "real":
+            # A real run serves its status API only behind a token.
+            monkeypatch.setenv(engine.status_api.CONTROL_TOKEN_ENV, "test-token")
         self.argv = list(argv)
         monkeypatch.setattr(engine, "setup_logging", lambda level: None)
         monkeypatch.setattr(engine, "load_config", lambda *a, **k: self.cfg)
@@ -450,8 +459,12 @@ class TestStopBot:
         assert (first["ok"], first["reason"], first["position_flattened"]) == \
             (True, "bad fills", False)
         assert first["orders_cancelled"] == [r.account.placed[0].id]
+        # The second press runs while the first is still cancelling, so it may
+        # still see that order as live; after the first, nothing is.
+        assert set(second.pop("orders_unresolved")) <= {r.account.placed[0].id}
         assert second == {"ok": True, "bot_id": "Bot_B", "already_stopped": True,
                           "reason": "bad fills"}
+        assert first["orders_unresolved"] == []
         assert unknown["ok"] is False and unknown["bots"] == ["Bot_A", "Bot_B"]
         [cmd] = wire.of(protocol.BotCommand)
         assert (cmd.bot_id, cmd.action, cmd.reason) == ("Bot_B", protocol.BOT_STOP,
@@ -481,6 +494,83 @@ class TestLivePath:
         assert r.view.hub.bars == 2
 
 
+class TestRealPath:
+    """--backend=real trades a real account: only named bots, and only --fund of it."""
+
+    @staticmethod
+    def roster_file(tmp_path):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        return path
+
+    def test_a_real_run_without_a_roster_starts_no_bots(self, run):
+        r = run(mode="real")()
+        assert r.procs == [] and r.account.disconnected == 1
+
+    def test_the_bots_and_the_gate_size_against_the_fund_not_the_account(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.limits.max_notional_per_bot == 1000.0
+        assert r.view.recorder.initial_balance == 1000.0
+        assert r.procs[0].argv[5] == "1000.0"       # the bot's starting cash
+
+    def test_cash_below_the_fund_is_the_limit(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=600.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.limits.max_notional_per_bot == 600.0
+
+    def test_account_moves_the_run_did_not_make_do_not_move_its_equity(self, run, tmp_path):
+        """A manual trade, a dividend or settlement landing (T+2) changes the
+        account's cash. None of it is the strategy's, so the run's curve and
+        its kill switch stay on the run's own ledger."""
+        account = FakeAccount(balance=5000.0, states=[5000, 5000, 4700])
+        r = run(mode="real", fund=1000.0, account=account, bars=3,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 1000]
+        assert not r.view.gate.halted
+
+    def test_a_real_server_without_an_instance_id_is_refused(self, run, tmp_path):
+        """A daemon from before instance ids cannot be told from a replacement."""
+        account = FakeAccount()
+        account.identities = [{"backend": "real", "instance": None}]
+        r = run(mode="real", account=account,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.procs == [] and account.disconnected == 1
+
+    def test_a_real_run_against_a_server_that_is_not_real_starts_nothing(self, run, tmp_path):
+        account = FakeAccount()
+        account.identities = [{"backend": "paper", "instance": "first"}]
+        r = run(mode="real", account=account,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.procs == [] and r.clocks == [] and account.disconnected == 1
+
+    def test_a_server_replaced_mid_run_halts_trading(self, run, tmp_path):
+        """Something else answering on the port is not the account this run
+        was started against."""
+        account = FakeAccount(balance=5000.0)
+        account.identities = [{"backend": "real", "instance": "first"},
+                              {"backend": "real", "instance": "first"},
+                              {"backend": "real", "instance": "other"}]
+        r = run(mode="real", fund=1000.0, account=account, bars=3,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.halted and "not the one" in r.view.gate.halt_reason
+
+    def test_the_end_of_run_report_is_on_the_runs_basis(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        [result] = r.reports
+        assert (result.initial_balance, result.final_balance, result.final_equity) == \
+            (1000.0, 1000.0, 1000.0)
+
+
 class TestServerBinding:
     """Every backend, not only real: the run is bound to the server it checked."""
 
@@ -502,3 +592,87 @@ class TestServerBinding:
         account.identities = [{}]
         r = run(account=account)()
         assert r.account.bound is None and len(r.procs) == 2
+
+
+class TestBotAuthentication:
+    """The intent socket is open to every local process; a bot_id is not
+    proof of being that bot."""
+
+    def test_each_bot_gets_its_own_secret_in_its_environment(self, run):
+        r = run()()
+        tokens = [p.env[protocol.BOT_TOKEN_ENV] for p in r.procs]
+        assert len(set(tokens)) == 2 and all(len(t) >= 32 for t in tokens)
+        assert not any(t in " ".join(map(str, p.argv)) for t, p in zip(tokens, r.procs))
+
+    def test_an_intent_without_its_bots_token_is_dropped(self, run):
+        wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
+        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire)
+        wire.tokens = _ForgedTokens()
+        r()
+        assert r.account.placed == []
+
+    def test_an_intent_with_its_bots_token_is_placed(self, run):
+        wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
+        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire)()
+        assert len(r.account.placed) == 1
+
+
+class _ForgedTokens(dict):
+    """Ignores what main() hands over: every intent carries a wrong token."""
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, "forged")
+
+
+class TestIntentAuthentication:
+    TOKENS = {"Bot_A": "a" * 43}
+
+    def intent(self, bot_id, token):
+        return protocol.OrderIntent(bot_id=bot_id, order=buy("2330"), token=token)
+
+    @pytest.mark.parametrize("bot_id,token,ok", [
+        ("Bot_A", "a" * 43, True),
+        ("Bot_A", "wrong", False),
+        ("Bot_A", "", False),
+        ("not-spawned", "", False),        # the hole: missing entry == empty token
+        ("not-spawned", "a" * 43, False),
+    ])
+    def test_only_a_spawned_bot_with_its_own_token(self, bot_id, token, ok):
+        assert engine._intent_is_authentic(self.intent(bot_id, token), self.TOKENS) is ok
+
+    def test_an_unknown_bot_with_an_empty_token_trades_nothing(self, run):
+        wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
+        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire)
+
+        def forge(update):
+            if update.seq == 0:
+                wire._push(protocol.OrderIntent(bot_id="not-spawned", order=buy("2330"),
+                                                token=""))
+        wire.hooks.append(forge)
+        r()
+        assert [o.id for o in r.account.placed] != [] and all(
+            o.product.symbol == "2330" for o in r.account.placed)
+        assert len(r.account.placed) == 1          # Bot_A's own, not the forgery
+
+
+class TestRealStatusApi:
+    def test_a_real_run_without_a_token_serves_no_status(self, run, tmp_path, monkeypatch):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))
+        monkeypatch.delenv(engine.status_api.CONTROL_TOKEN_ENV, raising=False)
+        r()
+        assert r.views == [] and len(r.procs) == 1      # ran, without the listener
+
+    def test_a_whitespace_token_is_no_token(self, run, tmp_path, monkeypatch):
+        """status_api strips it, so it would have started with reads open."""
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))
+        monkeypatch.setenv(engine.status_api.CONTROL_TOKEN_ENV, "   ")
+        r()
+        assert r.views == []

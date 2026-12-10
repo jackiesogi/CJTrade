@@ -114,6 +114,12 @@ class TestRows:
             ("SELL", 3, "Common", "PARTIAL", "ROD", "H00001")
         assert t.order_datetime == "2026/11/27 09:01:02"
 
+    def test_executed_quantity_is_reported_and_its_value_left_to_the_reader(self):
+        """Yuanta's order record has no execution price: the quantity is
+        known, the value is not, and 0 says so."""
+        t = yx.to_cj_trade(self.ROW, "cj1")
+        assert (t.filled_quantity, t.filled_value) == (1, 0.0)
+
     def test_the_broker_key_is_date_and_order_number(self):
         assert yx.broker_key(self.ROW) == "2026/11/27:H00001"
         assert yx.broker_key(NS(OrderNo="")) is None

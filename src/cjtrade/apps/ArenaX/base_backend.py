@@ -551,6 +551,17 @@ class ArenaX_BackendBase:
         self._check_if_any_order_filled()
         self.expire_resting_orders()
 
+        # What executed, per order, from the settlement record: quantity and
+        # price x quantity, so a client can book fills at their real price.
+        executed: dict = {}
+        for fill in self.account_state.fill_history:
+            oid = fill.get("order_id")
+            if not oid or oid == "manual_sync":
+                continue
+            qty = abs(int(fill.get("quantity") or 0))
+            q, v = executed.get(oid, (0, 0.0))
+            executed[oid] = (q + qty, v + qty * float(fill.get("price") or 0))
+
         trades = []
         all_orders = (
             self.account_state.orders_placed
@@ -573,6 +584,8 @@ class ArenaX_BackendBase:
                     order_datetime=order.created_at.strftime("%Y-%m-%d %H:%M:%S"),
                     deals=0,
                     ordno=order.id,
+                    filled_quantity=executed.get(order.id, (0, 0.0))[0],
+                    filled_value=executed.get(order.id, (0, 0.0))[1],
                 )
             )
         return trades

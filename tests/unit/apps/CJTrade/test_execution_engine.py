@@ -343,6 +343,323 @@ class TestCancelOpenOrders:
         assert broker.cancelled == ["o1", "o1"]
 
 
+def account(balance, *positions):
+    return SimpleNamespace(balance=balance, positions=list(positions))
+
+
+class TestRunBasis:
+    """What a run counts as its own: all of a simulated account, and in a real
+    one only what its own executions did to its budget."""
+
+    def test_without_scoping_the_account_is_the_run(self):
+        basis = engine.RunBasis(1000)
+        state = account(900.0, Position("2330", 2, 100.0, 100.0, 200.0))
+        assert basis.cash(state) == 900.0
+        assert basis.positions(state) == state.positions
+        assert basis.equity(state) == 1100.0
+
+    def test_a_real_run_starts_at_its_budget_whatever_the_account_holds(self):
+        basis = engine.RunBasis(1000, scoped=True)
+        state = account(50_000.0, Position("2330", 100, 90.0, 100.0, 10_000.0))
+        assert (basis.cash(state), basis.positions(state), basis.equity(state)) == \
+            (1000, [], 1000)
+
+    def test_only_the_runs_executions_move_it(self):
+        """The account's cash lags its trades by two days (T+2) and moves with
+        anything else done on it; neither is the run's."""
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_execution("BUY", "2330", 10, 1000.0)
+        state = account(50_000.0, Position("2330", 110, 95.0, 105.0, 11_550.0))
+        [mine] = basis.positions(state)
+        assert (mine.quantity, mine.current_price, mine.market_value) == (10, 105.0, 1050.0)
+        assert basis.cash(state) == pytest.approx(10_000 - 1000 - 20)     # min commission
+        assert basis.equity(state) == pytest.approx(10_000 - 1000 - 20 + 1050)
+
+    def test_a_sell_books_its_proceeds_less_fees_and_tax(self):
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_execution("BUY", "2330", 10, 1000.0)
+        basis.record_execution("SELL", "2330", 10, 1100.0)
+        state = account(50_000.0)
+        assert basis.positions(state) == []
+        assert basis.cash(state) == pytest.approx(10_000 - 1020 + 1100 - 20 - 3.3)
+        assert [f["quantity"] for f in basis.fills] == [10, -10]
+
+    def test_a_loss_on_the_runs_shares_shows_in_its_equity(self):
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_execution("BUY", "2330", 10, 1000.0)
+        assert basis.equity(account(0.0, Position("2330", 10, 100.0, 70.0, 700.0))) == \
+            pytest.approx(10_000 - 1020 + 700)
+
+    def test_the_bots_are_told_the_runs_cash_and_shares(self):
+        broker = FakeBroker()
+        broker.state = account(50_000.0, Position("2330", 102, 90.2, 100.0, 10_200.0))
+        basis = engine.RunBasis(1000, scoped=True)
+        eng = engine.ExecutionEngine(broker, initial_balance=1000, basis=basis)
+        report = run(eng.execute(intent(qty=2, price=100)))
+        assert report.balance == pytest.approx(1000 - 200 - 20)
+        assert report.position.quantity == 2
+
+    def test_the_saved_result_is_on_the_same_basis_fills_included(self):
+        """No trades on a 5,000 account with 1,000 for the run is a flat run,
+        not a 4,000 profit; and its fills are the run's own record, not the
+        server's history of the whole account."""
+        basis = engine.RunBasis(1000, scoped=True)
+        rec = engine.RunRecorder("s1", initial_balance=1000, basis=basis)
+        client = SimpleNamespace(control_plane=None, get_account_state=lambda: account(5000.0))
+        result = rec.build_result(client)
+        assert (result.initial_balance, result.final_balance, result.final_equity) == \
+            (1000, 1000, 1000)
+        assert result.fill_history == []
+
+
+def real_engine(broker=None, budget=10_000.0):
+    broker = broker or FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+    broker.state = account(1_000_000.0)
+    return engine.ExecutionEngine(broker, initial_balance=budget,
+                                  basis=engine.RunBasis(budget, scoped=True)), broker
+
+
+class TestRealExecutions:
+    """A real run books what executed, at the price it executed."""
+
+    def test_an_immediate_fill_is_booked_at_its_deal_price_not_the_limit(self):
+        eng, broker = real_engine(FakeBroker(OrderStatus.FILLED))
+        broker.place_order = lambda order: OrderResult(
+            status=OrderStatus.FILLED, message="", linked_order=order.id,
+            metadata={"deals": [{"price": 95.0, "quantity": 10}]})
+        run(eng.execute(intent(qty=10, price=100)))
+        assert eng.basis.held("2330") == 10
+        assert eng.basis.ledger_cash == pytest.approx(10_000 - 950 - 20)
+
+    def test_a_partial_fill_then_cancel_still_books_the_partial(self):
+        """It used to book nothing: PARTIAL was skipped, CANCELLED dropped."""
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="o1")))
+        broker.trades = [SimpleNamespace(id="o1", status="PARTIAL",
+                                         filled_quantity=8, filled_value=792.0)]
+        run(eng.poll_open_orders(T1))
+        assert eng.basis.held("2330") == 8
+        broker.trades = [SimpleNamespace(id="o1", status="CANCELLED",
+                                         filled_quantity=8, filled_value=792.0)]
+        run(eng.poll_open_orders(T1))
+        assert eng.basis.held("2330") == 8 and eng._open == {}
+        assert [f["quantity"] for f in eng.basis.fills] == [8]      # booked once
+
+    def test_an_execution_reported_without_a_value_is_booked_at_the_order_price(self):
+        """Yuanta reports how much executed but not at what price. Booked at
+        0 it would have been free shares."""
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="o1")))
+        broker.trades = [SimpleNamespace(id="o1", status="FILLED",
+                                         filled_quantity=10, filled_value=0.0)]
+        run(eng.poll_open_orders(T1))
+        assert eng.basis.ledger_cash == pytest.approx(10_000 - 1000 - 20)
+
+    def test_a_cancel_books_what_had_filled_from_the_next_listing(self):
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="o1")))
+        broker.trades = [SimpleNamespace(id="o1", status="CANCELLED",
+                                         filled_quantity=3, filled_value=297.0)]
+        run(eng.cancel_open_orders(T1))
+        assert eng.basis.held("2330") == 3
+
+    def test_a_returned_unknown_is_kept_like_a_lost_answer(self):
+        """Sinopac answers UNKNOWN for an order it accepted and could not
+        record. It may be live, so it is not released."""
+        eng, broker = real_engine()
+        broker.place_order = lambda order: OrderResult(
+            status=OrderStatus.UNKNOWN, message="recording failed", metadata={},
+            linked_order=order.id)
+        report = run(eng.execute(intent(order_id="u1")))
+        assert report.event.new_status == OrderStatus.PLACED and "u1" in eng._open
+
+
+class TestRealPreTradeChecks:
+    def test_a_buy_beyond_the_runs_cash_with_commission_is_refused(self):
+        eng, broker = real_engine(budget=1000.0)
+        report = run(eng.execute(intent(qty=10, price=100)))       # 1,000 + 20 fee
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert "budget left" in report.event.message
+
+    def test_resting_buys_count_against_the_cash_left(self):
+        eng, broker = real_engine(budget=2500.0)
+        run(eng.execute(intent(qty=10, price=100, order_id="b1")))
+        report = run(eng.execute(intent(qty=15, price=100, order_id="b2", reason="x")))
+        assert report.event.new_status == OrderStatus.REJECTED
+        assert [o.id for o in broker.placed] == ["b1"]
+
+    def test_a_sell_of_shares_the_run_never_bought_is_refused(self):
+        """Shares held before the run are not the run's to sell."""
+        eng, broker = real_engine()
+        report = run(eng.execute(intent(action=OrderAction.SELL, qty=10)))
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert "held before the run" in report.event.message
+
+    def test_a_sell_of_the_runs_own_shares_goes_through_once(self):
+        eng, broker = real_engine()
+        eng.basis.record_execution("BUY", "2330", 10, 1000.0)
+        ok = run(eng.execute(intent(action=OrderAction.SELL, qty=10, order_id="s1")))
+        again = run(eng.execute(intent(action=OrderAction.SELL, qty=10, order_id="s2",
+                                       reason="x")))
+        assert ok.event.new_status == OrderStatus.COMMITTED_WAIT_MATCHING
+        assert again.event.new_status == OrderStatus.REJECTED   # already offered
+
+    def test_a_market_order_is_refused_because_nothing_bounds_its_cost(self):
+        eng, broker = real_engine()
+        i = intent(qty=1, price=100)
+        i.order.price_type = PriceType.MKT
+        report = run(eng.execute(i))
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert "limit orders" in report.event.message
+
+    @pytest.mark.parametrize("price", [float("nan"), float("inf"), 0.0, -1.0])
+    def test_a_price_that_is_not_a_positive_finite_number_is_refused(self, price):
+        """NaN made every comparison False, so it passed the cash check and
+        left a NaN reservation that let every later buy pass too."""
+        eng, broker = real_engine()
+        report = run(eng.execute(intent(qty=1, price=price)))
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert eng._open == {}
+
+    def test_simulated_runs_are_not_checked_here(self):
+        eng = engine.ExecutionEngine(FakeBroker(), initial_balance=100)
+        report = run(eng.execute(intent(action=OrderAction.SELL, qty=10)))
+        assert report.event.new_status == OrderStatus.FILLED
+
+
+class TestCancelReconciliation:
+    def test_a_cancelled_orders_reservation_holds_until_its_fills_are_booked(self):
+        """Other bots trade while the listing is read; the cancelled order's
+        budget must still count against them until its fills are booked."""
+        eng, broker = real_engine(budget=10_000.0)
+        run(eng.execute(intent(qty=50, price=100, order_id="a1")))
+        seen = []
+
+        def list_orders():
+            # The moment another bot could act: before booking.
+            seen.append(("a1" in eng._open, eng.basis.ledger_cash))
+            return [SimpleNamespace(id="a1", status="CANCELLED",
+                                    filled_quantity=45, filled_value=4455.0)]
+        broker.list_orders = list_orders
+        [report] = run(eng.cancel_open_orders(T1))
+        assert seen == [(True, 10_000.0)]           # still reserved during the read
+        assert eng._open == {} and eng.basis.held("2330") == 45
+        assert report.balance == pytest.approx(10_000 - 4455 - eng.basis._costs.calc_commission(4455))
+        assert report.position.quantity == 45      # built after booking
+
+    def test_an_unreadable_listing_keeps_the_orders_tracked(self):
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="a1")))
+        broker.list_orders = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        assert run(eng.cancel_open_orders(T1)) == []
+        assert "a1" in eng._open                  # settled by the next refresh
+
+    def test_a_cancelled_order_missing_from_the_listing_is_not_settled(self):
+        """A failed listing request reads as []: that is not a zero fill."""
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="a1")))
+        broker.list_orders = lambda: []
+        assert run(eng.cancel_open_orders(T1)) == []
+        assert "a1" in eng._open
+        broker.list_orders = lambda: [SimpleNamespace(id="a1", status="CANCELLED",
+                                                      filled_quantity=4, filled_value=400.0)]
+        run(eng.poll_open_orders(T1))
+        assert eng.basis.held("2330") == 4 and eng._open == {}
+
+    def test_a_part_fill_stays_in_the_gates_exposure(self):
+        """Released in full, the same bot could buy again past its allocation."""
+        g = gate(max_notional_per_bot=5000)
+        eng, broker = real_engine()
+        eng.gate = g
+        run(eng.execute(intent(qty=40, price=100, order_id="a1")))
+        broker.trades = [SimpleNamespace(id="a1", status="CANCELLED",
+                                         filled_quantity=30, filled_value=3000.0)]
+        run(eng.poll_open_orders(T1))
+        assert g.exposure("Bot_A") == pytest.approx(3000.0)
+        again = run(eng.execute(intent(qty=40, price=100, order_id="a2", reason="x")))
+        assert again.event.new_status == OrderStatus.REJECTED
+
+
+class TestLatePlacement:
+    def test_a_placement_back_after_its_bot_stopped_is_cancelled_on_arrival(self):
+        import threading
+        release = threading.Event()
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        slow = broker.place_order
+
+        def place(order):
+            release.wait(2)
+            return slow(order)
+        broker.place_order = place
+        eng = engine.ExecutionEngine(broker)
+
+        async def scenario():
+            task = asyncio.ensure_future(eng.execute(intent(order_id="late")))
+            await asyncio.sleep(0.05)
+            eng.fence("Bot_A")
+            assert await eng.drain("Bot_A", timeout=0.1) is False
+            assert eng.open_order_ids("Bot_A") == ["late"]     # reported unresolved
+            release.set()
+            await task
+        run(scenario())
+        assert broker.cancelled == ["late"] and eng._open == {}
+
+
+class TestOrderIds:
+    def test_an_order_id_is_placed_once(self):
+        """Tracking, bookings and reservations are keyed by it."""
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = engine.ExecutionEngine(broker)
+        run(eng.execute(intent(order_id="dup")))
+        again = run(eng.execute(intent(order_id="dup", reason="x")))
+        assert again.event.new_status == OrderStatus.REJECTED
+        assert "already used" in again.event.message and len(broker.placed) == 1
+
+    def test_an_id_refused_by_the_gate_can_be_sent_again(self):
+        broker = FakeBroker()
+        eng = engine.ExecutionEngine(broker, gate=gate(max_orders_per_bar=0))
+        run(eng.execute(intent(order_id="r1")))
+        eng.gate = gate()
+        assert run(eng.execute(intent(order_id="r1"))).event.new_status == OrderStatus.FILLED
+
+
+class TestFencing:
+    def test_a_fenced_bot_is_refused_without_a_broker_call(self):
+        broker = FakeBroker()
+        eng = engine.ExecutionEngine(broker)
+        eng.fence("Bot_A")
+        report = run(eng.execute(intent()))
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert run(eng.execute(intent(bot="Bot_B"))).event.new_status == OrderStatus.FILLED
+
+    def test_a_closed_engine_refuses_everyone(self):
+        eng = engine.ExecutionEngine(FakeBroker())
+        eng.fence()
+        assert "stopping" in run(eng.execute(intent(bot="Bot_B"))).event.message
+
+    def test_drain_waits_for_a_placement_under_way(self):
+        import threading
+        release = threading.Event()
+        broker = FakeBroker()
+        slow = broker.place_order
+
+        def place(order):
+            release.wait(2)
+            return slow(order)
+        broker.place_order = place
+        eng = engine.ExecutionEngine(broker)
+
+        async def scenario():
+            task = asyncio.ensure_future(eng.execute(intent()))
+            await asyncio.sleep(0.05)
+            assert await eng.drain(timeout=0.1) is False
+            release.set()
+            assert await eng.drain(timeout=2) is True
+            await task
+        run(scenario())
+        assert len(broker.placed) == 1
+
+
 class TestUnreadableAccount:
     def test_a_report_without_an_account_read_carries_no_account_data(self):
         broker = FakeBroker()
