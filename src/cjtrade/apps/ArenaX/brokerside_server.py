@@ -627,6 +627,16 @@ class ArenaX_BrokerSideServer:
                           so a client polling this during a long run was
                           fetching a body that got bigger all day.
             """
+            # A backend whose fills happen elsewhere (real: at Sinopac)
+            # records them on demand; the simulated ones record as they match.
+            stale = False
+            refresh = getattr(self.backend, "refresh_fills", None)
+            if refresh is not None:
+                try:
+                    refresh()
+                except Exception as exc:
+                    log.warning("refresh fills failed, serving what is recorded: %s", exc)
+                    stale = True
             state = self.backend.account_state
             fills = state.fill_history
             wanted = request.args.get("session_id")
@@ -651,6 +661,9 @@ class ArenaX_BrokerSideServer:
                 # instead of inferring it from the length it asked for.
                 "total": total,
                 "truncated": len(fills) < total,
+                # True when the broker could not be asked: these are the fills
+                # recorded so far, and there may be newer ones.
+                "stale": stale,
             })
 
         @app.get("/api/v1/orders")

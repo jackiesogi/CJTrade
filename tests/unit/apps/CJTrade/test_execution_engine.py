@@ -399,17 +399,20 @@ class TestRunBasis:
         assert report.balance == pytest.approx(1000 - 200 - 20)
         assert report.position.quantity == 2
 
-    def test_the_saved_result_is_on_the_same_basis_fills_included(self):
+    def test_the_saved_result_is_on_the_same_basis(self):
         """No trades on a 5,000 account with 1,000 for the run is a flat run,
-        not a 4,000 profit; and its fills are the run's own record, not the
-        server's history of the whole account."""
+        not a 4,000 profit. Its fills are the server's, for this session."""
         basis = engine.RunBasis(1000, scoped=True)
         rec = engine.RunRecorder("s1", initial_balance=1000, basis=basis)
-        client = SimpleNamespace(control_plane=None, get_account_state=lambda: account(5000.0))
+        asked = []
+        client = SimpleNamespace(
+            control_plane=SimpleNamespace(get_backtest_state=lambda session_id:
+                                          asked.append(session_id) or {"fill_history": []}),
+            get_account_state=lambda: account(5000.0))
         result = rec.build_result(client)
         assert (result.initial_balance, result.final_balance, result.final_equity) == \
             (1000, 1000, 1000)
-        assert result.fill_history == []
+        assert asked == ["s1"]
 
 
 def real_engine(broker=None, budget=10_000.0):

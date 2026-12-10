@@ -1,3 +1,4 @@
+import time
 from datetime import datetime
 from typing import List
 from typing import Optional
@@ -37,7 +38,7 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
     * ``real_account.get_positions()``  → ``List[Position]``          (direct use)
     * ``market_data.get_snapshots()``   → ``List[Snapshot]``          (direct use)
     * ``real_account.list_orders()``    → ``List[Trade]``             (direct use)
-    * ``real_account.sync_state()``     → ``List[OrderResult]``       (used for fill polling)
+    * ``real_account.list_orders()``    → executions (filled_quantity/value) for fill_history
     * ``real_account.place_order()``    → ``OrderResult``             (direct return)
     * ``real_account.cancel_order()``   → ``OrderResult``             (direct return)
     * ``market_data.get_kbars()``       → ``List[Kbar]``              (through the price cache)
@@ -87,53 +88,104 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
         except Exception as exc:
             log.error("sync with real account failed: %s", exc)
 
-    def _check_if_any_order_filled(self) -> bool:
-        """Poll real broker for fills and update local order/balance state."""
-        if not self.account_state.orders_committed:
-            return False
-        if not self.real_account:
-            return False
+    # How often the matching loop may ask Sinopac for executions. Listings
+    # asked for by a client (orders, fills) are never throttled.
+    RECONCILE_INTERVAL_S = 5.0
 
+    def _check_if_any_order_filled(self) -> bool:
+        """Record executions of this server's orders, at most every few seconds.
+
+        Called by the matching loop. Only while some order this server placed
+        is unfinished: there is nothing to learn otherwise, and each call is a
+        Sinopac round trip.
+        """
+        unfinished = self.account_state.orders_placed + self.account_state.orders_committed
+        if not unfinished or not self.real_account:
+            return False
+        now = time.monotonic()
+        if now - getattr(self, "_last_reconcile", 0.0) < self.RECONCILE_INTERVAL_S:
+            return False
+        self._last_reconcile = now
         try:
-            if not self.real_account.is_connected():
-                self.real_account.connect()
-            # Returns List[OrderResult]; each result carries linked_order = order_id
-            broker_results: List[OrderResult] = self.real_account.sync_state()
+            self._record_executions(self.real_account.list_orders() or [])
         except Exception as exc:
             log.error("poll broker for fills failed: %s", exc)
             return False
-
-        result_by_id = {
-            r.linked_order: r
-            for r in (broker_results or [])
-            if r and r.linked_order
-        }
-
-        for order in list(self.account_state.orders_committed):
-            broker_result = result_by_id.get(order.id)
-            if not broker_result:
-                continue
-
-            if broker_result.status == OrderStatus.FILLED:
-                fill_price = (
-                    broker_result.metadata.get("fill_price", order.price)
-                    if broker_result.metadata
-                    else order.price
-                )
-                # Same settlement path as backtest and paper. The local copy
-                # this replaces did `balance -= qty_signed * fill_price` with
-                # no commission or tax, so the mirrored balance drifted from
-                # the broker's on every fill.
-                self._apply_fill(order, fill_price, datetime.now())
-                log.info("order filled: %s px=%s", order.id, fill_price)
-
-            elif broker_result.status == OrderStatus.CANCELLED:
-                self.account_state.orders_committed.remove(order)
-                self.account_state.orders_cancelled.append(order)
-                self.account_state.all_order_status[order.id] = OrderStatus.CANCELLED
-                log.info("order cancelled by broker: %s", order.id)
-
         return True
+
+    def refresh_fills(self) -> None:
+        """Bring fill_history up to date before it is read (GET /account/fills)."""
+        self._record_executions(self.real_account.list_orders() or [])
+
+    def _record_executions(self, trades: List[Trade]) -> None:
+        """Add what has executed since last time to fill_history, and settle
+        orders the broker has finished.
+
+        Only orders this server placed: their session id is on the order, and
+        an execution of someone else's order (the Sinopac app, another tool)
+        is not this server's to report. Each execution is recorded once, at
+        its own price -- the listing's cumulative quantity and value minus what
+        is already recorded -- so a limit order that fills below its limit, or
+        in parts, is recorded as it happened.
+
+        This replaces polling Sinopac's sync_state(), which lists only orders
+        still open: a filled order never appeared there, so no fill of a real
+        order was ever recorded.
+        """
+        mine = {o.id: o for o in (self.account_state.orders_placed
+                                  + self.account_state.orders_committed
+                                  + self.account_state.orders_filled
+                                  + self.account_state.orders_cancelled)}
+        recorded = self.__dict__.setdefault("_recorded", {})
+        for trade in trades:
+            order = mine.get(trade.id)
+            if order is None:
+                continue
+            qty = int(getattr(trade, "filled_quantity", 0) or 0)
+            value = float(getattr(trade, "filled_value", 0.0) or 0.0)
+            done_qty, done_value = recorded.get(order.id, (0, 0.0))
+            if qty > done_qty:
+                recorded[order.id] = (qty, value)
+                self._record_fill(order, qty - done_qty, value - done_value)
+            try:
+                status = OrderStatus(trade.status)
+            except ValueError:
+                continue
+            self._settle(order, status)
+
+    def _record_fill(self, order: Order, quantity: int, value: float) -> None:
+        side = order.action.value
+        commission = self._cost_model.calc_commission(value)
+        tax = self._cost_model.calc_tax(value, side, order.product.symbol)
+        self.account_state.fill_history.append({
+            "id": f"fill_{order.id}_{len(self.account_state.fill_history)}",
+            "order_id": order.id,
+            "symbol": order.product.symbol,
+            "action": side,
+            "quantity": quantity if side == "BUY" else -quantity,
+            "price": round(value / quantity, 4),
+            # Estimates from the cost model: Sinopac's actual charges are on
+            # its statement, not in the order listing.
+            "commission": round(commission, 2),
+            "tax": round(tax, 2),
+            "time": datetime.now().isoformat(),
+            "session_id": (order.opt_field or {}).get("session_id"),
+        })
+        log.info("order %s executed %d @ %.4f", order.id, quantity, value / quantity)
+
+    def _settle(self, order: Order, status: OrderStatus) -> None:
+        """Move a finished order to where the base class keeps finished ones."""
+        self.account_state.all_order_status[order.id] = status
+        target = {OrderStatus.FILLED: self.account_state.orders_filled,
+                  OrderStatus.CANCELLED: self.account_state.orders_cancelled,
+                  OrderStatus.REJECTED: self.account_state.orders_cancelled}.get(status)
+        if target is None:
+            return
+        for lst in (self.account_state.orders_placed, self.account_state.orders_committed):
+            if order in lst:
+                lst.remove(order)
+                target.append(order)
+                return
 
     # ─── Account queries ───────────────────────────────────────────────────────
 
@@ -192,6 +244,9 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
         try:
             broker_trades = self.real_account.list_orders()
             if broker_trades is not None:
+                # The same listing records this server's executions, so what
+                # the orders say and what the fill history says agree.
+                self._record_executions(broker_trades)
                 return broker_trades
         except Exception as exc:
             log.warning("list broker trades failed, using local: %s", exc)

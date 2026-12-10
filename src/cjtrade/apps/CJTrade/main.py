@@ -1625,20 +1625,19 @@ class RunRecorder:
         Must run before disconnect(): the fill history lives on the server, so
         this is a read over the wire, not a look at local state.
         """
-        if self.basis.scoped:
-            # A real run's executions are what the engine reconciled from the
-            # broker: the server's history of a real account does not record
-            # them all, and has no session to filter by.
-            raw = {"fill_history": list(self.basis.fills)}
-        else:
-            ctrl = client.control_plane
-            if ctrl is None:
-                log_report.warning("broker has no control plane, no fills to report")
-                return None
-            raw = ctrl.get_backtest_state(session_id=self.session_id)
-            if raw is None:
-                log_report.warning("server returned no fill history, no report")
-                return None
+        # Fills from the server for every backend, real included: arenaxd
+        # records a real order's executions from Sinopac's listing, tagged
+        # with this session, so the report, the live round trips and FinHub's
+        # fills page all read one history. The run's own ledger (RunBasis)
+        # books the same executions for its risk checks.
+        ctrl = client.control_plane
+        if ctrl is None:
+            log_report.warning("broker has no control plane, no fills to report")
+            return None
+        raw = ctrl.get_backtest_state(session_id=self.session_id)
+        if raw is None:
+            log_report.warning("server returned no fill history, no report")
+            return None
 
         # One sync for both numbers, same reason as _broker_report: a balance
         # and a position list read a round-trip apart is not a state the

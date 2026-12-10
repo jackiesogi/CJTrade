@@ -588,3 +588,21 @@ class TestShutdownSignal:
         import signal
         with pytest.raises(KeyboardInterrupt):
             bss._raise_keyboard_interrupt(signal.SIGTERM, None)
+
+
+class TestFillsRoute:
+    def test_a_backend_that_records_on_demand_is_refreshed_first(self, backend):
+        server = _server(backend, running=True)
+        calls = []
+        backend.refresh_fills = lambda: calls.append(1)
+        body = server._app.test_client().get("/api/v1/account/fills").get_json()
+        assert calls == [1] and body["stale"] is False
+
+    def test_an_unreachable_broker_serves_what_is_recorded_marked_stale(self, backend):
+        server = _server(backend, running=True)
+
+        def down():
+            raise ConnectionError("sinopac down")
+        backend.refresh_fills = down
+        body = server._app.test_client().get("/api/v1/account/fills").get_json()
+        assert body["ok"] is True and body["stale"] is True
