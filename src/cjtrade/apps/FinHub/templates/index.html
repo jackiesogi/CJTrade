@@ -7,6 +7,11 @@
     <link rel="stylesheet" href="/static/style.css">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Icons: Lucide, pinned with an integrity hash so a changed file on the
+         CDN is refused rather than run. Without it the labels still show. -->
+    <script src="https://cdn.jsdelivr.net/npm/lucide@1.89.0/dist/umd/lucide.min.js"
+            integrity="sha384-l3w3Rss/MaguVRiDBTW1Ez3kZSvUiG2kW4W4IUvQh0nvEFxQbeODaNYE9rsvpft2"
+            crossorigin="anonymous"></script>
 </head>
 <body class="bg-[#f8fafc] text-slate-900 min-h-screen">
 
@@ -32,7 +37,7 @@
             <span class="flex items-center gap-1.5"><span id="lampBroker" class="w-2 h-2 rounded-full bg-slate-300"></span><span class="text-slate-400">Broker</span></span>
         </div>
         <span id="clockDisplay" class="hidden md:block text-xs font-semibold text-slate-500 tabular-nums">--</span>
-        <button onclick="openRunModal()" class="px-3 md:px-4 py-2 text-xs font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition">▶ New Run</button>
+        <button onclick="openRunModal()" class="px-3 md:px-4 py-2 text-xs font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition inline-flex items-center gap-1.5"><i data-lucide="play" class="btn-icon"></i>New Run</button>
     </div>
 </nav>
 
@@ -48,15 +53,15 @@
         </div>
 
         <nav class="space-y-1.5 flex-grow">
-            <a href="#" onclick="showSection('dashboard')" id="nav-dashboard" class="nav-link"><span>📊</span><span>Dashboard</span></a>
-            <a href="#" onclick="showSection('runs')"      id="nav-runs"      class="nav-link"><span>🎬</span><span>Runs</span></a>
-            <a href="#" onclick="showSection('bots')"      id="nav-bots"      class="nav-link"><span>🤖</span><span>Bots</span></a>
-            <a href="#" onclick="showSection('positions')" id="nav-positions" class="nav-link"><span>💼</span><span>Positions</span></a>
-            <a href="#" onclick="showSection('orders')"    id="nav-orders"    class="nav-link"><span>📋</span><span>Orders</span></a>
-            <a href="#" onclick="showSection('market')"    id="nav-market"    class="nav-link"><span>📈</span><span>Market</span></a>
-            <a href="#" onclick="showSection('trade')"     id="nav-trade"     class="nav-link"><span>✋</span><span>Manual Trade</span></a>
-            <a href="#" onclick="showSection('editor')"    id="nav-editor"    class="nav-link"><span>✎</span><span>Strategies</span></a>
-            <a href="#" onclick="showSection('audit')"     id="nav-audit"     class="nav-link"><span>🛡️</span><span>Audit</span></a>
+            <a href="#" onclick="showSection('dashboard')" id="nav-dashboard" class="nav-link"><i data-lucide="layout-dashboard" class="nav-icon"></i><span>Dashboard</span></a>
+            <a href="#" onclick="showSection('runs')"      id="nav-runs"      class="nav-link"><i data-lucide="history" class="nav-icon"></i><span>Runs</span></a>
+            <a href="#" onclick="showSection('bots')"      id="nav-bots"      class="nav-link"><i data-lucide="bot" class="nav-icon"></i><span>Bots</span></a>
+            <a href="#" onclick="showSection('positions')" id="nav-positions" class="nav-link"><i data-lucide="briefcase-business" class="nav-icon"></i><span>Positions</span></a>
+            <a href="#" onclick="showSection('orders')"    id="nav-orders"    class="nav-link"><i data-lucide="clipboard-list" class="nav-icon"></i><span>Orders</span></a>
+            <a href="#" onclick="showSection('market')"    id="nav-market"    class="nav-link"><i data-lucide="chart-candlestick" class="nav-icon"></i><span>Market</span></a>
+            <a href="#" onclick="showSection('trade')"     id="nav-trade"     class="nav-link"><i data-lucide="arrow-left-right" class="nav-icon"></i><span>Manual Trade</span></a>
+            <a href="#" onclick="showSection('editor')"    id="nav-editor"    class="nav-link"><i data-lucide="file-code-2" class="nav-icon"></i><span>Strategies</span></a>
+            <a href="#" onclick="showSection('audit')"     id="nav-audit"     class="nav-link"><i data-lucide="shield-check" class="nav-icon"></i><span>Audit</span></a>
         </nav>
 
         <!-- Run-in-flight strip. Always visible, because everything else on
@@ -67,7 +72,7 @@
             <div class="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
                 <div id="sidebarProgress" class="bg-slate-900 h-1.5 rounded-full transition-all" style="width:0%"></div>
             </div>
-            <button id="sidebarStopBtn" onclick="stopCurrentRun()" class="hidden w-full text-xs font-bold text-red-600 bg-red-50 border border-red-100 py-2 rounded-lg hover:bg-red-100 transition">■ Stop run</button>
+            <button id="sidebarStopBtn" onclick="stopCurrentRun()" class="hidden w-full text-xs font-bold text-red-600 bg-red-50 border border-red-100 py-2 rounded-lg hover:bg-red-100 transition inline-flex items-center justify-center gap-1.5"><i data-lucide="square" class="btn-icon"></i>Stop run</button>
         </div>
 
         <div class="bg-slate-900 p-4 md:p-5 rounded-2xl text-white">
@@ -91,7 +96,7 @@
                     <label class="flex items-center gap-2 text-xs font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3">
                         <input type="checkbox" id="autoRefresh" checked class="accent-slate-900"> Auto
                     </label>
-                    <button onclick="refreshAll()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none">🔄 Refresh</button>
+                    <button onclick="refreshAll()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
                 </div>
             </section>
 
@@ -156,7 +161,7 @@
                     <h2 class="text-lg md:text-2xl font-bold">Runs</h2>
                     <p class="text-xs text-slate-500 mt-1">FinHub starts the broker and the engine, and stops them when it stops</p>
                 </div>
-                <button onclick="openRunModal()" class="px-4 md:px-6 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition w-full sm:w-auto">▶ New Run</button>
+                <button onclick="openRunModal()" class="px-4 md:px-6 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition w-full sm:w-auto inline-flex items-center justify-center gap-2"><i data-lucide="play" class="btn-icon"></i>New Run</button>
             </section>
 
             <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
@@ -229,7 +234,7 @@
                     <h2 class="text-lg md:text-2xl font-bold">Positions</h2>
                     <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">balance</code> + <code class="font-mono">lspos</code></p>
                 </div>
-                <button onclick="loadAccount()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition">🔄 Refresh</button>
+                <button onclick="loadAccount()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition inline-flex items-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
             </section>
             <section class="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Cash</p><div class="text-2xl font-black tabular-nums" id="posBalance">—</div></div>
@@ -258,8 +263,8 @@
                     <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">lsodr</code>, <code class="font-mono">cancel</code></p>
                 </div>
                 <div class="flex gap-2 w-full sm:w-auto">
-                    <button onclick="loadOrders()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none">🔄 Refresh</button>
-                    <button onclick="cancelAll()" class="px-4 py-2.5 text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition flex-1 sm:flex-none">✕ Cancel all</button>
+                    <button onclick="loadOrders()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
+                    <button onclick="cancelAll()" class="px-4 py-2.5 text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="x" class="btn-icon"></i>Cancel all</button>
                 </div>
             </section>
             <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">

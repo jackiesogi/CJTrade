@@ -1612,6 +1612,9 @@ async function submitStrategy(event) {
 window.addEventListener('popstate', () => showSection(currentPage(), false));
 
 document.addEventListener('DOMContentLoaded', async () => {
+    // Swap each <i data-lucide> for its SVG. Skipped if the CDN script did not
+    // load: the labels carry the meaning, the icons only help find them.
+    if (window.lucide) lucide.createIcons({ attrs: { 'stroke-width': 1.75 } });
     if (!token()) { window.location.href = '/login'; return; }
 
     try {
