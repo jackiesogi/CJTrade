@@ -37,6 +37,7 @@ The Kbar is the broker's closed 1m bar, passed to on_bar as it arrives. It is
 the same type, with the same meaning, that BacktestEngine feeds a strategy, so
 a strategy cannot tell the two runners apart.
 """
+import os
 import signal
 import sys
 import time
@@ -466,7 +467,8 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                 order = build_order(bot_id, session_id, sig, bar)
                 inflight[sig.symbol] = InFlight(order_id=order.id, bar_sent=bar_index)
                 push_socket.send(protocol.encode(
-                    OrderIntent(bot_id=bot_id, order=order, reason=sig.reason)
+                    OrderIntent(bot_id=bot_id, order=order, reason=sig.reason,
+                                token=os.environ.get(protocol.BOT_TOKEN_ENV, ""))
                 ))
 
             # After the signals, so the status reflects the orders this bar

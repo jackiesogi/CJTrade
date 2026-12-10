@@ -500,6 +500,72 @@ class TestRealPreTradeChecks:
         assert report.event.new_status == OrderStatus.FILLED
 
 
+class TestCancelReconciliation:
+    def test_a_cancelled_orders_reservation_holds_until_its_fills_are_booked(self):
+        """Other bots trade while the listing is read; the cancelled order's
+        budget must still count against them until its fills are booked."""
+        eng, broker = real_engine(budget=10_000.0)
+        run(eng.execute(intent(qty=50, price=100, order_id="a1")))
+        seen = []
+
+        def list_orders():
+            # The moment another bot could act: before booking.
+            seen.append(("a1" in eng._open, eng.basis.ledger_cash))
+            return [SimpleNamespace(id="a1", status="CANCELLED",
+                                    filled_quantity=45, filled_value=4455.0)]
+        broker.list_orders = list_orders
+        [report] = run(eng.cancel_open_orders(T1))
+        assert seen == [(True, 10_000.0)]           # still reserved during the read
+        assert eng._open == {} and eng.basis.held("2330") == 45
+        assert report.balance == pytest.approx(10_000 - 4455 - eng.basis._costs.calc_commission(4455))
+        assert report.position.quantity == 45      # built after booking
+
+    def test_an_unreadable_listing_keeps_the_orders_tracked(self):
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="a1")))
+        broker.list_orders = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        assert run(eng.cancel_open_orders(T1)) == []
+        assert "a1" in eng._open                  # settled by the next refresh
+
+    def test_a_part_fill_stays_in_the_gates_exposure(self):
+        """Released in full, the same bot could buy again past its allocation."""
+        g = gate(max_notional_per_bot=5000)
+        eng, broker = real_engine()
+        eng.gate = g
+        run(eng.execute(intent(qty=40, price=100, order_id="a1")))
+        broker.trades = [SimpleNamespace(id="a1", status="CANCELLED",
+                                         filled_quantity=30, filled_value=3000.0)]
+        run(eng.poll_open_orders(T1))
+        assert g.exposure("Bot_A") == pytest.approx(3000.0)
+        again = run(eng.execute(intent(qty=40, price=100, order_id="a2", reason="x")))
+        assert again.event.new_status == OrderStatus.REJECTED
+
+
+class TestLatePlacement:
+    def test_a_placement_back_after_its_bot_stopped_is_cancelled_on_arrival(self):
+        import threading
+        release = threading.Event()
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        slow = broker.place_order
+
+        def place(order):
+            release.wait(2)
+            return slow(order)
+        broker.place_order = place
+        eng = engine.ExecutionEngine(broker)
+
+        async def scenario():
+            task = asyncio.ensure_future(eng.execute(intent(order_id="late")))
+            await asyncio.sleep(0.05)
+            eng.fence("Bot_A")
+            assert await eng.drain("Bot_A", timeout=0.1) is False
+            assert eng.open_order_ids("Bot_A") == ["late"]     # reported unresolved
+            release.set()
+            await task
+        run(scenario())
+        assert broker.cancelled == ["late"] and eng._open == {}
+
+
 class TestFencing:
     def test_a_fenced_bot_is_refused_without_a_broker_call(self):
         broker = FakeBroker()

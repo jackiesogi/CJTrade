@@ -217,17 +217,28 @@ class RiskGate:
             self._resting[order_id] = (bot_id, symbol, action,
                                        int(quantity), float(price))
 
-    def record_outcome(self, order_id: str, filled: bool) -> None:
-        """An order reached a terminal state, filled in full or not at all.
+    def record_outcome(self, order_id: str, filled: bool,
+                       executed: Optional[int] = None) -> None:
+        """An order reached a terminal state.
+
+        `filled` means all of it executed. Otherwise `executed` is how much
+        did before the rest was cancelled or expired: that part is held like
+        a fill, and only the unfilled remainder's reservation is released.
+        Released in full, a part-filled buy let the same bot buy again past
+        its allocation.
 
         An order the gate is not holding is ignored: one the broker rejected
         on placement was never recorded, and an order resolved twice (a cancel
         racing a fill) must only count once.
         """
         entry = self._resting.pop(order_id, None)
-        if entry is None or not filled:
+        if entry is None:
             return
         bot_id, symbol, action, quantity, price = entry
+        if not filled:
+            quantity = min(int(executed or 0), quantity)
+            if quantity <= 0:
+                return
         lot = self._held.setdefault((bot_id, symbol), [0.0, 0.0])
         if action == "BUY":
             lot[0] += quantity

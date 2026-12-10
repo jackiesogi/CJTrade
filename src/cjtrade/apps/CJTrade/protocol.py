@@ -105,6 +105,11 @@ FEED_STATUS_TOPIC = "__feed__"
 FEED_SYNC_REASON = "waiting for every bot"
 
 
+# How master hands each bot its secret at spawn: in the environment, not in
+# argv, which every process on the machine can read through ps.
+BOT_TOKEN_ENV = "CJ_BOT_TOKEN"
+
+
 def price_feed_address(port: int = DEFAULT_PRICE_FEED_PORT) -> str:
     """Where master publishes bars and order reports; master binds, bots connect."""
     return f"tcp://{SOCKET_HOST}:{port}"
@@ -157,6 +162,10 @@ class OrderIntent:
     bot_id: str
     order: Order
     reason: str = ""
+    # The bot's per-run secret (BOT_TOKEN_ENV). The intent socket is open to
+    # any local process; this is what makes an intent the bot's own, since
+    # bot_id alone is just a name anybody can type.
+    token: str = ""
 
 
 @dataclass

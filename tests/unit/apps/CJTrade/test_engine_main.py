@@ -47,6 +47,8 @@ class FakeWire:
         self.handshakes = set(self.bots if handshakes is None else handshakes)
         self.orders = dict(orders or {})
         self.sent, self.bound, self.hooks = [], [], []
+        # Each bot's token, as main() handed it over at spawn.
+        self.tokens: dict[str, str] = {}
         self._queue = None
         self._shaken = set()
 
@@ -73,7 +75,8 @@ class FakeWire:
                 if sym != topic or bot not in self.answers:
                     continue
                 if self.orders.get(bot) == msg.seq:
-                    self._push(protocol.OrderIntent(bot_id=bot, order=buy(sym)))
+                    self._push(protocol.OrderIntent(bot_id=bot, order=buy(sym),
+                                                    token=self.tokens.get(bot, "")))
                 self._push(status(bot, msg.seq, msg.bar.timestamp))
 
     def _push(self, msg):
@@ -227,9 +230,12 @@ class Run:
             self.runner.cleaned += 1
         self.runner.cleanup = cleanup
 
-        async def spawn(*argv):
+        async def spawn(*argv, env=None):
             proc = FakeProc(argv)
+            proc.env = env or {}
             self.procs.append(proc)
+            # argv is python -u -m <module> <bot_id> ...
+            self.wire.tokens[argv[4]] = proc.env.get(protocol.BOT_TOKEN_ENV, "")
             return proc
 
         async def start_status(view, port):
@@ -583,3 +589,33 @@ class TestServerBinding:
         account.identities = [{}]
         r = run(account=account)()
         assert r.account.bound is None and len(r.procs) == 2
+
+
+class TestBotAuthentication:
+    """The intent socket is open to every local process; a bot_id is not
+    proof of being that bot."""
+
+    def test_each_bot_gets_its_own_secret_in_its_environment(self, run):
+        r = run()()
+        tokens = [p.env[protocol.BOT_TOKEN_ENV] for p in r.procs]
+        assert len(set(tokens)) == 2 and all(len(t) >= 32 for t in tokens)
+        assert not any(t in " ".join(map(str, p.argv)) for t, p in zip(tokens, r.procs))
+
+    def test_an_intent_without_its_bots_token_is_dropped(self, run):
+        wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
+        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire)
+        wire.tokens = _ForgedTokens()
+        r()
+        assert r.account.placed == []
+
+    def test_an_intent_with_its_bots_token_is_placed(self, run):
+        wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
+        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire)()
+        assert len(r.account.placed) == 1
+
+
+class _ForgedTokens(dict):
+    """Ignores what main() hands over: every intent carries a wrong token."""
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, "forged")
