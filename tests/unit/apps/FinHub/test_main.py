@@ -398,6 +398,65 @@ def test_run_config_refuses_real_mode():
         _parse(symbols=["2317"], mode="real")
 
 
+# ── supervisor: starting and stopping ────────────────────────────────────────
+
+class _FakeArenaX:
+    def __init__(self, up=True, backend="backtest", running=True):
+        self.up, self.backend, self.running = up, backend, running
+
+    async def is_up(self):
+        return self.up
+
+    async def health(self):
+        return {"backend": self.backend, "running": self.running}
+
+
+def _recording_supervisor(tmp_path, fake):
+    """A supervisor over `fake` that records what it would spawn."""
+    from cjtrade.apps.FinHub.clients import RunSupervisor
+    sup = RunSupervisor(log_dir=tmp_path / "logs", arenax_client_factory=lambda *a: fake)
+    spawned = []
+    sup._spawn_engine = lambda cfg, roster=None: spawned.append(("engine", cfg.mode, roster))
+    sup._spawn_broker = lambda cfg: spawned.append(("broker", cfg.mode))
+    return sup, spawned
+
+
+STRATEGY = [(1, "Mine", "2317", "def on_bar(bar, account):\n    pass\n")]
+
+
+def test_a_server_that_vanishes_during_a_reused_start_is_a_supervisor_error(tmp_path):
+    """A BrokerError from the reuse check used to escape as a 500, with the
+    run row stuck at "starting"."""
+    import asyncio
+
+    class Vanishing(_FakeArenaX):
+        async def health(self):
+            raise BrokerError("broker unreachable at http://127.0.0.1:8802")
+    sup, spawned = _recording_supervisor(tmp_path, Vanishing())
+    with pytest.raises(SupervisorError, match="stopped answering"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="backtest"), 1, STRATEGY))
+    assert spawned == []
+
+
+def test_stop_for_a_run_that_is_not_in_flight_stops_nothing(tmp_path):
+    """The watcher of a finished run, or a stale Stop click, must not stop the
+    run that started after it."""
+    import asyncio
+    sup, spawned = _recording_supervisor(tmp_path, _FakeArenaX())
+    asyncio.run(sup.start(_parse(symbols=["2317"], mode="backtest"), 2, STRATEGY))
+    stopped = []
+
+    async def record():
+        stopped.append(True)
+        return {"stopped": []}
+    sup._stop_children = record
+    with pytest.raises(SupervisorError, match="not the one in flight"):
+        asyncio.run(sup.stop(run_id=1))
+    assert stopped == []
+    asyncio.run(sup.stop(run_id=2))
+    assert stopped == [True]
+
+
 # ── supervisor state ────────────────────────────────────────────────────────
 
 def test_supervisor_starts_idle(client, authed):

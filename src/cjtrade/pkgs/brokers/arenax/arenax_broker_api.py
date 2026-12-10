@@ -164,6 +164,48 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
         from cjtrade.pkgs.marketdata.arenax import ArenaXMarketData
         return ArenaXMarketData(self)
 
+    def server_identity(self) -> dict:
+        """Which server is answering: its ``backend`` and ``instance`` id.
+
+        Raises
+        ------
+        ConnectionError
+            The server did not answer /health.
+        """
+        health = self.middleware.check_health()
+        if not health:
+            raise ConnectionError(
+                f"ArenaX server at {self.host}:{self.port} did not answer /health")
+        return {"backend": health.get("backend"), "instance": health.get("instance")}
+
+    def bind_instance(self, instance: str) -> None:
+        """Send every later request to server process `instance` only.
+
+        Another process answering on the same port refuses them (409), so an
+        order meant for this server is never placed on a replacement.
+        """
+        self.middleware.instance = instance
+
+    def account_snapshot(self) -> tuple[float, List[Position]]:
+        """Balance and positions from one GET /api/v1/account.
+
+        Returns
+        -------
+        tuple of (float, List[Position])
+
+        Raises
+        ------
+        ConnectionError
+            The server did not answer or sent no balance.
+        """
+        summary = self._account_summary()
+        balance = summary.get("balance")
+        if balance is None:
+            raise ConnectionError(
+                f"ArenaX server at {self.host}:{self.port} answered "
+                f"GET /api/v1/account with no balance")
+        return float(balance), [Position(**p) for p in (summary.get("positions") or [])]
+
     def get_positions(self) -> List[Position]:
         """Return current positions from the server.
 
@@ -418,9 +460,15 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
 
         res = self.middleware.place_order(order)
 
-        insert_new_order_to_db(conn=self.db, username=self.username, order=order)
-        # insert_new_order_to_db always writes 'PLACED'; update to actual status immediately
-        update_order_status_to_db(conn=self.db, oid=order.id, status=res.status.value, updated_at=order.created_at)
+        # The server has the order now. A failure to record it locally must
+        # not reach the caller as a failed placement, or a live order is
+        # treated as one that never happened.
+        try:
+            insert_new_order_to_db(conn=self.db, username=self.username, order=order)
+            # insert_new_order_to_db always writes 'PLACED'; update to actual status immediately
+            update_order_status_to_db(conn=self.db, oid=order.id, status=res.status.value, updated_at=order.created_at)
+        except Exception as e:
+            log.error("order %s placed but not recorded in the mirror: %s", order.id, e)
         return res
 
 

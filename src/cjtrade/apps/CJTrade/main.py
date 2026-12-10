@@ -47,6 +47,7 @@ import json
 import logging
 import os
 import random
+import signal
 import sys
 import time
 import uuid
@@ -224,6 +225,9 @@ CLOCK = "replay"             # "scaled" | "replay" | "realtime"
 # fields because they are properties of this engine, not of the market being
 # simulated. None switches a control off.
 RISK_MAX_ORDERS_PER_BAR = 3      # a strategy firing more than this per bar is a bug
+# How many identified order listings in a row must omit a placement whose
+# answer was lost before it is taken as never placed.
+UNLISTED_POLLS = 3
 RISK_MAX_LOSS_PCT = 0.25         # equity down this far halts new orders
 RISK_DUPLICATE_WINDOW_BARS = 3   # identical order within this many bars is refused
 
@@ -805,6 +809,11 @@ class EventHub:
 #  call for sinopac -- and only when something is actually resting.
 # ══════════════════════════════════════════════════════════════════════════════
 
+def server_identity(client: AccountClient) -> dict:
+    """The ArenaX server's ``backend`` and ``instance``, from /health."""
+    return client.broker_api.server_identity()
+
+
 @dataclass
 class _PaperAccount:
     """Per-bot ledger for the no-broker path."""
@@ -827,6 +836,12 @@ class ExecutionEngine:
         # The Order is kept because a status refresh only tells us the status;
         # symbol, action, quantity and price have to come from somewhere.
         self._open: dict[str, tuple[str, Order]] = {}
+        # Placements whose answer was lost: they may or may not be at the
+        # broker. Tracked in _open like any resting order, and released only
+        # once the broker settles them or has not listed them for
+        # UNLISTED_POLLS identified refreshes in a row.
+        self._uncertain: set[str] = set()
+        self._unlisted: dict[str, int] = {}
 
     def _account_for(self, bot_id: str) -> _PaperAccount:
         return self._ledger.setdefault(bot_id, _PaperAccount(self.initial_balance))
@@ -868,9 +883,12 @@ class ExecutionEngine:
 
         By order id, so the gate ignores what it never recorded (an order the
         broker rejected on placement) and counts each order only once."""
-        if self.gate is None or protocol.is_resting(status):
+        if protocol.is_resting(status):
             return
-        self.gate.record_outcome(order_id, filled=(status == OrderStatus.FILLED))
+        self._uncertain.discard(order_id)
+        self._unlisted.pop(order_id, None)
+        if self.gate is not None:
+            self.gate.record_outcome(order_id, filled=(status == OrderStatus.FILLED))
 
     # ── broker path ───────────────────────────────────────────────────────────
 
@@ -881,8 +899,29 @@ class ExecutionEngine:
             # and hand back a different id, which would make the bot's order id
             # and the broker's unrelatable. This keeps one id end to end.
             result = self.client.place_order(order)
-        except Exception as e:
+        except ValueError as e:
+            # The server answered and said no (ArenaXMiddleWare.place_order).
             return self._broker_report(intent, OrderStatus.REJECTED, 0, str(e))
+        except Exception as e:
+            # No answer, or an answer lost after the server acted on it: the
+            # order may be live. Calling that REJECTED released its budget and
+            # dropped it from the orders a refresh reconciles and a stop
+            # cancels. Keep it tracked under our own id, which is the id ArenaX
+            # uses, until a refresh or a cancel settles it.
+            log.error("%sorder %s outcome unknown, keeping it tracked: %s",
+                      _at(order.created_at), order.id[:8], e)
+            self._open[order.id] = (intent.bot_id, order)
+            self._uncertain.add(order.id)
+            if self.gate is not None:
+                self.gate.record_submitted(intent.bot_id, order.product.symbol,
+                                           order.action.value, order.quantity,
+                                           order.price, order_id=order.id)
+            # PLACED, a resting status, so the bot holds the symbol as it does
+            # for any order still at the broker. UNKNOWN would end the order
+            # in the bot's eyes and let it send another while this one may be
+            # live.
+            return self._broker_report(intent, OrderStatus.PLACED, 0,
+                                       f"outcome unknown, still tracked: {e}")
 
         # The id the broker answers with, which for ArenaX is the id we sent
         # (OrderResult.linked_order), but do not assume that.
@@ -920,6 +959,7 @@ class ExecutionEngine:
         for trade in trades or []:
             if trade.id not in self._open:
                 continue
+            self._unlisted.pop(trade.id, None)      # seen: the count restarts
             status = _as_status(trade.status)
             if protocol.is_resting(status):
                 continue
@@ -937,11 +977,25 @@ class ExecutionEngine:
         # hears a verdict, so silence here is a silent trading halt.
         #
         # Only when the broker listed *something* — an empty list is more likely
-        # a hiccup than every order vanishing at once.
-        if trades:
+        # a hiccup than every order vanishing at once — and only when every
+        # order it listed is identified. Sinopac lists an order whose id
+        # mapping it could not read as "N/A", so absence from such a list
+        # proves nothing.
+        identified = trades and all(t.id and t.id != "N/A" for t in trades)
+        if identified:
             listed = {t.id for t in trades}
             for order_id in [oid for oid in self._open if oid not in listed]:
+                if order_id in self._uncertain:
+                    # It may never have reached the broker, or the listing
+                    # may lag. Released only after several refreshes agree.
+                    self._unlisted[order_id] = self._unlisted.get(order_id, 0) + 1
+                    if self._unlisted[order_id] < UNLISTED_POLLS:
+                        continue
                 bot_id, order = self._open.pop(order_id)
+                if order_id in self._uncertain:
+                    # Established now: the broker never had it, so nothing
+                    # was spent and its reservation goes back.
+                    self._note_outcome(order_id, OrderStatus.UNKNOWN)
                 log.warning("%sorder %s no longer listed by broker, "
                             "reporting UNKNOWN", _at(as_of), order_id[:8])
                 reports.append(self._broker_report(
@@ -988,11 +1042,14 @@ class ExecutionEngine:
             # rejection of the cancel, not of the order.
             status = result.status if result else OrderStatus.UNKNOWN
             message = (result.message if result and result.message else reason)
-            self._open.pop(order_id, None)
             # Only an outcome the cancel establishes. A refused cancel usually
             # means the order filled first, so releasing its capital here would
-            # hand the bot money it has already spent; it stays counted.
+            # hand the bot money it has already spent; it stays counted. It
+            # also stays tracked: if the cancel simply failed, the order may
+            # still be live, and the next refresh, cancel pass or the leftover
+            # report below has to be able to see it.
             if status in (OrderStatus.CANCELLED, OrderStatus.FILLED):
+                self._open.pop(order_id, None)
                 self._note_outcome(order_id, status)
             else:
                 log.warning("%scancel %s answered %s; capital stays reserved",
@@ -1032,19 +1089,29 @@ class ExecutionEngine:
     def _broker_report(self, intent: OrderIntent, status: OrderStatus,
                        filled_qty: int, message: str,
                        timestamp: datetime | None = None) -> OrderReport:
+        """The report for an order outcome, with the account's cash and position.
+
+        Never raises for an unreadable account. The outcome is the part that
+        matters, and a raise here used to end a cancel pass after its first
+        order, leaving the rest live. Without a read the report carries no
+        account data (balance None), and the bot keeps what it last knew.
+        """
         order = intent.order
         symbol = order.product.symbol
+        event = self._event(order, status, filled_qty, message, timestamp)
         # One sync for both numbers: get_balance() and get_positions() would
         # each run a full account sync and give two reads taken a round-trip
         # apart, which is not a state the account was ever actually in.
-        state = self.client.get_account_state()
+        try:
+            state = self.client.get_account_state()
+        except Exception as e:
+            log.warning("%saccount unreadable for the %s report on %s: %s",
+                        _at(timestamp or order.created_at), status.value,
+                        order.id[:8], e)
+            return OrderReport(bot_id=intent.bot_id, event=event, balance=None)
         position = next((p for p in state.positions if p.symbol == symbol), None)
-        return OrderReport(
-            bot_id=intent.bot_id,
-            event=self._event(order, status, filled_qty, message, timestamp),
-            balance=state.balance,
-            position=position,
-        )
+        return OrderReport(bot_id=intent.bot_id, event=event,
+                           balance=state.balance, position=position)
 
     # ── paper path (no broker session) ────────────────────────────────────────
 
@@ -1660,6 +1727,31 @@ async def main(args: argparse.Namespace | None = None):
         log.error("ArenaX broker conn failed (port %s), aborting", port)
         return
 
+    # The run trades on whatever answers this port, so check what that is
+    # before anything else: the backend --backend names, and which server
+    # process it is. Every later request is bound to that process
+    # (bind_instance), so if another arenaxd takes the port mid-run -- a
+    # backtest swapped for a paper or real one included -- it refuses this
+    # run's orders, cancels and reads. Done here, not in FinHub, so a run
+    # started from the command line gets the same check.
+    try:
+        identity = await asyncio.to_thread(server_identity, account_client)
+    except Exception as e:
+        log.warning("ArenaX on port %s did not say who it is (%s); running "
+                    "without the server check", port, e)
+        identity = {}
+    backend, server_instance = identity.get("backend"), identity.get("instance")
+    if backend and backend != cfg.backend_mode:
+        log.error("--backend=%s, but the server on port %s runs backend %r; "
+                  "aborting", cfg.backend_mode, port, backend)
+        account_client.disconnect()
+        return
+    if server_instance:
+        account_client.broker_api.bind_instance(server_instance)
+    elif identity:
+        log.warning("the server on port %s reports no instance id; restart it "
+                    "to have this run bound to it", port)
+
     # Before spawning bots: ReplayClock does its kbar fetch and clock alignment
     # here, and there is no point feeding bots if that fails.
     try:
@@ -1917,6 +2009,15 @@ async def main(args: argparse.Namespace | None = None):
         # bar would just hold the loop while the server is down.
         nonlocal account_read_failures
         try:
+            # Live runs only: under replay the bound requests already refuse
+            # a replacement, and a /health per replayed bar would slow it.
+            if server_instance and cfg.is_live:
+                now_serving = (await asyncio.to_thread(
+                    server_identity, account_client)).get("instance")
+                if now_serving != server_instance and not gate.halted:
+                    gate.halt(f"the ArenaX server on port {port} is not the one "
+                              f"this run started on — refusing new orders")
+                    log_risk.error("%sKILL SWITCH: %s", _at(as_of), gate.halt_reason)
             state = await asyncio.to_thread(account_client.get_account_state)
         except Exception as e:
             account_read_failures += 1
@@ -2006,8 +2107,20 @@ async def main(args: argparse.Namespace | None = None):
         STATUS_PORT,
     )
 
+    # SIGTERM -- how FinHub's Stop and most process managers end a process --
+    # would otherwise kill it outright and skip the teardown below, leaving
+    # resting orders live at the broker. Cancelling the main task turns it
+    # into the same path a finished run or Ctrl-C takes.
+    stopping = asyncio.current_task()
+    try:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stopping.cancel)
+    except (NotImplementedError, RuntimeError, ValueError):
+        pass        # Windows, or not the main thread: no handler to install
+
     try:
         await hub.start(pub_socket)
+    except asyncio.CancelledError:
+        log.info("stop requested; cancelling resting orders before exiting")
     finally:
         # First, so a poller cannot catch the engine half dismantled: what
         # follows cancels orders and kills the bots, and a /status answered
@@ -2110,7 +2223,10 @@ def cli(argv=None) -> None:
     The command line is parsed first, so --help and an unknown or misspelt
     option answer at once: the form used to ignore both and start prompting.
     """
-    asyncio.run(main(build_parser().parse_args(argv)))
+    try:
+        asyncio.run(main(build_parser().parse_args(argv)))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

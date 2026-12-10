@@ -128,7 +128,12 @@ class LocalLedgerMirror:
         Applied for every report, including rejections: a rejection still tells
         us master's current balance, and in the resting case it is the only
         thing that will.
+
+        A report without account data (balance None) changes nothing: master
+        could not read the account, which says nothing about what is in it.
         """
+        if report.balance is None:
+            return
         self.balance = report.balance
         symbol = report.event.symbol
         if report.position is not None:
