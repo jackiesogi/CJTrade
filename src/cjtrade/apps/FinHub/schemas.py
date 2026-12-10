@@ -53,6 +53,10 @@ class RunCreate(BaseModel):
     speed: float = 1.0
     start_date: str = ""
     interval: str = "1m"          # 1m|5m|15m|30m|1h|1d — what one bar is
+    confirm: bool = Field(
+        default=False,
+        description="Must be true for mode=real: the bots place real orders "
+                    "on the Sinopac account.")
 
 
 class RunSchema(BaseModel):

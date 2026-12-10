@@ -45,11 +45,21 @@ class Settings(BaseSettings):
     ARENAX_HOST: str = "127.0.0.1"
     ARENAX_PORT: int = 8802
     ARENAX_API_KEY: str = "testkey123"
+    # FinHub usernames allowed to start real-money runs, comma separated.
+    # Empty, the default, allows nobody. Anyone who can register can sign in,
+    # and signing in must not be enough to automate trading on the Sinopac
+    # account behind the real arenaxd. Set it in finhub.env:
+    #     FINHUB_REAL_TRADING_USERS=alice
+    REAL_TRADING_USERS: str = ""
     # The interpreter that runs the broker, the engine and strategy-tool: this
     # one, so they are the cjtrade FinHub was installed with.
     PYTHON: str = sys.executable
     # Where a run's captured stdout/stderr goes.
     RUN_LOG_DIR: Path = paths.data_dir() / "finhub" / "run_logs"
+
+    def may_trade_real(self, username: str) -> bool:
+        allowed = {u.strip() for u in self.REAL_TRADING_USERS.split(",") if u.strip()}
+        return username in allowed
 
     @property
     def engine_base_url(self) -> str:

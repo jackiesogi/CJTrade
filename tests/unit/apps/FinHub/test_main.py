@@ -363,7 +363,7 @@ def test_run_config_refuses_anything_that_is_not_a_symbol(symbols):
     {"days": 0}, {"days": 20000}, {"days": -5},
     {"fund": 1}, {"fund": 10 ** 12},
     {"speed": -1},
-    {"mode": "real"}, {"mode": "nonsense"},
+    {"mode": "nonsense"},
     {"start_date": "yesterday"},
 ])
 def test_run_config_bounds_every_number(kwargs):
@@ -391,11 +391,10 @@ def test_run_config_allows_an_empty_start_date():
     assert _parse(symbols=["2317"], start_date="").start_date == ""
 
 
-def test_run_config_refuses_real_mode():
-    """"real" is a CJTrade backend that trades an actual account. It is not on
-    the list a web form can pick from."""
-    with pytest.raises(SupervisorError):
-        _parse(symbols=["2317"], mode="real")
+def test_run_config_takes_real_mode_without_a_replay_start():
+    cfg = _parse(symbols=["2317"], mode="real", start_date="2025-01-02")
+    assert cfg.mode == "real"
+    assert cfg.start_date == ""          # live: the wall clock, no replay
 
 
 # ── supervisor: starting and stopping ────────────────────────────────────────
@@ -455,6 +454,106 @@ def test_stop_for_a_run_that_is_not_in_flight_stops_nothing(tmp_path):
     assert stopped == []
     asyncio.run(sup.stop(run_id=2))
     assert stopped == [True]
+
+
+# ── real runs ───────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def real_allowed(client, authed, monkeypatch):
+    me = client.get("/api/v1/auth/me", headers=authed).json()["username"]
+    monkeypatch.setattr(main.settings, "REAL_TRADING_USERS", f"someone,{me}")
+
+
+def test_a_real_run_is_refused_for_a_user_not_on_the_list(client, authed, monkeypatch):
+    """Being able to sign in is not permission to automate trading on the
+    Sinopac account. Empty, the default, allows nobody."""
+    monkeypatch.setattr(main.settings, "REAL_TRADING_USERS", "")
+    res = client.post("/api/v1/runs", headers=authed,
+                      json={"symbols": ["2454"], "mode": "real", "confirm": True})
+    assert res.status_code == 403
+    assert "FINHUB_REAL_TRADING_USERS" in res.json()["detail"]
+
+
+def test_a_real_run_without_confirmation_is_refused(client, authed, real_allowed):
+    res = client.post("/api/v1/runs", headers=authed,
+                      json={"symbols": ["2454"], "mode": "real"})
+    assert res.status_code == 422
+    assert "confirm=true" in res.json()["detail"]
+
+
+def test_a_real_run_with_no_qualifying_strategy_is_refused_not_defaulted(
+        client, authed, monkeypatch, real_allowed):
+    """A backtest with nothing chosen runs the engine's built-in bots. A real
+    run must not: nobody picked those for the account."""
+    async def must_not_start(*a, **k):
+        raise AssertionError("the supervisor was asked to start a real run")
+    monkeypatch.setattr(main.supervisor, "start", must_not_start)
+    before = len(client.get("/api/v1/runs", headers=authed).json())
+    res = client.post("/api/v1/runs", headers=authed,
+                      json={"symbols": ["2454"], "mode": "real", "confirm": True})
+    assert res.status_code == 422
+    assert "at least one enabled strategy" in res.json()["detail"]
+    # Refused before anything was recorded as a run.
+    assert len(client.get("/api/v1/runs", headers=authed).json()) == before
+
+
+@pytest.mark.parametrize("fake,match", [
+    (_FakeArenaX(up=False, backend="real"), "none is on port"),
+    (_FakeArenaX(backend="paper"), "is paper, not real"),
+    (_FakeArenaX(backend=None), "unknown backend"),
+    (_FakeArenaX(backend="real", running=False), "not ready"),
+])
+def test_a_real_run_needs_a_real_arenaxd_already_running(tmp_path, fake, match):
+    import asyncio
+    sup, spawned = _recording_supervisor(tmp_path, fake)
+    with pytest.raises(SupervisorError, match=match):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert spawned == []                 # never starts a broker or engine
+    assert sup.run_id is None            # and leaves no half-started run
+
+
+def test_a_real_run_without_strategies_is_refused_by_the_supervisor_too(tmp_path):
+    import asyncio
+    sup, spawned = _recording_supervisor(tmp_path, _FakeArenaX(backend="real"))
+    with pytest.raises(SupervisorError, match="built-in bots"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, []))
+    assert spawned == []
+
+
+def test_a_real_run_attaches_to_the_server_and_starts_only_the_engine(tmp_path):
+    import asyncio
+    sup, spawned = _recording_supervisor(tmp_path, _FakeArenaX(backend="real"))
+    info = asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert info["broker_reused"] is True
+    assert [s[:2] for s in spawned] == [("engine", "real")]
+    assert spawned[0][2] is not None     # always with a roster
+
+
+def test_finhub_never_spawns_a_real_broker(tmp_path):
+    from cjtrade.apps.FinHub.clients import RunSupervisor
+    sup = RunSupervisor(log_dir=tmp_path)
+    with pytest.raises(SupervisorError, match="does not start one"):
+        sup._spawn_broker(_parse(symbols=["2317"], mode="real"))
+
+
+def test_a_paper_run_against_a_real_server_says_how_to_proceed(tmp_path):
+    import asyncio
+    sup, spawned = _recording_supervisor(tmp_path, _FakeArenaX(backend="real"))
+    with pytest.raises(SupervisorError, match="start a real run"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="paper"), 1, STRATEGY))
+
+
+def test_a_real_server_that_stops_answering_mid_check_is_a_supervisor_error(tmp_path):
+    """A BrokerError here was a 500 that left the run row at "starting"."""
+    import asyncio
+
+    class Vanishing(_FakeArenaX):
+        async def health(self):
+            raise BrokerError("broker unreachable at http://127.0.0.1:8802")
+    sup, spawned = _recording_supervisor(tmp_path, Vanishing(backend="real"))
+    with pytest.raises(SupervisorError, match="stopped answering"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert spawned == []
 
 
 # ── supervisor state ────────────────────────────────────────────────────────
