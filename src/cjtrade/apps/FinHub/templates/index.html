@@ -8,10 +8,13 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Icons: Lucide, pinned with an integrity hash so a changed file on the
-         CDN is refused rather than run. Without it the labels still show. -->
-    <script src="https://cdn.jsdelivr.net/npm/lucide@1.89.0/dist/umd/lucide.min.js"
+         CDN is refused rather than run. Without it the labels still show.
+         async, not defer: a stalled deferred script would still hold back
+         DOMContentLoaded, which is where app.js starts the page. drawIcons()
+         runs from here or from app.js, whichever comes last. -->
+    <script async src="https://cdn.jsdelivr.net/npm/lucide@1.89.0/dist/umd/lucide.min.js"
             integrity="sha384-l3w3Rss/MaguVRiDBTW1Ez3kZSvUiG2kW4W4IUvQh0nvEFxQbeODaNYE9rsvpft2"
-            crossorigin="anonymous"></script>
+            crossorigin="anonymous" onload="window.drawIcons && drawIcons()"></script>
 </head>
 <body class="bg-[#f8fafc] text-slate-900 min-h-screen">
 

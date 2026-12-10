@@ -1611,10 +1611,20 @@ async function submitStrategy(event) {
 
 window.addEventListener('popstate', () => showSection(currentPage(), false));
 
+/* Swap each <i data-lucide> for its SVG. The Lucide script loads async, so
+ * it may arrive before or after the page is parsed: this runs from both its
+ * onload and DOMContentLoaded and draws once, when both are ready. If the
+ * script never loads the labels still carry the meaning. */
+let iconsDrawn = false;
+function drawIcons() {
+    if (iconsDrawn || !window.lucide || document.readyState === 'loading') return;
+    iconsDrawn = true;
+    lucide.createIcons({ attrs: { 'stroke-width': 1.75 } });
+}
+window.drawIcons = drawIcons;
+
 document.addEventListener('DOMContentLoaded', async () => {
-    // Swap each <i data-lucide> for its SVG. Skipped if the CDN script did not
-    // load: the labels carry the meaning, the icons only help find them.
-    if (window.lucide) lucide.createIcons({ attrs: { 'stroke-width': 1.75 } });
+    drawIcons();
     if (!token()) { window.location.href = '/login'; return; }
 
     try {
