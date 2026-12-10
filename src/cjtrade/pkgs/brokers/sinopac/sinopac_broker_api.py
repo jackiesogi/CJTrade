@@ -75,6 +75,9 @@ class SinopacBrokerAPI(BrokerAPIBase):
 
         # db connection
         self.username = config.get('username', 'user999')
+        # One mirror per broker, shared by every entry point, so an order
+        # placed from a script can be cancelled from CJShell and back.
+        self._shared_mirror = not config.get('mirror_db_path')
         self.db_path = config.get('mirror_db_path') or str(paths.mirror_db_path('sinopac'))
         self.db = None
 
@@ -121,6 +124,8 @@ class SinopacBrokerAPI(BrokerAPIBase):
 
             self.db = connect_sqlite(database=self.db_path)
             prepare_cjtrade_tables(conn=self.db)
+            if self._shared_mirror:
+                merge_legacy_mirrors(conn=self.db, broker='sinopac', username=self.username)
 
             # self._sync_positions_with_broker()
             return True
@@ -678,8 +683,9 @@ class SinopacBrokerAPI(BrokerAPIBase):
             )
 
 
-    # TODO: Currently CJ ID is not permanently stored, so sometimes we cannot find the order to cancel.
-    # We need to find a better way to store the mapping (e.g. store in DB permanently instead of in-memory dict)
+    # The CJ -> Sinopac id map lives in memory (cj_sj_order_map) and in the
+    # mirror DB's CJ_OrderMap, so an order survives a restart. Orders placed
+    # outside CJTrade (the Sinopac app) have no CJ id and cannot be found here.
     def cancel_order(self, order_id: str) -> OrderResult:
         """Cancel an order.
 

@@ -997,7 +997,6 @@ def main():
             out.info(f"--broker=sinopac needs {', '.join(missing)} "
                      f"(in a .cjconf file or the environment)")
             exit(1)
-        config["mirror_db_path"] = str(paths.mirror_db_path("sinopac", config["username"]))
         client = AccountClient(BrokerType.SINOPAC, **config)
     elif args.broker == 'fubon':
         missing = fubon_missing()
@@ -1008,7 +1007,6 @@ def main():
         fubon = {k: v for k, v in config.items()
                  if k not in ('api_key', 'secret_key', 'ca_path', 'ca_passwd', 'simulation')}
         fubon.update(fubon_config())
-        fubon["mirror_db_path"] = str(paths.mirror_db_path("fubon", config["username"]))
         client = AccountClient(BrokerType.FUBON, **fubon)
     elif args.broker == 'yuanta':
         missing = yuanta_missing(windows=sys.platform == "win32")
@@ -1019,7 +1017,6 @@ def main():
         yuanta = {k: v for k, v in config.items()
                   if k not in ('api_key', 'secret_key', 'ca_path', 'ca_passwd', 'simulation')}
         yuanta.update(yuanta_config())
-        yuanta["mirror_db_path"] = str(paths.mirror_db_path("yuanta", config["username"]))
         client = AccountClient(BrokerType.YUANTA, **yuanta)
     elif args.broker == 'arenax_legacy':
         missing = sinopac_missing()

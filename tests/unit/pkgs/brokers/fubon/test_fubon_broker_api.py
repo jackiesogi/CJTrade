@@ -326,3 +326,42 @@ def test_account_client_builds_the_fubon_adapter(tmp_path):
     from cjtrade.pkgs.brokers.account_client import BrokerType
     client = AccountClient(BrokerType.FUBON, **CREDS, mirror_db_path=str(tmp_path / "f.db"))
     assert isinstance(client.broker_api, mod.FubonBrokerAPI)
+
+
+class TestSharedMirror:
+    """Same as Sinopac: one mirror per broker, and CJShell's old per-user file
+    copied into it."""
+
+    @staticmethod
+    def legacy(tmp_path, monkeypatch, username="user000"):
+        from cjtrade.pkgs import paths
+        from cjtrade.pkgs.db.db_api import connect_sqlite
+        from cjtrade.pkgs.db.db_api import insert_new_ordermap_item_to_db
+        from cjtrade.pkgs.db.db_api import prepare_cjtrade_tables
+        monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
+        old = paths.mirror_db_path("fubon", username)
+        old.parent.mkdir(parents=True, exist_ok=True)
+        conn = connect_sqlite(str(old))
+        prepare_cjtrade_tables(conn)
+        insert_new_ordermap_item_to_db(conn=conn, cj_order_id="cj_old",
+                                       bkr_order_id="x0001", broker="fubon")
+        conn.close()
+        return paths
+
+    def test_the_default_mirror_takes_in_the_old_cjshell_file(self, tmp_path, monkeypatch):
+        from cjtrade.pkgs.db.db_api import get_bkr_order_id_from_db
+        paths = self.legacy(tmp_path, monkeypatch)
+        a = mod.FubonBrokerAPI(**CREDS, username="user000")
+        assert a.db_path == str(paths.mirror_db_path("fubon"))
+        assert a.connect()
+        assert get_bkr_order_id_from_db(a.db, "cj_old") == "x0001"
+        a.disconnect()
+
+    def test_an_explicit_mirror_path_is_used_alone(self, tmp_path, monkeypatch):
+        from cjtrade.pkgs.db.db_api import get_bkr_order_id_from_db
+        self.legacy(tmp_path, monkeypatch)
+        a = mod.FubonBrokerAPI(**CREDS, username="user000",
+                               mirror_db_path=str(tmp_path / "own.db"))
+        assert a.connect()
+        assert get_bkr_order_id_from_db(a.db, "cj_old") is None
+        a.disconnect()
