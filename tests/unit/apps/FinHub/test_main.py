@@ -408,6 +408,19 @@ def test_known_pages_serve_the_shell(client, path):
     assert "CJTrade Console" in res.text
 
 
+@pytest.mark.parametrize("path", ["/", "/login", "/register"])
+def test_every_page_links_its_scripts_with_a_cache_busting_stamp(client, path):
+    """New HTML with a stale app.js showed no icons at all. The ?v= stamp is
+    the file's mtime, so a changed file has a new URL the browser has not
+    cached, and every stamped URL still serves the file."""
+    import re
+    urls = re.findall(r'(?:src|href)="(/static/[^"]+)"', client.get(path).text)
+    assert urls
+    for url in urls:
+        assert re.search(r"\?v=[1-9][0-9]*$", url), url
+        assert client.get(url).status_code == 200, url
+
+
 def test_an_unknown_page_is_a_404_not_a_blank_dashboard(client):
     """A typo that silently rendered the dashboard looks like a bug in the
     page rather than a bad URL."""

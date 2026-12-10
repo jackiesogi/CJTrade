@@ -40,6 +40,10 @@ html, body { overflow-x: hidden; }
     transition: background-color 150ms, color 150ms;
 }
 .nav-link:hover { background-color: #f8fafc; }   /* slate-50 */
+/* Lucide icons. stroke is currentColor, so an icon takes its link's or
+ * button's text colour, including the active and hover states. */
+.nav-icon { width: 1.125rem; height: 1.125rem; flex-shrink: 0; }
+.btn-icon { width: 1rem; height: 1rem; flex-shrink: 0; }
 .nav-link.nav-active {
     background-color: #f1f5f9;   /* slate-100 */
     color: #020617;              /* slate-950 */

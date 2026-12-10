@@ -53,6 +53,25 @@ log = get_logger("FinHub")
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
+
+def _static_url(path: str) -> str:
+    """``/static/<path>?v=<mtime>``, so a browser fetches a changed file again.
+
+    The static routes send no Cache-Control, so a browser guesses how long to
+    reuse its copy, and for a file untouched for days it guesses hours. After
+    an update that served new HTML with the previous app.js. The modification
+    time rather than the package version, because two builds of one version
+    can differ, as they do in a checkout.
+    """
+    try:
+        stamp = int((BASE_DIR / "static" / path).stat().st_mtime)
+    except OSError:
+        stamp = 0
+    return f"/static/{path}?v={stamp}"
+
+
+templates.env.globals["static_url"] = _static_url
+
 engine_client = EngineClient(settings.engine_base_url)
 broker_client = ArenaXClient(settings.arenax_base_url, settings.ARENAX_API_KEY)
 supervisor = RunSupervisor(python=settings.PYTHON,
