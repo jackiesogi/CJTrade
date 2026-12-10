@@ -1095,7 +1095,10 @@ class ExecutionEngine:
         """(quantity, value) executed so far, from an order listing."""
         qty = int(getattr(trade, "filled_quantity", 0) or 0)
         if qty:
-            return qty, float(getattr(trade, "filled_value", 0.0) or 0.0)
+            value = float(getattr(trade, "filled_value", 0.0) or 0.0)
+            # A broker that reports how much executed but not at what price
+            # (Yuanta): the order's price, not 0, which would book free shares.
+            return qty, value if value > 0 else qty * order.price
         if status == OrderStatus.FILLED:
             # A server from before listings carried executions.
             return order.quantity, order.quantity * order.price

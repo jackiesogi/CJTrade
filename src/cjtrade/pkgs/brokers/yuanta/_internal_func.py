@@ -318,6 +318,10 @@ def to_cj_trade(stk_order: Any, cj_order_id: str) -> Trade:
                        f"{ytime(getattr(stk_order, 'AcceptTime', None))}".strip(),
         deals=1 if int(getattr(stk_order, "OkQty", 0) or 0) else 0,
         ordno=text(getattr(stk_order, "OrderNo", "")) or "N/A",
+        # How much executed. Yuanta's order record has no execution price, so
+        # filled_value is left 0 and readers value it at the order's price;
+        # an execution better than the limit is not visible from here.
+        filled_quantity=to_cj_quantity(stk_order, getattr(stk_order, "OkQty", 0)),
     )
 
 

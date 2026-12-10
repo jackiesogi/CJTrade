@@ -448,6 +448,16 @@ class TestRealExecutions:
         assert eng.basis.held("2330") == 8 and eng._open == {}
         assert [f["quantity"] for f in eng.basis.fills] == [8]      # booked once
 
+    def test_an_execution_reported_without_a_value_is_booked_at_the_order_price(self):
+        """Yuanta reports how much executed but not at what price. Booked at
+        0 it would have been free shares."""
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="o1")))
+        broker.trades = [SimpleNamespace(id="o1", status="FILLED",
+                                         filled_quantity=10, filled_value=0.0)]
+        run(eng.poll_open_orders(T1))
+        assert eng.basis.ledger_cash == pytest.approx(10_000 - 1000 - 20)
+
     def test_a_cancel_books_what_had_filled_from_the_next_listing(self):
         eng, broker = real_engine()
         run(eng.execute(intent(qty=10, price=100, order_id="o1")))
