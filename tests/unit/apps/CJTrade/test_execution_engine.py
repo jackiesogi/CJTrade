@@ -186,10 +186,23 @@ class TestBrokerExecution:
         report = run(engine.ExecutionEngine(FakeBroker()).execute(intent(symbol="0050")))
         assert report.position is None
 
-    def test_a_broker_error_on_placement_is_a_rejection_carrying_the_error(self):
-        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")))
+    def test_a_server_refusal_on_placement_is_a_rejection_carrying_the_error(self):
+        eng = engine.ExecutionEngine(FakeBroker(ValueError("Place order failed: no")))
         ev = run(eng.execute(intent())).event
-        assert (ev.new_status, ev.message) == (OrderStatus.REJECTED, "broker down")
+        assert (ev.new_status, ev.message) == (OrderStatus.REJECTED, "Place order failed: no")
+        assert eng._open == {}
+
+    def test_a_lost_answer_on_placement_is_unknown_and_stays_tracked(self):
+        """The server may have placed it. Calling it REJECTED dropped it from
+        the orders a refresh reconciles and a stop cancels, and released its
+        budget while it could still fill."""
+        g = gate()
+        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
+        order_intent = intent()
+        ev = run(eng.execute(order_intent)).event
+        assert ev.new_status == OrderStatus.PLACED and "still tracked" in ev.message
+        assert order_intent.order.id in eng._open
+        assert g.exposure(order_intent.bot_id) > 0
 
     def test_a_gate_refusal_never_reaches_the_broker(self):
         broker = FakeBroker()
@@ -318,6 +331,82 @@ class TestCancelOpenOrders:
         [report] = run(eng.cancel_open_orders(T1))
         assert report.event.message == "already filled"
         assert g.exposures == {"Bot_A": 200}
+
+    def test_a_refused_cancel_keeps_the_order_tracked(self):
+        """A refused cancel may be a cancel that failed, with the order still
+        live. Dropping it meant no later pass could retry or report it."""
+        eng, broker = resting_engine("o1")
+        broker.cancel_answer["o1"] = result(OrderStatus.REJECTED, message="busy")
+        run(eng.cancel_open_orders(T1))
+        assert "o1" in eng._open
+        run(eng.cancel_open_orders(T1))
+        assert broker.cancelled == ["o1", "o1"]
+
+
+class TestUnreadableAccount:
+    def test_a_report_without_an_account_read_carries_no_account_data(self):
+        broker = FakeBroker()
+        broker.get_account_state = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        report = run(engine.ExecutionEngine(broker).execute(intent()))
+        assert report.event.new_status == OrderStatus.FILLED
+        assert report.balance is None and report.position is None
+
+    def test_a_cancel_pass_goes_on_when_the_account_is_unreadable(self):
+        """It used to stop after the first cancel, leaving the rest live."""
+        eng, broker = resting_engine("o1", "o2")
+        broker.get_account_state = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        reports = run(eng.cancel_open_orders(T1))
+        assert broker.cancelled == ["o1", "o2"] and eng._open == {}
+        assert [r.balance for r in reports] == [None, None]
+
+    def test_the_bot_keeps_its_ledger_when_a_report_has_no_account_data(self):
+        from cjtrade.apps.CJTrade.bot_runner import LocalLedgerMirror
+        from cjtrade.apps.CJTrade.protocol import OrderReport
+        ledger = LocalLedgerMirror(800.0)
+        ledger.positions["2330"] = Position("2330", 2, 100.0, 100.0, 200.0)
+        event = engine.ExecutionEngine(None)._event(intent().order, OrderStatus.PLACED, 0, "x")
+        ledger.apply(OrderReport(bot_id="Bot_A", event=event, balance=None))
+        assert ledger.balance == 800.0 and ledger.positions["2330"].quantity == 2
+
+
+class TestUncertainPlacement:
+    def lost(self, g=None):
+        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
+        order_intent = intent(order_id="u1")
+        report = run(eng.execute(order_intent))
+        eng.client.status = OrderStatus.FILLED
+        return eng, eng.client, report
+
+    def test_the_bot_is_told_it_is_still_pending(self):
+        """PLACED is resting, so the bot keeps the symbol held. UNKNOWN would
+        free it to send a second order while the first may be live."""
+        from cjtrade.apps.CJTrade import protocol
+        _, _, report = self.lost()
+        assert report.event.new_status == OrderStatus.PLACED
+        assert protocol.is_resting(report.event.new_status)
+
+    def test_an_unidentified_listing_does_not_release_it(self):
+        eng, broker, _ = self.lost()
+        broker.trades = [trade("N/A", "COMMITTED_WAIT_MATCHING")]
+        for _ in range(engine.UNLISTED_POLLS + 1):
+            run(eng.poll_open_orders(T1))
+        assert "u1" in eng._open
+
+    def test_it_is_released_only_after_several_listings_omit_it(self):
+        g = gate()
+        eng, broker, _ = self.lost(g)
+        broker.trades = [trade("other", "COMMITTED_WAIT_MATCHING")]
+        for _ in range(engine.UNLISTED_POLLS - 1):
+            assert run(eng.poll_open_orders(T1)) == []
+        [report] = run(eng.poll_open_orders(T1))
+        assert report.event.new_status == OrderStatus.UNKNOWN and eng._open == {}
+        assert g.exposures == {"Bot_A": 0.0}       # it was never placed
+
+    def test_a_listing_that_shows_it_settles_it(self):
+        eng, broker, _ = self.lost()
+        broker.trades = [trade("u1", "FILLED")]
+        [report] = run(eng.poll_open_orders(T1))
+        assert report.event.new_status == OrderStatus.FILLED and eng._open == {}
 
 
 class TestAsStatus:

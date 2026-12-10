@@ -226,3 +226,103 @@ class TestUnreachableAccountRead:
     def test_a_good_answer_still_works(self, api):
         assert api.get_balance() == 1_000_000.0
         assert api.get_positions() == []
+
+
+class _CountingMiddleWare(StubMiddleWare):
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+
+    def account_summary(self):
+        self.reads += 1
+        return {"balance": 500.0, "positions": [
+            {"symbol": "2330", "quantity": 2, "avg_cost": 100.0,
+             "current_price": 110.0, "market_value": 220.0}], "orders": []}
+
+
+class TestAccountSnapshot:
+    """Balance and positions measured against each other must come from the
+    same instant."""
+
+    def test_one_read_gives_both(self, tmp_db):
+        mw = _CountingMiddleWare()
+        broker = ArenaXBrokerAPI_v2(middleware=mw, api_key="testkey", username="tester")
+        broker.db, broker._connected = tmp_db, True
+        balance, positions = broker.account_snapshot()
+        assert (balance, [p.symbol for p in positions], mw.reads) == (500.0, ["2330"], 1)
+
+    def test_the_account_client_syncs_from_one_read(self, tmp_db):
+        from cjtrade.pkgs.brokers.account_client import AccountClient
+        mw = _CountingMiddleWare()
+        broker = ArenaXBrokerAPI_v2(middleware=mw, api_key="testkey", username="tester")
+        broker.db, broker._connected = tmp_db, True
+        client = AccountClient.__new__(AccountClient)
+        client.broker_api = broker
+        from cjtrade.pkgs.brokers.account_client import AccountState
+        client.account_state = AccountState()
+        state = client.get_account_state()
+        assert (state.balance, len(state.positions), mw.reads) == (500.0, 1, 1)
+
+    def test_an_unanswered_read_raises(self, tmp_db):
+        broker = ArenaXBrokerAPI_v2(middleware=_SilentMiddleWare(),
+                                    api_key="testkey", username="tester")
+        broker.db, broker._connected = tmp_db, True
+        with pytest.raises(ConnectionError):
+            broker.account_snapshot()
+
+
+class TestPlaceOrderMirror:
+    def test_an_accepted_order_is_returned_even_if_the_mirror_write_fails(
+            self, api, sample_order, monkeypatch):
+        """The server already has the order. Raising here made a live order
+        look like one that was never placed."""
+        from cjtrade.pkgs.brokers.arenax import arenax_broker_api as mod
+
+        def broken(*a, **k):
+            raise RuntimeError("database is locked")
+        monkeypatch.setattr(mod, "insert_new_order_to_db", broken)
+        assert api.place_order(sample_order).status == OrderStatus.PLACED
+
+
+class TestServerIdentity:
+    def test_backend_and_instance_come_from_health(self, api):
+        api.middleware.check_health = lambda: {"backend": "real", "instance": "abc"}
+        assert api.server_identity() == {"backend": "real", "instance": "abc"}
+
+    def test_no_answer_raises(self, api):
+        api.middleware.check_health = lambda: None
+        with pytest.raises(ConnectionError):
+            api.server_identity()
+
+
+class TestInstanceBinding:
+    def test_a_bound_middleware_names_the_server_on_every_request(self, monkeypatch):
+        from cjtrade.pkgs.brokers.arenax import arenax_middleware as mw_mod
+        seen = []
+
+        class Res:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"ok": True}
+
+        def fake_get(url, timeout=None, headers=None):
+            seen.append(headers)
+            return Res()
+
+        def fake_request(method, url, json=None, headers=None, timeout=None):
+            seen.append(headers)
+            return Res()
+        monkeypatch.setattr(mw_mod.requests, "get", fake_get)
+        monkeypatch.setattr(mw_mod.requests, "request", fake_request)
+        mw = mw_mod.ArenaXMiddleWare.__new__(mw_mod.ArenaXMiddleWare)
+        mw.base_url = "http://127.0.0.1:1"
+        mw._get("api/v1/account")
+        assert "X-ArenaX-Instance" not in (seen[-1] or {})
+        broker = ArenaXBrokerAPI_v2(middleware=mw, api_key="k", username="t")
+        broker.bind_instance("abc")
+        mw._get("api/v1/account")
+        mw._post("api/v1/orders", {})
+        assert seen[-2]["X-ArenaX-Instance"] == "abc"
+        assert seen[-1]["X-ArenaX-Instance"] == "abc"

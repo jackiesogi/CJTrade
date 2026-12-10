@@ -131,6 +131,18 @@ class FakeAccount:
             get_backtest_state=lambda session_id: {"fill_history": self.fills})
         self.market = SimpleNamespace(get_kbars=self._kbars)
         self.kwargs = None
+        # What /health says, one entry per read (the last one repeats). None
+        # means "the run's own backend", filled in by Run.
+        self.identities = None
+        self.bound = None
+        self.broker_api = SimpleNamespace(server_identity=self._identity,
+                                          bind_instance=self._bind)
+
+    def _bind(self, instance):
+        self.bound = instance
+
+    def _identity(self):
+        return self.identities.pop(0) if len(self.identities) > 1 else self.identities[0]
 
     def __call__(self, **kwargs):
         self.kwargs = kwargs
@@ -205,6 +217,8 @@ class Run:
             ("Bot_A", "bot_b.py", "2330", ()), ("Bot_B", "bot_c.py", "2330", ("x",))]
         self.wire = wire or FakeWire({b: s for b, _, s, _ in self.roster})
         self.account = account or FakeAccount()
+        if self.account.identities is None:
+            self.account.identities = [{"backend": mode, "instance": "first"}]
         self.ctx = FakeContext(self.wire)
         self.procs, self.views, self.reports, self.clocks = [], [], [], []
         self.runner = SimpleNamespace(cleaned=0)
@@ -465,3 +479,26 @@ class TestLivePath:
         r = run(mode="paper", clock=TwoBars(), account=account)()
         assert r.clocks == ["realtime"] and len(asked) == 2
         assert r.view.hub.bars == 2
+
+
+class TestServerBinding:
+    """Every backend, not only real: the run is bound to the server it checked."""
+
+    @pytest.mark.parametrize("mode", ["backtest", "demo", "paper"])
+    def test_the_run_binds_to_the_server_it_checked(self, run, mode):
+        r = run(mode=mode)()
+        assert r.account.bound == "first"
+
+    @pytest.mark.parametrize("mode,server", [("backtest", "paper"), ("backtest", "real"),
+                                             ("paper", "real"), ("demo", "backtest")])
+    def test_a_server_of_another_backend_is_refused(self, run, mode, server):
+        account = FakeAccount()
+        account.identities = [{"backend": server, "instance": "first"}]
+        r = run(mode=mode, account=account)()
+        assert r.procs == [] and r.clocks == [] and account.disconnected == 1
+
+    def test_a_server_that_cannot_say_who_it_is_still_runs_a_backtest(self, run):
+        account = FakeAccount()
+        account.identities = [{}]
+        r = run(account=account)()
+        assert r.account.bound is None and len(r.procs) == 2

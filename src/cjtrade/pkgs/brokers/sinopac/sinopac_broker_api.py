@@ -190,16 +190,19 @@ class SinopacBrokerAPI(BrokerAPIBase):
         Returns
         -------
         List[Position]
-            Empty if the API call fails (the error is printed).
 
         Raises
         ------
         ConnectionError
             Not connected.
+        Exception
+            Whatever shioaji raised. Not an empty list: an empty list is an
+            account with no holdings, and a failed read taken for one makes a
+            held symbol look free to buy and hides what the account is worth.
 
         Warnings
         --------
-        Makes a network call. An API failure looks the same as an empty account.
+        Makes a network call.
         """
         if not self._connected:
             raise ConnectionError("Not connected to broker")
@@ -224,7 +227,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
             return result
         except Exception as e:
             log.error("get positions failed: %s", e)
-            return []
+            raise
 
 
     def get_balance(self) -> float:

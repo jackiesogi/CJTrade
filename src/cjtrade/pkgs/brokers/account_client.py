@@ -122,8 +122,15 @@ class AccountClient:
         if not self.broker_api.is_connected():
             log.warning("broker API not connected")
             return False
-        self.account_state.balance = self.broker_api.get_balance()
-        self.account_state.positions = self.broker_api.get_positions()
+        # One read for both where the broker offers it: a balance and a
+        # position list fetched a round-trip apart are not a state the account
+        # was ever in, which matters to anything measuring from them.
+        snapshot = getattr(self.broker_api, "account_snapshot", None)
+        if snapshot is not None:
+            self.account_state.balance, self.account_state.positions = snapshot()
+        else:
+            self.account_state.balance = self.broker_api.get_balance()
+            self.account_state.positions = self.broker_api.get_positions()
         self.account_state.last_sync_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         # self.account_state.pending_orders = self.broker_api.list_orders()
         # self.account_state.order_history = []

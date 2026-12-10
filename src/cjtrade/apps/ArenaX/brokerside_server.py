@@ -3,6 +3,7 @@ import logging
 import os
 import signal
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
@@ -53,6 +54,10 @@ from flask import request
 from flask import send_from_directory
 from werkzeug.serving import make_server
 # from cjtrade.apps.ArenaX.arenax_account_client import *
+
+# Request header naming the server process a client expects; see
+# _require_expected_instance. Also in pkgs/brokers/arenax/arenax_middleware.py.
+INSTANCE_HEADER = "X-ArenaX-Instance"
 
 external_config = {}
 
@@ -181,6 +186,10 @@ class ArenaX_BrokerSideServer:
         self._valid_api_keys.add('testkey123')  # hardcoded API key for testing
         self._data_readiness = DataReadiness.NONE
         self._backend_str = self.settings.backend  # stored to skip keepalive in backtest mode
+        # Which server process this is, reported by /health. A client that
+        # checked this server before trading on it can tell when something
+        # else is answering on the same port.
+        self._instance_id = uuid.uuid4().hex
         # Guards every touch of self.backend, taken by the request threads and
         # by the matching loop. Re-entrant because the backend calls itself:
         # place_order -> _is_within_trading_limit -> list_trades ->
@@ -333,6 +342,19 @@ class ArenaX_BrokerSideServer:
             if request.path not in exempt and not self._running:
                 return jsonify({"ok": False, "error": "backend initializing, please retry"}), 503
 
+        @app.before_request
+        def _require_expected_instance():
+            # A client that checked this server before trading on it names it
+            # on every request. A request meant for another server process --
+            # the one that held this port before -- is refused before it can
+            # place, cancel or read anything here.
+            # /health is exempt: it is how a client finds out who is here.
+            expected = request.headers.get(INSTANCE_HEADER)
+            if expected and expected != self._instance_id and request.path != "/health":
+                return jsonify({"ok": False, "error":
+                                f"instance mismatch: this is ArenaX {self._instance_id}, "
+                                f"the request is for {expected}"}), 409
+
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         @app.route('/favicon.ico')
         @app.doc(hide=True)
@@ -357,6 +379,7 @@ class ArenaX_BrokerSideServer:
                 # Which backend this is, so a caller reusing a server it
                 # found already listening can tell it is the one it wants.
                 "backend": getattr(self, "_backend_str", None),
+                "instance": getattr(self, "_instance_id", None),
                 "backend_connected": self.backend.is_connected() if hasattr(self.backend, "is_connected") else False,
                 "data_readiness": self._data_readiness.value,
             })
@@ -993,7 +1016,13 @@ class ArenaX_BrokerSideServer:
                         "symbols may be outdated (only backend.login() syncs account state)")
         # NOTE: Weird data flow occurs here!
         if not symbols:
-            symbols = [s.symbol for s in self.backend.real_account.get_positions()]
+            try:
+                symbols = [s.symbol for s in self.backend.real_account.get_positions()]
+            except Exception as exc:
+                # Preloading is an optimisation; an unreadable inventory only
+                # means nothing is preloaded.
+                log.warning("preload skipped: positions unreadable: %s", exc)
+                return []
         days = preload_days or getattr(self.backend, "num_days_preload", 3)
 
         log.info("preload %s, days=%s", symbols, preload_days)

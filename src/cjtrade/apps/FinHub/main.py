@@ -248,7 +248,12 @@ async def _watch_run() -> None:
             # account starts fresh once per server process (--account-start
             # defaults to fresh). Ending it here is what makes the next run
             # start from a clean account.
-            await supervisor.stop()
+            # For this run only: a successor may have started since the
+            # engine exited, and its processes are not this watcher's to stop.
+            try:
+                await supervisor.stop(run_id=run_id)
+            except SupervisorError:
+                pass
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -907,11 +912,13 @@ async def stop_run(run_id: int, db: Session = Depends(get_db),
     run = db.get(models.Run, run_id)
     if run is None or run.owner_id != current_user.id:
         raise HTTPException(status_code=404, detail="Run not found.")
-    if supervisor.run_id != run_id:
+    try:
+        # The check and the stop happen under the supervisor's lock, so a run
+        # started between them cannot be the one stopped.
+        result = await supervisor.stop(run_id=run_id)
+    except SupervisorError:
         raise HTTPException(status_code=409,
                             detail="That run is not the one in flight.")
-
-    result = await supervisor.stop()
     run.status = "stopped"
     run.ended_at = datetime.utcnow()
     _audit(db, current_user, "STOP_RUN", str(run_id), str(result))

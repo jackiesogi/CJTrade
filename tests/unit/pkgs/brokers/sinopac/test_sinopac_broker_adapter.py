@@ -362,13 +362,15 @@ class TestGetPositions:
     def test_an_empty_account_gives_no_positions(self, broker):
         assert broker.get_positions() == []
 
-    def test_an_sdk_error_gives_an_empty_list(self, broker):
+    def test_an_sdk_error_propagates_rather_than_looking_like_no_holdings(self, broker):
         broker.api.fail["list_positions"] = RuntimeError("timeout")
-        assert broker.get_positions() == []
+        with pytest.raises(RuntimeError):
+            broker.get_positions()
 
-    def test_a_position_missing_a_field_gives_an_empty_list(self, broker):
+    def test_a_position_missing_a_field_is_an_error_not_an_empty_list(self, broker):
         broker.api.positions = [NS(code="2330", quantity=1, price=1.0)]   # no last_price
-        assert broker.get_positions() == []
+        with pytest.raises(AttributeError):
+            broker.get_positions()
 
 
 class TestGetBalance:
