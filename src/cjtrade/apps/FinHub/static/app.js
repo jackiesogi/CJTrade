@@ -112,7 +112,7 @@ function emptyRow(tbody, colspan, message) {
 /* ── navigation ───────────────────────────────────────────────────────────── */
 
 const PAGES = ['dashboard', 'runs', 'bots', 'positions', 'orders', 'market',
-               'trade', 'editor', 'audit'];
+               'trade', 'editor', 'audit', 'environment'];
 
 function showSection(page, push = true) {
     if (!PAGES.includes(page)) page = 'dashboard';
@@ -136,6 +136,7 @@ function loadSection(page) {
     else if (page === 'trade') { loadMarketStatus(); }
     else if (page === 'editor') { loadStrategies(); }
     else if (page === 'audit') { loadAudit(); }
+    else if (page === 'environment') { loadEnvironment(); }
 }
 
 function currentPage() {
@@ -1258,6 +1259,79 @@ async function submitOrder(event) {
     } catch (e) {
         out.innerHTML = `<p class="text-red-600 font-bold">${esc(e.message)}</p>`;
     } finally { button.disabled = false; }
+}
+
+/* ── environment ────────────────────────────────────────────────────────── */
+const ENV_LEVEL = {
+    danger:  'bg-red-50 border-red-200 text-red-800',
+    warning: 'bg-amber-50 border-amber-200 text-amber-800',
+    info:    'bg-slate-50 border-slate-200 text-slate-600',
+    ok:      'bg-emerald-50 border-emerald-200 text-emerald-800',
+};
+function envRows(rows) {
+    return rows.filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => `<div class="flex justify-between gap-3"><dt class="text-slate-400 font-semibold">${esc(k)}</dt>` +
+                         `<dd class="font-mono text-right break-all">${esc(String(v))}</dd></div>`).join('');
+}
+function versionOf(v) {
+    if (!v || !v.version) return '';
+    return v.commit ? `${v.version} (${v.commit}${v.dirty ? ', modified' : ''})` : v.version;
+}
+async function loadEnvironment() {
+    let env;
+    try { env = await api('/api/v1/environment'); }
+    catch (e) {
+        document.getElementById('envChecks').innerHTML =
+            `<p class="text-red-600 text-xs font-bold">${esc(e.message)}</p>`;
+        return;
+    }
+    document.getElementById('envChecks').innerHTML = env.checks.map(c =>
+        `<div class="p-3 rounded-xl border text-xs font-semibold ${ENV_LEVEL[c.level] || ENV_LEVEL.info}">` +
+        `<span class="uppercase text-[10px] font-black mr-2">${esc(c.level)}</span>${esc(c.text)}</div>`).join('');
+
+    const ax = env.arenax, info = ax.info || {}, srv = info.server || {}, be = info.backend || {};
+    const acct = info.broker_account;
+    const sim = acct ? ({true: 'simulation', false: 'PRODUCTION'}[acct.simulation] ?? 'unknown') : '';
+    document.getElementById('envArenax').innerHTML = ax.available ? envRows([
+        ['URL', ax.url], ['Backend', be.name || ax.backend],
+        ['Running', be.running === undefined ? '' : (be.running ? 'yes' : 'no')],
+        ['Data', be.data_readiness], ['Version', versionOf(srv)],
+        ['Instance', srv.instance], ['PID', srv.pid], ['Started', srv.started_at],
+        ['Python', srv.python],
+        ['Broker', acct ? `${acct.broker || ''} ${acct.account || ''}`.trim() : ''],
+        ['Broker session', acct ? `${sim}${acct.connected ? ', connected' : ', not connected'}` : ''],
+        ['Note', ax.reason],
+    ]) : envRows([['URL', ax.url], ['Status', ax.reason || 'not reachable']]);
+
+    const en = env.engine, eng = en.engine || {}, cfg = en.config || {};
+    document.getElementById('envEngine').innerHTML = en.available ? envRows([
+        ['Backend', cfg.backend_mode], ['Broker', cfg.broker],
+        ['Symbols', (cfg.symbols || []).join(', ')], ['Session', en.session_id],
+        ['Started', en.started_at], ['Version', versionOf(eng)], ['PID', eng.pid],
+        ['Bound to ArenaX', eng.arenax_instance || '(not bound)'],
+    ]) : envRows([['Status', en.reason || 'not reachable']]);
+
+    const fh = env.finhub;
+    document.getElementById('envFinhub').innerHTML = envRows([
+        ['URL', fh.url], ['Version', fh.version_string], ['PID', fh.pid],
+        ['Started', fh.started_at], ['Python', fh.python],
+        ['ArenaX at', fh.arenax_url], ['Engine at', fh.engine_url],
+        ['Database', fh.database], ['Run logs', fh.run_log_dir],
+        ['Real runs for you', fh.may_trade_real ? 'allowed' : 'not allowed'],
+    ]);
+
+    const settings = info.settings || {};
+    const names = Object.keys(settings).sort();
+    document.getElementById('envSettings').innerHTML = names.length ? names.map(n =>
+        `<tr><td class="px-4 md:px-6 py-2 font-mono text-xs">${esc(n)}</td>` +
+        `<td class="px-4 md:px-6 py-2 font-mono text-xs">${esc(JSON.stringify(settings[n].value))}</td>` +
+        `<td class="px-4 md:px-6 py-2 text-xs text-slate-500">${esc(settings[n].from)}</td></tr>`).join('')
+        : '<tr><td colspan="3" class="px-4 md:px-6 py-3 text-xs text-slate-400">No settings to show.</td></tr>';
+
+    const children = (env.supervisor || {}).children || [];
+    document.getElementById('envProcesses').textContent = children.length
+        ? children.map(c => `${c.name} (pid ${c.pid}, ${c.alive ? 'running' : 'exited ' + c.exit_code})\n  ${c.argv.join(' ')}`).join('\n\n')
+        : 'None. A server you started yourself does not appear here; its settings are above.';
 }
 
 /* ── audit ────────────────────────────────────────────────────────────────── */

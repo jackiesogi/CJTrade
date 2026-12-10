@@ -119,6 +119,16 @@ class ArenaXMiddleWare:
         return self._send("DELETE", path, data, headers)
 
 
+    def server_info(self, **kwargs) -> dict:
+        """GET api/v1/info: which server this is and what it trades on.
+
+        Returns
+        -------
+        dict or None
+            Parsed JSON, or None if the request failed.
+        """
+        return self._get("api/v1/info")
+
     def check_health(self, **kwargs) -> bool:
         """Return the server's health response (GET health).
 

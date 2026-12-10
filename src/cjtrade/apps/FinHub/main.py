@@ -322,7 +322,7 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")),
 # ══════════════════════════════════════════════════════════════════════════════
 
 PAGES = ("dashboard", "runs", "bots", "positions", "orders", "market",
-         "trade", "editor", "audit")
+         "trade", "editor", "audit", "environment")
 
 
 @app.get("/", response_class=HTMLResponse, tags=["Frontend"])
@@ -970,6 +970,134 @@ def run_log(run_id: int, lines: int = 300, db: Session = Depends(get_db),
     return (supervisor.tail(lines=max(1, min(lines, 5000)),
                             path=Path(run.log_path))
             or "(log is empty)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Environment — what this FinHub is connected to, before anyone trades on it
+#
+#  Every fact here comes from a tool that can be asked without FinHub: arenaxd's
+#  GET /api/v1/info (also shown by `cjshell info`), the engine's /status, and
+#  this process. FinHub only puts them side by side and points out where they
+#  disagree.
+# ══════════════════════════════════════════════════════════════════════════════
+
+_FINHUB_STARTED_AT = datetime.now()
+
+
+def _redact_url(url: str) -> str:
+    """A database URL without its password."""
+    import re
+    return re.sub(r"(://[^:/@]+):[^@]*@", r"\1:<redacted>@", url or "")
+
+
+def _environment_checks(finhub: dict, arenax: dict, engine: dict) -> list[dict]:
+    """Plain statements about the trading environment, most serious first.
+
+    `level` is danger (real money, or two parts that disagree about what they
+    are connected to), warning, info or ok.
+    """
+    checks = []
+    info = arenax.get("info") or {}
+    backend = (info.get("backend") or {}).get("name") or arenax.get("backend")
+    acct = info.get("broker_account") or {}
+    if not arenax.get("available"):
+        checks.append({"level": "info", "text":
+                       f"No ArenaX server is answering at {arenax['url']}. Market, "
+                       "orders and runs need one."})
+    elif backend == "real":
+        if acct.get("simulation") is False:
+            checks.append({"level": "danger", "text":
+                           "REAL MONEY: orders go to the Sinopac production account "
+                           f"{acct.get('account') or '(account not read yet)'}."})
+        elif acct.get("simulation") is True:
+            checks.append({"level": "warning", "text":
+                           "Real backend on Sinopac's simulation environment: real "
+                           "broker behaviour, no real money."})
+        else:
+            checks.append({"level": "danger", "text":
+                           "Real backend, and it does not say whether the Sinopac "
+                           "session is production or simulation. Treat it as real money."})
+    elif backend == "paper":
+        checks.append({"level": "warning", "text":
+                       "Paper: live Sinopac prices, orders on a simulated account. "
+                       "Nothing is sent to Sinopac."})
+    elif backend in ("backtest", "demo"):
+        checks.append({"level": "ok", "text":
+                       f"{backend.capitalize()}: replayed prices, simulated account. "
+                       "No real money."})
+    srv = info.get("server") or {}
+    if srv and (srv.get("version"), srv.get("commit")) != (finhub["version"], finhub["commit"]):
+        checks.append({"level": "warning", "text":
+                       f"FinHub runs {finhub['version_string']} but ArenaX runs "
+                       f"{srv.get('version')}{' (' + srv['commit'] + ')' if srv.get('commit') else ''}. "
+                       "Restart one of them so both run the same code."})
+    if engine.get("available"):
+        bound = (engine.get("engine") or {}).get("arenax_instance")
+        if bound and srv.get("instance") and bound != srv["instance"]:
+            checks.append({"level": "danger", "text":
+                           "The running engine is bound to a different ArenaX process "
+                           "than the one on the port now. Its requests are refused; "
+                           "stop the run."})
+        mode = (engine.get("config") or {}).get("backend_mode")
+        if backend and mode and mode != backend:
+            checks.append({"level": "danger", "text":
+                           f"The engine runs --backend={mode} but the server is {backend}."})
+    if backend == "real" and not finhub["may_trade_real"]:
+        checks.append({"level": "info", "text":
+                       "Your account is not in FINHUB_REAL_TRADING_USERS, so you "
+                       "cannot start real runs here."})
+    order = {"danger": 0, "warning": 1, "info": 2, "ok": 3}
+    return sorted(checks, key=lambda c: order[c["level"]])
+
+
+@app.get("/api/v1/environment", tags=["Environment"])
+async def environment(request: Request,
+                      current_user: models.User = Depends(get_current_user)):
+    """FinHub, the ArenaX server and the engine: versions, processes, the
+    backend and its settings, the broker session behind it, and where they
+    disagree. Read-only; secrets are withheld at the source."""
+    from cjtrade.pkgs import version
+    import os
+    import sys
+    v = version.describe()
+    finhub = {
+        **v,
+        "version_string": version.version_string(),
+        "pid": os.getpid(),
+        "python": sys.version.split()[0],
+        "started_at": _FINHUB_STARTED_AT.isoformat(timespec="seconds"),
+        "url": str(request.base_url).rstrip("/"),
+        "arenax_url": settings.arenax_base_url,
+        "engine_url": settings.engine_base_url,
+        "database": _redact_url(settings.DATABASE_URL) or "(default, under the data directory)",
+        "run_log_dir": str(settings.RUN_LOG_DIR),
+        "may_trade_real": settings.may_trade_real(current_user.username),
+    }
+    arenax = {"url": settings.arenax_base_url, "available": False}
+    try:
+        arenax["info"] = await broker_client.info()
+        arenax["available"] = True
+    except BrokerError as exc:
+        # An arenaxd older than /api/v1/info still answers /health.
+        try:
+            health = await broker_client.health()
+            arenax.update(available=True, backend=health.get("backend"),
+                          reason="this arenaxd predates GET /api/v1/info; restart "
+                                 "it for the full picture")
+        except BrokerError:
+            log.debug("environment: broker: %s", exc)
+            arenax["reason"] = BROKER_DOWN
+    engine = {"available": False}
+    try:
+        status = await engine_client.status()
+        engine = {"available": True, "engine": status.get("engine"),
+                  "config": status.get("config"), "session_id": status.get("session_id"),
+                  "started_at": status.get("started_at")}
+    except EngineUnavailable:
+        engine["reason"] = "no run in flight"
+    return {"finhub": finhub, "arenax": arenax, "engine": engine,
+            "supervisor": supervisor.describe(),
+            "checks": _environment_checks(finhub, arenax, engine)}
 
 
 @app.get("/api/v1/supervisor", tags=["Runs"])

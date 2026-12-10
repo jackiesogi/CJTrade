@@ -272,6 +272,20 @@ class TestReadRoutes:
                 body["risk"]["exposure"], sorted(body["bots"])) == \
             (0.5, 1050.0, {"Bot_A": 200.25}, ["Bot_A", "Bot_B"])
 
+    def test_status_says_which_engine_and_which_arenaxd_it_is_bound_to(self):
+        view = make_view()
+        view.account_client.broker_api = SimpleNamespace(
+            middleware=SimpleNamespace(instance="abc123"))
+        _, body = call(view, "GET", "/status")
+        import os
+        assert body["engine"]["pid"] == os.getpid()
+        assert body["engine"]["arenax_instance"] == "abc123"
+        assert body["engine"]["version"]
+
+    def test_an_unbound_engine_says_so(self):
+        _, body = call(make_view(), "GET", "/status")
+        assert body["engine"]["arenax_instance"] is None
+
     def test_bots_lists_every_spawned_bot(self):
         code, body = call(make_view(), "GET", "/bots")
         assert code == 200 and body["Bot_B"] is None and body["Bot_A"]["bar_index"] == 2

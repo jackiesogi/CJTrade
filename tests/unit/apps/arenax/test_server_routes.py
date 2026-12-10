@@ -158,6 +158,22 @@ class TestReadinessGate:
         r = client.get("/health", headers={"X-ArenaX-Instance": server._instance_id})
         assert r.status_code == 200
 
+    def test_info_says_which_server_and_backend_while_still_warming_up(self, backend):
+        import os
+        server = _server(backend, running=False)
+        body = server._app.test_client().get("/api/v1/info").get_json()
+        assert body["server"]["instance"] == server._instance_id
+        assert body["server"]["pid"] == os.getpid() and body["server"]["version"]
+        assert body["backend"] == {"name": "backtest", "running": False,
+                                   "connected": True, "data_readiness": "all_set"}
+        assert body["broker_account"] is None          # no broker session
+        assert all("value" in e and "from" in e for e in body["settings"].values())
+
+    def test_info_answers_whoever_is_asked_for(self, backend):
+        client = _server(backend, running=True)._app.test_client()
+        r = client.get("/api/v1/info", headers={"X-ArenaX-Instance": "someone-else"})
+        assert r.status_code == 200
+
     def test_the_backend_route_is_reachable_while_down(self, backend):
         client = _server(backend, running=False)._app.test_client()
         assert client.put("/api/v1/backend", json={}).status_code == 400
@@ -588,3 +604,28 @@ class TestShutdownSignal:
         import signal
         with pytest.raises(KeyboardInterrupt):
             bss._raise_keyboard_interrupt(signal.SIGTERM, None)
+
+
+class TestDescribeAccount:
+    """The broker session behind paper and real, as /api/v1/info reports it."""
+
+    def account(self, simulation, account_id="0123456789", connected=True):
+        from types import SimpleNamespace as NS
+        api = NS(simulation=simulation, api=NS(stock_account=NS(account_id=account_id)),
+                 is_connected=lambda: connected)
+        return NS(broker_api=api, get_broker_name=lambda: "sinopac")
+
+    def test_production_or_simulation_and_only_the_last_four_digits(self):
+        from cjtrade.apps.ArenaX.brokerside_server import _describe_account
+        assert _describe_account(self.account(False)) == {
+            "broker": "sinopac", "simulation": False, "connected": True,
+            "account": "****6789"}
+        assert _describe_account(self.account(True))["simulation"] is True
+
+    def test_no_account_read_yet_is_none_not_a_guess(self):
+        from cjtrade.apps.ArenaX.brokerside_server import _describe_account
+        assert _describe_account(self.account(False, account_id=None))["account"] is None
+
+    def test_a_backend_without_a_broker_session_has_no_account(self):
+        from cjtrade.apps.ArenaX.brokerside_server import _describe_account
+        assert _describe_account(None) is None
