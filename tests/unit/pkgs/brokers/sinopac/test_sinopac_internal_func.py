@@ -240,13 +240,23 @@ class TestFromSinopacResult:
         assert _from_sinopac_result(trade).status == cj_status
 
     def test_the_result_links_to_the_shioaji_order_id_and_keeps_the_deals(self):
-        deals = [NS(price=10.0, quantity=1)]
+        deals = [NS(seq="000001", price=10.0, quantity=1, ts=1765262400)]
         status = NS(status=sj.OrderStatus.PartFilled, id="abc123", deals=deals)
         result = _from_sinopac_result(NS(status=status))
         assert result.linked_order == "abc123"
         assert result.metadata["broker"] == "sinopac"
-        assert result.metadata["deals"] == deals
-        assert result.metadata["raw_status"] is status
+        assert result.metadata["deals"] == [
+            {"seq": "000001", "price": 10.0, "quantity": 1, "ts": 1765262400}]
+        assert result.metadata["raw_status"] == "PartFilled"
+
+    def test_the_result_can_be_sent_as_json(self):
+        # ArenaX returns result.to_dict() through jsonify. shioaji's own
+        # status enum and DealsView are not JSON-serializable, and putting
+        # them in metadata made a placed order come back as an error.
+        import json
+        status = NS(status=sj.OrderStatus.Filled, id="abc123",
+                    deals=[NS(seq="1", price=90.45, quantity=1, ts=1765262400)])
+        json.dumps(_from_sinopac_result(NS(status=status)).to_dict())
 
     def test_a_status_without_id_or_deals_gets_empty_defaults(self):
         result = _from_sinopac_result(NS(status=NS(status=sj.OrderStatus.Submitted)))
