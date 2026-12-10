@@ -269,7 +269,7 @@ def test_run_config_refuses_anything_that_is_not_a_symbol(symbols):
     {"days": 0}, {"days": 20000}, {"days": -5},
     {"fund": 1}, {"fund": 10 ** 12},
     {"speed": -1},
-    {"mode": "real"}, {"mode": "nonsense"},
+    {"mode": "nonsense"},
     {"start_date": "yesterday"},
 ])
 def test_run_config_bounds_every_number(kwargs):
@@ -297,11 +297,104 @@ def test_run_config_allows_an_empty_start_date():
     assert _parse(symbols=["2317"], start_date="").start_date == ""
 
 
-def test_run_config_refuses_real_mode():
-    """"real" is a CJTrade backend that trades an actual account. It is not on
-    the list a web form can pick from."""
-    with pytest.raises(SupervisorError):
-        _parse(symbols=["2317"], mode="real")
+def test_run_config_takes_real_mode_without_a_replay_start():
+    cfg = _parse(symbols=["2317"], mode="real", start_date="2025-01-02")
+    assert cfg.mode == "real"
+    assert cfg.start_date == ""          # live: the wall clock, no replay
+
+
+# ── real runs ───────────────────────────────────────────────────────────────
+
+def test_a_real_run_without_confirmation_is_refused(client, authed):
+    res = client.post("/api/v1/runs", headers=authed,
+                      json={"symbols": ["2454"], "mode": "real"})
+    assert res.status_code == 422
+    assert "confirm=true" in res.json()["detail"]
+
+
+def test_a_real_run_with_no_qualifying_strategy_is_refused_not_defaulted(
+        client, authed, monkeypatch):
+    """A backtest with nothing chosen runs the engine's built-in bots. A real
+    run must not: nobody picked those for the account."""
+    async def must_not_start(*a, **k):
+        raise AssertionError("the supervisor was asked to start a real run")
+    monkeypatch.setattr(main.supervisor, "start", must_not_start)
+    before = len(client.get("/api/v1/runs", headers=authed).json())
+    res = client.post("/api/v1/runs", headers=authed,
+                      json={"symbols": ["2454"], "mode": "real", "confirm": True})
+    assert res.status_code == 422
+    assert "at least one enabled strategy" in res.json()["detail"]
+    # Refused before anything was recorded as a run.
+    assert len(client.get("/api/v1/runs", headers=authed).json()) == before
+
+
+class _FakeArenaX:
+    def __init__(self, up=True, backend="real", running=True):
+        self.up, self.backend, self.running = up, backend, running
+
+    async def is_up(self):
+        return self.up
+
+    async def health(self):
+        return {"backend": self.backend, "running": self.running}
+
+
+def _real_supervisor(tmp_path, fake):
+    from cjtrade.apps.FinHub.clients import RunSupervisor
+    sup = RunSupervisor(log_dir=tmp_path / "logs", arenax_client_factory=lambda *a: fake)
+    spawned = []
+    sup._spawn_engine = lambda cfg, roster=None: spawned.append(("engine", cfg.mode, roster))
+    sup._spawn_broker = lambda cfg: spawned.append(("broker", cfg.mode))
+    return sup, spawned
+
+
+STRATEGY = [(1, "Mine", "2317", "def on_bar(bar, account):\n    pass\n")]
+
+
+@pytest.mark.parametrize("fake,match", [
+    (_FakeArenaX(up=False), "none is on port"),
+    (_FakeArenaX(backend="paper"), "is paper, not real"),
+    (_FakeArenaX(backend=None), "unknown backend"),
+    (_FakeArenaX(running=False), "not ready"),
+])
+def test_a_real_run_needs_a_real_arenaxd_already_running(tmp_path, fake, match):
+    import asyncio
+    sup, spawned = _real_supervisor(tmp_path, fake)
+    with pytest.raises(SupervisorError, match=match):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert spawned == []                 # never starts a broker or engine
+    assert sup.run_id is None            # and leaves no half-started run
+
+
+def test_a_real_run_without_strategies_is_refused_by_the_supervisor_too(tmp_path):
+    import asyncio
+    sup, spawned = _real_supervisor(tmp_path, _FakeArenaX())
+    with pytest.raises(SupervisorError, match="built-in bots"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, []))
+    assert spawned == []
+
+
+def test_a_real_run_attaches_to_the_server_and_starts_only_the_engine(tmp_path):
+    import asyncio
+    sup, spawned = _real_supervisor(tmp_path, _FakeArenaX())
+    info = asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert info["broker_reused"] is True
+    assert [s[:2] for s in spawned] == [("engine", "real")]
+    assert spawned[0][2] is not None     # always with a roster
+
+
+def test_finhub_never_spawns_a_real_broker(tmp_path):
+    from cjtrade.apps.FinHub.clients import RunSupervisor
+    sup = RunSupervisor(log_dir=tmp_path)
+    with pytest.raises(SupervisorError, match="does not start one"):
+        sup._spawn_broker(_parse(symbols=["2317"], mode="real"))
+
+
+def test_a_paper_run_against_a_real_server_says_how_to_proceed(tmp_path):
+    import asyncio
+    sup, spawned = _real_supervisor(tmp_path, _FakeArenaX())
+    with pytest.raises(SupervisorError, match="start a real run"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="paper"), 1, STRATEGY))
 
 
 # ── supervisor state ────────────────────────────────────────────────────────

@@ -465,3 +465,43 @@ class TestLivePath:
         r = run(mode="paper", clock=TwoBars(), account=account)()
         assert r.clocks == ["realtime"] and len(asked) == 2
         assert r.view.hub.bars == 2
+
+
+class TestRealPath:
+    """--backend=real trades a real account: only named bots, and only --fund of it."""
+
+    @staticmethod
+    def roster_file(tmp_path):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        return path
+
+    def test_a_real_run_without_a_roster_starts_no_bots(self, run):
+        r = run(mode="real")()
+        assert r.procs == [] and r.account.disconnected == 1
+
+    def test_the_bots_and_the_gate_size_against_the_fund_not_the_account(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.limits.max_notional_per_bot == 1000.0
+        assert r.view.recorder.initial_balance == 1000.0
+        assert r.procs[0].argv[5] == "1000.0"       # the bot's starting cash
+
+    def test_cash_below_the_fund_is_the_limit(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=600.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.limits.max_notional_per_bot == 600.0
+
+    def test_the_kill_switch_measures_the_runs_money_not_the_whole_account(self, run, tmp_path):
+        # 5000 in the account, 1000 for the run. A 300 loss is 6% of the
+        # account, which a whole-account reading would never halt on, and 30%
+        # of the run's money, past the 25% limit.
+        account = FakeAccount(balance=5000.0, states=[5000, 5000, 4700])
+        r = run(mode="real", fund=1000.0, account=account, bars=3,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 700]
+        assert r.view.gate.halted and "loss limit" in r.view.gate.halt_reason

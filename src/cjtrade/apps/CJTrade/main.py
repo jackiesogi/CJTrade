@@ -1679,7 +1679,30 @@ async def main(args: argparse.Namespace | None = None):
     # the bot size a 208-share order against 1,000,000 while the broker held
     # 100,000.
     bot_balance = await asyncio.to_thread(account_client.get_balance)
-    if abs(bot_balance - cfg.initial_balance) > 1e-6:
+    # Subtracted from every equity reading, so the curve and the kill switch
+    # see this run's money rather than the whole account. 0 except in real.
+    equity_offset = 0.0
+    if cfg.backend_mode == "real":
+        # A real account's cash is not this run's to spend in full: --fund is
+        # the most it may use, and the bots and the risk gate size against
+        # that. Less cash than --fund means the cash is the limit.
+        account_cash = bot_balance
+        bot_balance = min(account_cash, cfg.initial_balance)
+        try:
+            state = await asyncio.to_thread(account_client.get_account_state)
+        except Exception as e:
+            log.error("real account unreadable at start, aborting: %s", e)
+            account_client.disconnect()
+            return
+        account_equity = state.balance + sum(p.market_value for p in state.positions)
+        # Without this the kill switch compared the whole account (holdings
+        # the run never bought included) with the run's budget and could not
+        # trip. It now trips on a loss of max_loss_pct of the budget, from
+        # whatever cause, which errs towards halting.
+        equity_offset = account_equity - bot_balance
+        log.info("real account holds %.0f cash, %.0f equity; this run may use "
+                 "%.0f", account_cash, account_equity, bot_balance)
+    elif abs(bot_balance - cfg.initial_balance) > 1e-6:
         # The engine cannot set the broker's cash; the server's starting
         # balance is --initial-balance, which FinHub sets from the same fund.
         log.warning("broker balance %.0f != requested fund=%.0f; bots size "
@@ -1713,6 +1736,13 @@ async def main(args: argparse.Namespace | None = None):
         # set of bots and silently got the built-in default would be a
         # successful run of the wrong thing.
         log.error("--roster unreadable: %s", exc)
+        account_client.disconnect()
+        return
+    if cfg.backend_mode == "real" and roster is BOT_ROSTER:
+        # The built-in roster is a demo of the engine, not a choice anybody
+        # made for a real account.
+        log.error("--backend=real needs --roster: a real run trades only the "
+                  "bots you name, never the built-in ones")
         account_client.disconnect()
         return
     if roster is not BOT_ROSTER:
@@ -1943,7 +1973,8 @@ async def main(args: argparse.Namespace | None = None):
                      account_read_failures)
             account_read_failures = 0
 
-        equity = state.balance + sum(p.market_value for p in state.positions)
+        equity = (state.balance + sum(p.market_value for p in state.positions)
+                  - equity_offset)
         # Record before the gate looks at it: a bar that trips the kill switch
         # is the most interesting point on the curve, so it has to be on it.
         recorder.observe(as_of, equity)
