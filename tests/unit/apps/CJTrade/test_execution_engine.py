@@ -186,10 +186,23 @@ class TestBrokerExecution:
         report = run(engine.ExecutionEngine(FakeBroker()).execute(intent(symbol="0050")))
         assert report.position is None
 
-    def test_a_broker_error_on_placement_is_a_rejection_carrying_the_error(self):
-        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")))
+    def test_a_server_refusal_on_placement_is_a_rejection_carrying_the_error(self):
+        eng = engine.ExecutionEngine(FakeBroker(ValueError("Place order failed: no")))
         ev = run(eng.execute(intent())).event
-        assert (ev.new_status, ev.message) == (OrderStatus.REJECTED, "broker down")
+        assert (ev.new_status, ev.message) == (OrderStatus.REJECTED, "Place order failed: no")
+        assert eng._open == {}
+
+    def test_a_lost_answer_on_placement_is_unknown_and_stays_tracked(self):
+        """The server may have placed it. Calling it REJECTED dropped it from
+        the orders a refresh reconciles and a stop cancels, and released its
+        budget while it could still fill."""
+        g = gate()
+        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
+        order_intent = intent()
+        ev = run(eng.execute(order_intent)).event
+        assert ev.new_status == OrderStatus.UNKNOWN and "still tracked" in ev.message
+        assert order_intent.order.id in eng._open
+        assert g.exposure(order_intent.bot_id) > 0
 
     def test_a_gate_refusal_never_reaches_the_broker(self):
         broker = FakeBroker()
@@ -318,6 +331,74 @@ class TestCancelOpenOrders:
         [report] = run(eng.cancel_open_orders(T1))
         assert report.event.message == "already filled"
         assert g.exposures == {"Bot_A": 200}
+
+    def test_a_refused_cancel_keeps_the_order_tracked(self):
+        """A refused cancel may be a cancel that failed, with the order still
+        live. Dropping it meant no later pass could retry or report it."""
+        eng, broker = resting_engine("o1")
+        broker.cancel_answer["o1"] = result(OrderStatus.REJECTED, message="busy")
+        run(eng.cancel_open_orders(T1))
+        assert "o1" in eng._open
+        run(eng.cancel_open_orders(T1))
+        assert broker.cancelled == ["o1", "o1"]
+
+
+def account(balance, *positions):
+    return SimpleNamespace(balance=balance, positions=list(positions))
+
+
+class TestRunBasis:
+    """What a run counts as its own: all of a simulated account, its budget's
+    share of a real one."""
+
+    def test_without_a_start_the_account_is_the_run(self):
+        basis = engine.RunBasis(1000)
+        state = account(900.0, Position("2330", 2, 100.0, 100.0, 200.0))
+        assert basis.cash(state) == 900.0
+        assert basis.positions(state) == state.positions
+        assert basis.equity(state) == 1100.0
+
+    def test_a_real_account_counts_the_budget_plus_the_change_in_cash(self):
+        basis = engine.RunBasis(1000, start=account(50_000.0))
+        assert basis.cash(account(50_000.0)) == 1000
+        assert basis.cash(account(49_800.0)) == 800
+
+    def test_holdings_from_before_the_run_are_not_the_runs(self):
+        held = Position("2330", 100, 90.0, 100.0, 10_000.0)
+        basis = engine.RunBasis(1000, start=account(50_000.0, held))
+        assert basis.positions(account(50_000.0, held)) == []
+        assert basis.equity(account(50_000.0, held)) == 1000
+
+    def test_shares_bought_on_top_of_old_holdings_are_the_runs(self):
+        basis = engine.RunBasis(1000, start=account(50_000.0,
+                                                    Position("2330", 100, 90.0, 100.0, 10_000.0)))
+        now = account(49_800.0, Position("2330", 102, 90.2, 100.0, 10_200.0))
+        [mine] = basis.positions(now)
+        assert (mine.quantity, mine.market_value) == (2, 200.0)
+        assert basis.equity(now) == 1000.0       # 800 cash + 200 of stock
+
+    def test_the_bots_are_told_the_runs_cash_not_the_accounts(self):
+        """With 50,000 in the account and 1,000 for the run, the first fill
+        used to tell the bot it had 49,800 and the next order sized on that."""
+        broker = FakeBroker()
+        broker.state = account(49_800.0, Position("2330", 2, 100.0, 100.0, 200.0))
+        basis = engine.RunBasis(1000, start=account(50_000.0))
+        eng = engine.ExecutionEngine(broker, initial_balance=1000, basis=basis)
+        report = run(eng.execute(intent(qty=2, price=100)))
+        assert report.balance == 800
+        assert report.position.quantity == 2
+
+    def test_the_saved_result_is_on_the_same_basis(self):
+        """No trades on a 5,000 account with 1,000 for the run is a flat run,
+        not a 4,000 profit."""
+        basis = engine.RunBasis(1000, start=account(5000.0))
+        rec = engine.RunRecorder("s1", initial_balance=1000, basis=basis)
+        client = SimpleNamespace(
+            control_plane=SimpleNamespace(get_backtest_state=lambda session_id: {"fill_history": []}),
+            get_account_state=lambda: account(5000.0))
+        result = rec.build_result(client)
+        assert (result.initial_balance, result.final_balance, result.final_equity) == \
+            (1000, 1000, 1000)
 
 
 class TestAsStatus:

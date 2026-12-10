@@ -134,8 +134,11 @@ class TestReadinessGate:
     def test_health_is_served_while_the_backend_is_down(self, backend):
         client = _server(backend, running=False)._app.test_client()
         body = client.get("/health").get_json()
+        instance = body.pop("instance")
         assert body == {"ok": True, "running": False, "backend": "backtest",
                         "backend_connected": True, "data_readiness": "all_set"}
+        # Which process this is, so a client can tell when it is replaced.
+        assert isinstance(instance, str) and len(instance) == 32
 
     def test_the_backend_route_is_reachable_while_down(self, backend):
         client = _server(backend, running=False)._app.test_client()

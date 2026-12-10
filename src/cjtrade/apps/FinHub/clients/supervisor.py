@@ -44,6 +44,7 @@ from typing import Optional
 from cjtrade.pkgs.logger import get_logger
 
 from .arenax_client import ArenaXClient
+from .arenax_client import BrokerError
 
 log = get_logger("FinHub.supervisor")
 
@@ -477,7 +478,14 @@ class RunSupervisor:
             raise SupervisorError(
                 f"a real run uses an arenaxd you start yourself, and none is on "
                 f"port {cfg.arenax_port}. Start it with: {hint}")
-        health = await client.health() or {}
+        try:
+            health = await client.health() or {}
+        except BrokerError as exc:
+            # Gone between the two reads. A SupervisorError is what the route
+            # turns into a failed run and a 409; anything else is a 500 that
+            # leaves the run row at "starting".
+            raise SupervisorError(
+                f"the arenaxd on port {cfg.arenax_port} stopped answering: {exc}")
         backend = health.get("backend")
         if backend != REAL_MODE:
             raise SupervisorError(
@@ -604,15 +612,21 @@ class RunSupervisor:
 
     # ── stopping ──────────────────────────────────────────────────────────────
 
-    async def stop(self) -> dict:
+    async def stop(self, run_id: Optional[int] = None) -> dict:
         """Stop the engine first, then the broker.
 
         That order matters: killing the broker out from under a running engine
         makes every account read fail, and the engine's teardown wants the
         broker alive to cancel resting orders and read the fill history for its
         report.
+
+        With `run_id`, only if that is the run in flight. Checked under the
+        lock start() holds, so a newer run cannot be stopped in its place.
         """
         async with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                raise SupervisorError(
+                    f"run {run_id} is not the one in flight (run {self._run_id})")
             result = await self._stop_children()
             return result
 

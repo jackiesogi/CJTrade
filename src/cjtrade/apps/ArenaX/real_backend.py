@@ -137,25 +137,30 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
 
     # ─── Account queries ───────────────────────────────────────────────────────
 
+    # No cached fallback on these two. A cached number served as a fresh one
+    # is the dangerous case on a real account: the engine's loss limit and its
+    # "account unreadable" halt both depend on knowing when a read failed. The
+    # error reaches the caller as an HTTP 500, and the caller decides.
+
     def account_balance(self) -> float:
-        """Fetch live balance from real broker; fall back to cached value on error."""
+        """Fetch the live balance from the real broker. Raises on failure."""
         try:
             balance = self.real_account.get_balance()
-            self.account_state.balance = balance
-            return balance
         except Exception as exc:
-            log.warning("fetch balance failed, using cached: %s", exc)
-            return self.account_state.balance
+            log.error("fetch balance failed: %s", exc)
+            raise
+        self.account_state.balance = balance
+        return balance
 
     def list_positions(self) -> List[Position]:
-        """Fetch live positions from real broker; fall back to cached value on error."""
+        """Fetch live positions from the real broker. Raises on failure."""
         try:
             positions = self.real_account.get_positions()
-            self.account_state.positions = positions or []
-            return self.account_state.positions
         except Exception as exc:
-            log.warning("fetch positions failed, using cached: %s", exc)
-            return self.account_state.positions
+            log.error("fetch positions failed: %s", exc)
+            raise
+        self.account_state.positions = positions or []
+        return self.account_state.positions
 
     # ─── Market data ───────────────────────────────────────────────────────────
 

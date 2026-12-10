@@ -129,3 +129,34 @@ class TestEveryBackendSharesIt:
         base = ArenaX_BackendBase._apply_fill
         assert ArenaX_Backend_PaperTrade._apply_fill is base
         assert ArenaX_Backend_RealTrade._apply_fill is base
+
+
+class _FailingAccount:
+    def get_balance(self):
+        raise RuntimeError("sinopac timeout")
+
+    def get_positions(self):
+        raise RuntimeError("sinopac timeout")
+
+
+class TestRealBackendReads:
+    """A real account read that failed must fail, not return the last one.
+
+    A cached number served as a fresh one hid failed reads from the engine's
+    "account unreadable" halt and could hide a drawdown from its loss limit.
+    """
+
+    def _real(self):
+        b = ArenaX_Backend_RealTrade.__new__(ArenaX_Backend_RealTrade)
+        b.account_state = ArenaX_AccountState()
+        b.account_state.balance = 123.0
+        b.real_account = _FailingAccount()
+        return b
+
+    def test_a_failed_balance_read_raises(self):
+        with pytest.raises(RuntimeError):
+            self._real().account_balance()
+
+    def test_a_failed_positions_read_raises(self):
+        with pytest.raises(RuntimeError):
+            self._real().list_positions()

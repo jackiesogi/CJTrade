@@ -131,6 +131,12 @@ class FakeAccount:
             get_backtest_state=lambda session_id: {"fill_history": self.fills})
         self.market = SimpleNamespace(get_kbars=self._kbars)
         self.kwargs = None
+        # What /health says, one entry per read (the last one repeats).
+        self.identities = [{"backend": "real", "instance": "first"}]
+        self.broker_api = SimpleNamespace(server_identity=self._identity)
+
+    def _identity(self):
+        return self.identities.pop(0) if len(self.identities) > 1 else self.identities[0]
 
     def __call__(self, **kwargs):
         self.kwargs = kwargs
@@ -505,3 +511,31 @@ class TestRealPath:
                 wire=FakeWire({"U1": "2330"}))()
         assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 700]
         assert r.view.gate.halted and "loss limit" in r.view.gate.halt_reason
+
+    def test_a_real_run_against_a_server_that_is_not_real_starts_nothing(self, run, tmp_path):
+        account = FakeAccount()
+        account.identities = [{"backend": "paper", "instance": "first"}]
+        r = run(mode="real", account=account,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.procs == [] and r.clocks == [] and account.disconnected == 1
+
+    def test_a_server_replaced_mid_run_halts_trading(self, run, tmp_path):
+        """Something else answering on the port is not the account this run
+        was started against."""
+        account = FakeAccount(balance=5000.0)
+        account.identities = [{"backend": "real", "instance": "first"},
+                              {"backend": "real", "instance": "first"},
+                              {"backend": "real", "instance": "other"}]
+        r = run(mode="real", fund=1000.0, account=account, bars=3,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.halted and "not the one" in r.view.gate.halt_reason
+
+    def test_the_end_of_run_report_is_on_the_runs_basis(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        [result] = r.reports
+        assert (result.initial_balance, result.final_balance, result.final_equity) == \
+            (1000.0, 1000.0, 1000.0)

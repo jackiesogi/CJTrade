@@ -397,6 +397,38 @@ def test_a_paper_run_against_a_real_server_says_how_to_proceed(tmp_path):
         asyncio.run(sup.start(_parse(symbols=["2317"], mode="paper"), 1, STRATEGY))
 
 
+def test_a_real_server_that_stops_answering_mid_check_is_a_supervisor_error(tmp_path):
+    """A BrokerError here was a 500 that left the run row at "starting"."""
+    import asyncio
+
+    class Vanishing(_FakeArenaX):
+        async def health(self):
+            raise BrokerError("broker unreachable at http://127.0.0.1:8802")
+    sup, spawned = _real_supervisor(tmp_path, Vanishing())
+    with pytest.raises(SupervisorError, match="stopped answering"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert spawned == []
+
+
+def test_stop_for_a_run_that_is_not_in_flight_stops_nothing(tmp_path):
+    """The watcher of a finished run, or a stale Stop click, must not stop the
+    run that started after it."""
+    import asyncio
+    sup, spawned = _real_supervisor(tmp_path, _FakeArenaX())
+    asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 2, STRATEGY))
+    stopped = []
+
+    async def record():
+        stopped.append(True)
+        return {"stopped": []}
+    sup._stop_children = record
+    with pytest.raises(SupervisorError, match="not the one in flight"):
+        asyncio.run(sup.stop(run_id=1))
+    assert stopped == []
+    asyncio.run(sup.stop(run_id=2))
+    assert stopped == [True]
+
+
 # ── supervisor state ────────────────────────────────────────────────────────
 
 def test_supervisor_starts_idle(client, authed):
