@@ -31,6 +31,7 @@ from cjtrade.apps.FinHub.clients import RunSupervisor
 from cjtrade.apps.FinHub.clients import StrategyTool
 from cjtrade.apps.FinHub.clients import StrategyToolError
 from cjtrade.apps.FinHub.clients import SupervisorError
+from cjtrade.apps.FinHub.clients.supervisor import REAL_MODE
 from cjtrade.apps.FinHub.config import settings
 from cjtrade.apps.FinHub.database import engine as db_engine
 from cjtrade.apps.FinHub.database import get_db
@@ -815,7 +816,11 @@ def get_run(run_id: int, db: Session = Depends(get_db),
           tags=["Runs"])
 async def start_run(run_in: schemas.RunCreate, db: Session = Depends(get_db),
                     current_user: models.User = Depends(get_current_user)):
-    """Start a backtest: bring up the broker, then the engine.
+    """Start a run: bring up the broker, then the engine.
+
+    mode=real is the exception to "bring up the broker": it attaches to an
+    arenaxd somebody started by hand, needs `confirm`, and is refused when no
+    strategy qualifies rather than running the engine's built-in bots.
 
     Authenticated, because this spawns processes on the host. It runs a fixed
     program with validated arguments and no shell, so the request cannot choose
@@ -830,17 +835,19 @@ async def start_run(run_in: schemas.RunCreate, db: Session = Depends(get_db),
                               default_status_port=settings.ENGINE_STATUS_PORT)
     except SupervisorError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-
-    run = models.Run(
-        owner_id=current_user.id, broker=cfg.broker, mode=cfg.mode,
-        symbols=",".join(cfg.symbols), days=cfg.days, fund=cfg.fund,
-        speed=cfg.speed, start_date=cfg.start_date, interval=cfg.interval,
-        arenax_port=cfg.arenax_port, status_port=cfg.status_port,
-        status="starting",
-    )
-    db.add(run)
-    db.commit()
-    db.refresh(run)
+    real = cfg.mode == REAL_MODE
+    if real and not settings.may_trade_real(current_user.username):
+        # Checked first, and fail closed: an account on this FinHub is not by
+        # itself permission to automate trading on the real Sinopac account.
+        raise HTTPException(
+            status_code=403,
+            detail="This account may not start real-money runs. The FinHub "
+                   "operator allows it with FINHUB_REAL_TRADING_USERS.")
+    if real and not run_in.confirm:
+        raise HTTPException(
+            status_code=422,
+            detail="A real run places real orders on the Sinopac account. "
+                   "Set confirm=true to acknowledge.")
 
     # Which strategies this run will trade: yours, switched on, known to
     # compile, and for a symbol this run is watching.
@@ -865,6 +872,26 @@ async def start_run(run_in: schemas.RunCreate, db: Session = Depends(get_db),
                   else "not checked yet" if s.last_check_ok is None
                   else "has errors") + ")"
                for s in candidates if s not in chosen]
+    if real and not chosen:
+        # A backtest with nothing chosen runs the engine's built-in roster. A
+        # real run would then trade bots nobody picked for this account.
+        raise HTTPException(
+            status_code=422,
+            detail="A real run needs at least one enabled strategy that passed "
+                   "its check, for a symbol in the watch list. "
+                   + (f"Left out: {'; '.join(skipped)}." if skipped
+                      else "You have no enabled strategies."))
+
+    run = models.Run(
+        owner_id=current_user.id, broker=cfg.broker, mode=cfg.mode,
+        symbols=",".join(cfg.symbols), days=cfg.days, fund=cfg.fund,
+        speed=cfg.speed, start_date=cfg.start_date, interval=cfg.interval,
+        arenax_port=cfg.arenax_port, status_port=cfg.status_port,
+        status="starting",
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
 
     try:
         info = await supervisor.start(

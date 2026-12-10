@@ -62,7 +62,14 @@ GRACE_S = 10.0
 # round-trip each, and a SIGKILL in the middle leaves the rest live.
 ENGINE_GRACE_S = 60.0
 
-VALID_MODES = ("backtest", "paper", "demo")
+VALID_MODES = ("backtest", "paper", "demo", "real")
+# Trades the actual Sinopac account. FinHub never starts a server for it: the
+# arenaxd behind a real run is one somebody started by hand, past its own
+# I_UNDERSTAND_REAL_TRADING_RISKS gate, so a web request alone cannot put real
+# money in play.
+REAL_MODE = "real"
+REAL_ARENAXD_HINT = ("I_UNDERSTAND_REAL_TRADING_RISKS=y arenaxd --backend=real "
+                     "--port={port}")
 
 # What one bar can be: the engine replays 1m bars and has no interval flag, so
 # anything else would be accepted here and silently ignored by the run.
@@ -158,6 +165,9 @@ class RunConfig:
                 raise SupervisorError(
                     f"start_date must be YYYY-MM-DD, got {start_date!r}")
 
+        if mode == REAL_MODE:
+            # Live: the clock is the wall clock, so there is no replay start.
+            start_date = ""
         interval = str(raw.get("interval") or "1m").strip() or "1m"
         if interval not in BAR_INTERVALS:
             raise SupervisorError(
@@ -380,13 +390,22 @@ class RunSupervisor:
 
         `strategies` is a list of (id, name, symbol, source) to run as bots.
         Empty or None leaves the engine on its own built-in roster, which is
-        what a run started before anybody wrote a strategy should do.
+        what a run started before anybody wrote a strategy should do -- except
+        a real run, which is refused instead.
+
+        A real run never spawns a broker. It attaches to the arenaxd already
+        on the port, which must report backend "real", and stopping the run
+        leaves that server running.
         """
         async with self._lock:
             if self.engine_alive:
                 raise SupervisorError(
                     f"a run is already in flight (run {self._run_id}); "
                     f"stop it before starting another")
+            if cfg.mode == REAL_MODE:
+                # Checked before any state is touched, so a refused real run
+                # leaves the supervisor as it was.
+                await self._check_real(cfg, strategies)
             # Forget the previous run's processes, dead or otherwise. A broker
             # still listening from last time is picked up below as a reuse.
             self._children = []
@@ -455,7 +474,46 @@ class RunSupervisor:
                 "children": [c.describe() for c in self._children],
             }
 
+    async def _check_real(self, cfg: RunConfig, strategies: Optional[list]) -> None:
+        """Refuse a real run unless it has strategies and a real arenaxd."""
+        if not strategies:
+            # The engine's fallback is its built-in roster, which nobody chose
+            # for this account.
+            raise SupervisorError(
+                "a real run needs at least one enabled, checked strategy for a "
+                "symbol in the watch list; it never falls back to the engine's "
+                "built-in bots")
+        hint = REAL_ARENAXD_HINT.format(port=cfg.arenax_port)
+        client = self._client_factory(f"http://127.0.0.1:{cfg.arenax_port}", "")
+        if not await client.is_up():
+            raise SupervisorError(
+                f"a real run uses an arenaxd you start yourself, and none is on "
+                f"port {cfg.arenax_port}. Start it with: {hint}")
+        try:
+            health = await client.health() or {}
+        except BrokerError as exc:
+            # Gone between the two reads. A SupervisorError is what the route
+            # turns into a failed run and a 409; anything else is a 500 that
+            # leaves the run row at "starting".
+            raise SupervisorError(
+                f"the arenaxd on port {cfg.arenax_port} stopped answering: {exc}")
+        backend = health.get("backend")
+        if backend != REAL_MODE:
+            raise SupervisorError(
+                f"the server on port {cfg.arenax_port} is "
+                f"{backend or 'of an unknown backend'}, not real; stop it and "
+                f"start: {hint}")
+        if health.get("running") is not True:
+            raise SupervisorError(
+                f"the real arenaxd on port {cfg.arenax_port} is not ready yet; "
+                f"try again in a moment")
+
     def _spawn_broker(self, cfg: RunConfig) -> None:
+        if cfg.mode == REAL_MODE:
+            # Reached only if the real server went away after _check_real.
+            raise SupervisorError(
+                f"the real arenaxd on port {cfg.arenax_port} went away; "
+                f"FinHub does not start one")
         argv = [self.python, "-m", "cjtrade.apps.ArenaX.brokerside_server",
                 f"--backend={cfg.mode}", f"--port={cfg.arenax_port}",
                 # The run's fund as the server's starting cash, so the account

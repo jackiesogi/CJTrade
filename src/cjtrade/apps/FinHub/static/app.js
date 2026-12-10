@@ -888,7 +888,23 @@ async function loadRunLog() {
 
 function openRunModal() {
     document.getElementById('runFormError').textContent = '';
+    document.getElementById('runConfirm').checked = false;
+    syncRunMode();
     document.getElementById('runModal').classList.add('active');
+}
+
+/* A real run has no replay: days, speed and start date mean nothing, and the
+ * fund is a cap on a real account rather than the cash of a simulated one. */
+function syncRunMode() {
+    const real = document.getElementById('runMode').value === 'real';
+    document.querySelectorAll('#runForm .sim-only')
+        .forEach(el => el.classList.toggle('hidden', real));
+    document.querySelectorAll('#runForm .real-only')
+        .forEach(el => el.classList.toggle('hidden', !real));
+    document.getElementById('runFundLabel').textContent = real ? 'Most to use' : 'Fund';
+    document.getElementById('runIntro').textContent = real
+        ? 'FinHub attaches to the real arenaxd you started, then starts the engine.'
+        : 'FinHub will start the ArenaX server, wait for it, then start the engine.';
 }
 function closeRunModal() {
     document.getElementById('runModal').classList.remove('active');
@@ -899,18 +915,33 @@ async function submitRun(event) {
     const button = document.getElementById('runSubmit');
     const error = document.getElementById('runFormError');
     error.textContent = '';
+    const mode = document.getElementById('runMode').value;
+    const real = mode === 'real';
+    const symbols = document.getElementById('runSymbols').value
+                        .split(',').map(s => s.trim()).filter(Boolean);
+    const fund = Number(document.getElementById('runFund').value);
+    if (real) {
+        if (!document.getElementById('runConfirm').checked) {
+            error.textContent = 'Tick the acknowledgement first.';
+            return;
+        }
+        if (!confirm(`Start a REAL run on ${symbols.join(', ')}?\n\n` +
+                     `Your enabled, checked strategies for these symbols will ` +
+                     `place real orders, using at most ${fund.toLocaleString()}.`)) return;
+    }
     button.disabled = true;
-    button.textContent = 'Starting the broker, then the engine…';
+    button.textContent = real ? 'Attaching to the real server, then starting the engine…'
+                              : 'Starting the broker, then the engine…';
     try {
         const run = await api('/api/v1/runs', {
             method: 'POST',
             body: JSON.stringify({
-                symbols: document.getElementById('runSymbols').value
-                            .split(',').map(s => s.trim()).filter(Boolean),
-                mode: document.getElementById('runMode').value,
+                symbols,
+                mode,
+                confirm: real,
                 interval: document.getElementById('runInterval').value,
                 days: Number(document.getElementById('runDays').value),
-                fund: Number(document.getElementById('runFund').value),
+                fund,
                 speed: Number(document.getElementById('runSpeed').value),
                 start_date: document.getElementById('runStart').value || '',
             }),
@@ -1633,6 +1664,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (e) { return; }   // api() already redirected on a 401
 
     document.getElementById('runForm').addEventListener('submit', submitRun);
+    document.getElementById('runMode').addEventListener('change', syncRunMode);
     document.getElementById('orderForm').addEventListener('submit', submitOrder);
     document.getElementById('strategyForm').addEventListener('submit', submitStrategy);
 
