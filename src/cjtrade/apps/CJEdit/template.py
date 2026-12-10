@@ -32,7 +32,6 @@ def get_general_import_str(broker, arenax_backend):
     result = GeneralImport
     if broker == "sinopac":
         result += """
-config["mirror_db_path"] = str(paths.mirror_db_path("sinopac", config["username"]))
 
 ######## YOUR STRATEGY STARTS HERE ########
 client = AccountClient(BrokerType.SINOPAC, **config)

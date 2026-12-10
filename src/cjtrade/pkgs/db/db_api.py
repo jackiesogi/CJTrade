@@ -490,6 +490,94 @@ def get_cj_order_id_from_db(conn: SqliteDatabaseConnection = None, bkr_order_id:
         log.error("get CJ order id for broker order %s failed: %s", bkr_order_id, e)
         return None
 
+# The tables a mirror holds about the account. arenax_* are price caches and
+# are not merged.
+_MIRROR_TABLES = ("CJ_OrderMap", "orders", "fills")
+
+def merge_mirror_db(conn: SqliteDatabaseConnection, src_path: str) -> int:
+    """Copy the order rows of another mirror database into `conn`.
+
+    Rows whose key `conn` already has are kept as they are, so merging the
+    same file again adds nothing.
+
+    Parameters
+    ----------
+    conn : SqliteDatabaseConnection
+        Target database, already prepared with `prepare_cjtrade_tables`.
+    src_path : str
+        The mirror to copy from. It is read, not changed.
+
+    Returns
+    -------
+    int
+        Rows added. 0 if `src_path` cannot be read (the error is logged).
+
+    Warnings
+    --------
+    Writes and commits.
+    """
+    added = 0
+    try:
+        conn.execute("ATTACH DATABASE ? AS src", (str(src_path),))
+    except Exception as e:
+        log.error("open mirror %s failed: %s", src_path, e)
+        return 0
+    try:
+        present = {r[0] for r in conn.execute(
+            "SELECT name FROM src.sqlite_master WHERE type = 'table'")}
+        for table in _MIRROR_TABLES:
+            if table not in present:
+                continue
+            # Name the columns both sides have, so a file from a version with
+            # a different column set still merges what it can.
+            ours = [r[1] for r in conn.execute(f"PRAGMA main.table_info({table})")]
+            theirs = {r[1] for r in conn.execute(f"PRAGMA src.table_info({table})")}
+            cols = ", ".join(c for c in ours if c in theirs)
+            before = conn.execute(f"SELECT count(*) FROM main.{table}")[0][0]
+            conn.execute(f"INSERT OR IGNORE INTO main.{table} ({cols}) "
+                         f"SELECT {cols} FROM src.{table}")
+            added += conn.execute(f"SELECT count(*) FROM main.{table}")[0][0] - before
+        conn.commit()
+    except Exception as e:
+        log.error("merge mirror %s failed: %s", src_path, e)
+    finally:
+        conn.execute("DETACH DATABASE src")
+    return added
+
+def merge_legacy_mirrors(conn: SqliteDatabaseConnection, broker: str) -> int:
+    """Fold the per-username mirrors older versions wrote into `conn`.
+
+    CJShell used to keep its own ``<broker>_<username>.db`` while scripts and
+    arenaxd used ``<broker>.db``, so an order placed from one could not be
+    found, and so not cancelled, from the other. Every entry point now opens
+    ``<broker>.db``; this brings the orders recorded in the old files into it.
+
+    Parameters
+    ----------
+    conn : SqliteDatabaseConnection
+        The shared mirror, ``paths.mirror_db_path(broker)``.
+    broker : str
+        Broker name, the old files' prefix.
+
+    Returns
+    -------
+    int
+        Rows added across all old files.
+
+    Warnings
+    --------
+    Writes to `conn`. The old files are left in place; merging them again
+    adds nothing.
+    """
+    from cjtrade.pkgs import paths
+    added = 0
+    for old in paths.legacy_mirror_db_paths(broker):
+        n = merge_mirror_db(conn, str(old))
+        if n:
+            log.info("merged %d rows from %s into the shared %s mirror", n, old.name, broker)
+        added += n
+    return added
+
 def insert_new_order_to_db(conn: SqliteDatabaseConnection = None,
                            username: str = 'user_unknown',
                            order: Order = None):

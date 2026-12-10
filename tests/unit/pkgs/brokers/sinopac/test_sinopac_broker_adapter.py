@@ -244,6 +244,48 @@ class TestConnect:
         assert offline.connect() is True
         assert offline.api.calls == []
 
+    def test_every_entry_point_shares_one_mirror_and_adopts_the_old_per_user_one(
+            self, tmp_path, monkeypatch):
+        # A script (no username) and CJShell (username user000) used to write
+        # different files, so CJShell listed a script's orders as N/A and could
+        # not cancel them. Both now open sinopac.db, which takes in the rows
+        # of the sinopac_user000.db older CJShell versions wrote.
+        from cjtrade.pkgs import paths
+        monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
+        old = paths.mirror_db_path("sinopac", "user000")
+        old.parent.mkdir(parents=True, exist_ok=True)
+        legacy = connect_sqlite(str(old))
+        prepare_cjtrade_tables(legacy)
+        insert_new_ordermap_item_to_db(conn=legacy, cj_order_id="cj_shell",
+                                       bkr_order_id="sj_shell", broker="sinopac")
+        legacy.close()
+
+        script = SinopacBrokerAPI(**CREDS)
+        shell = SinopacBrokerAPI(username="user000", **CREDS)
+        assert script.db_path == shell.db_path == str(paths.mirror_db_path("sinopac"))
+        assert script.connect() and shell.connect()
+        insert_new_ordermap_item_to_db(conn=script.db, cj_order_id="cj_script",
+                                       bkr_order_id="sj_script", broker="sinopac")
+        shell.api.trades = [sj_trade(sj_id="sj_script"), sj_trade(sj_id="sj_shell")]
+        assert [t.id for t in shell.list_orders()] == ["cj_script", "cj_shell"]
+        script.db.close()
+        shell.db.close()
+
+    def test_an_explicit_mirror_path_is_used_alone(self, tmp_path, monkeypatch):
+        from cjtrade.pkgs import paths
+        monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
+        old = paths.mirror_db_path("sinopac", "user000")
+        old.parent.mkdir(parents=True, exist_ok=True)
+        legacy = connect_sqlite(str(old))
+        prepare_cjtrade_tables(legacy)
+        insert_new_ordermap_item_to_db(conn=legacy, cj_order_id="cj1",
+                                       bkr_order_id="sj1", broker="sinopac")
+        legacy.close()
+        b = SinopacBrokerAPI(mirror_db_path=str(tmp_path / "own.db"), **CREDS)
+        assert b.connect()
+        assert b.db.execute("SELECT * FROM CJ_OrderMap") == []
+        b.db.close()
+
     @pytest.mark.parametrize("step", ["login", "activate_ca"])
     def test_a_failed_login_step_returns_false_and_stays_disconnected(self, offline, step):
         offline.api.fail[step] = RuntimeError("bad cert")

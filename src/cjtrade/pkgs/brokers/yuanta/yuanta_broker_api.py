@@ -39,6 +39,7 @@ from cjtrade.pkgs.db.db_api import connect_sqlite
 from cjtrade.pkgs.db.db_api import get_cj_order_id_from_db
 from cjtrade.pkgs.db.db_api import insert_new_order_to_db
 from cjtrade.pkgs.db.db_api import insert_new_ordermap_item_to_db
+from cjtrade.pkgs.db.db_api import merge_legacy_mirrors
 from cjtrade.pkgs.db.db_api import prepare_cjtrade_tables
 from cjtrade.pkgs.db.db_api import update_order_status_to_db
 from cjtrade.pkgs.logger import get_logger
@@ -119,6 +120,9 @@ class YuantaBrokerAPI(BrokerAPIBase):
         self.dll_dir = config["dll_dir"]
         self.timeout = float(config.get("timeout") or 10)
         self.username = config.get("username", "user999")
+        # One mirror per broker, shared by every entry point, so an order
+        # placed from a script can be cancelled from CJShell and back.
+        self._shared_mirror = not config.get("mirror_db_path")
         self.db_path = config.get("mirror_db_path") or str(paths.mirror_db_path("yuanta"))
         self.db = None
         self.spark = None
@@ -251,6 +255,8 @@ class YuantaBrokerAPI(BrokerAPIBase):
             return False
         self.db = connect_sqlite(database=self.db_path)
         prepare_cjtrade_tables(conn=self.db)
+        if self._shared_mirror:
+            merge_legacy_mirrors(conn=self.db, broker="yuanta")
         self._connected = True
         log.info("yuanta connected (%s)", self.environment)
         return True
