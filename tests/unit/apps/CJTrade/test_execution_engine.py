@@ -343,6 +343,75 @@ class TestCancelOpenOrders:
         assert broker.cancelled == ["o1", "o1"]
 
 
+def account(balance, *positions):
+    return SimpleNamespace(balance=balance, positions=list(positions))
+
+
+class TestRunBasis:
+    """What a run counts as its own: all of a simulated account, and in a real
+    one only what its own fills did to its budget."""
+
+    def test_without_scoping_the_account_is_the_run(self):
+        basis = engine.RunBasis(1000)
+        state = account(900.0, Position("2330", 2, 100.0, 100.0, 200.0))
+        assert basis.cash(state) == 900.0
+        assert basis.positions(state) == state.positions
+        assert basis.equity(state) == 1100.0
+
+    def test_a_real_run_starts_at_its_budget_whatever_the_account_holds(self):
+        basis = engine.RunBasis(1000, scoped=True)
+        state = account(50_000.0, Position("2330", 100, 90.0, 100.0, 10_000.0))
+        assert (basis.cash(state), basis.positions(state), basis.equity(state)) == \
+            (1000, [], 1000)
+
+    def test_only_the_runs_fills_move_it(self):
+        """The account's cash lags its trades by two days (T+2) and moves with
+        anything else done on it; neither is the run's."""
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_fill(intent(qty=10, price=100).order)
+        # Account cash not yet settled, shares already there, price up.
+        state = account(50_000.0, Position("2330", 110, 95.0, 105.0, 11_550.0))
+        [mine] = basis.positions(state)
+        assert (mine.quantity, mine.current_price, mine.market_value) == (10, 105.0, 1050.0)
+        assert basis.cash(state) == pytest.approx(10_000 - 1000 - 20)     # min commission
+        assert basis.equity(state) == pytest.approx(10_000 - 1000 - 20 + 1050)
+
+    def test_a_sell_books_its_proceeds_less_fees_and_tax(self):
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_fill(intent(qty=10, price=100).order)
+        basis.record_fill(intent(action=OrderAction.SELL, qty=10, price=110).order)
+        state = account(50_000.0)
+        assert basis.positions(state) == []
+        assert basis.cash(state) == pytest.approx(10_000 - 1020 + 1100 - 20 - 3.3)
+
+    def test_a_loss_on_the_runs_shares_shows_in_its_equity(self):
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_fill(intent(qty=10, price=100).order)
+        assert basis.equity(account(0.0, Position("2330", 10, 100.0, 70.0, 700.0))) == \
+            pytest.approx(10_000 - 1020 + 700)
+
+    def test_the_bots_are_told_the_runs_cash_and_shares(self):
+        broker = FakeBroker()
+        broker.state = account(50_000.0, Position("2330", 102, 90.2, 100.0, 10_200.0))
+        basis = engine.RunBasis(1000, scoped=True)
+        eng = engine.ExecutionEngine(broker, initial_balance=1000, basis=basis)
+        report = run(eng.execute(intent(qty=2, price=100)))
+        assert report.balance == pytest.approx(1000 - 200 - 20)
+        assert report.position.quantity == 2
+
+    def test_the_saved_result_is_on_the_same_basis(self):
+        """No trades on a 5,000 account with 1,000 for the run is a flat run,
+        not a 4,000 profit."""
+        basis = engine.RunBasis(1000, scoped=True)
+        rec = engine.RunRecorder("s1", initial_balance=1000, basis=basis)
+        client = SimpleNamespace(
+            control_plane=SimpleNamespace(get_backtest_state=lambda session_id: {"fill_history": []}),
+            get_account_state=lambda: account(5000.0))
+        result = rec.build_result(client)
+        assert (result.initial_balance, result.final_balance, result.final_equity) == \
+            (1000, 1000, 1000)
+
+
 class TestUnreadableAccount:
     def test_a_report_without_an_account_read_carries_no_account_data(self):
         broker = FakeBroker()

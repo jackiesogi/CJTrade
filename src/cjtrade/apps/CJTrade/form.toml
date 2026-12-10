@@ -21,7 +21,9 @@ default     = "backtest"
 persist_key = "backend"
 cli_arg     = "--backend"
 [field.config]
-options = ["backtest", "paper", "demo"]
+# real trades the Sinopac account through an arenaxd started with
+# --backend=real; it needs --roster and spends at most --fund.
+options = ["backtest", "paper", "demo", "real"]
 
 [[field]]
 name        = "playback_speed"

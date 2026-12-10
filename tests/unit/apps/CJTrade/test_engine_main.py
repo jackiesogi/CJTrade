@@ -481,6 +481,83 @@ class TestLivePath:
         assert r.view.hub.bars == 2
 
 
+class TestRealPath:
+    """--backend=real trades a real account: only named bots, and only --fund of it."""
+
+    @staticmethod
+    def roster_file(tmp_path):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        return path
+
+    def test_a_real_run_without_a_roster_starts_no_bots(self, run):
+        r = run(mode="real")()
+        assert r.procs == [] and r.account.disconnected == 1
+
+    def test_the_bots_and_the_gate_size_against_the_fund_not_the_account(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.limits.max_notional_per_bot == 1000.0
+        assert r.view.recorder.initial_balance == 1000.0
+        assert r.procs[0].argv[5] == "1000.0"       # the bot's starting cash
+
+    def test_cash_below_the_fund_is_the_limit(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=600.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.limits.max_notional_per_bot == 600.0
+
+    def test_account_moves_the_run_did_not_make_do_not_move_its_equity(self, run, tmp_path):
+        """A manual trade, a dividend or settlement landing (T+2) changes the
+        account's cash. None of it is the strategy's, so the run's curve and
+        its kill switch stay on the run's own ledger."""
+        account = FakeAccount(balance=5000.0, states=[5000, 5000, 4700])
+        r = run(mode="real", fund=1000.0, account=account, bars=3,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 1000]
+        assert not r.view.gate.halted
+
+    def test_a_real_server_without_an_instance_id_is_refused(self, run, tmp_path):
+        """A daemon from before instance ids cannot be told from a replacement."""
+        account = FakeAccount()
+        account.identities = [{"backend": "real", "instance": None}]
+        r = run(mode="real", account=account,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.procs == [] and account.disconnected == 1
+
+    def test_a_real_run_against_a_server_that_is_not_real_starts_nothing(self, run, tmp_path):
+        account = FakeAccount()
+        account.identities = [{"backend": "paper", "instance": "first"}]
+        r = run(mode="real", account=account,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.procs == [] and r.clocks == [] and account.disconnected == 1
+
+    def test_a_server_replaced_mid_run_halts_trading(self, run, tmp_path):
+        """Something else answering on the port is not the account this run
+        was started against."""
+        account = FakeAccount(balance=5000.0)
+        account.identities = [{"backend": "real", "instance": "first"},
+                              {"backend": "real", "instance": "first"},
+                              {"backend": "real", "instance": "other"}]
+        r = run(mode="real", fund=1000.0, account=account, bars=3,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.view.gate.halted and "not the one" in r.view.gate.halt_reason
+
+    def test_the_end_of_run_report_is_on_the_runs_basis(self, run, tmp_path):
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        [result] = r.reports
+        assert (result.initial_balance, result.final_balance, result.final_equity) == \
+            (1000.0, 1000.0, 1000.0)
+
+
 class TestServerBinding:
     """Every backend, not only real: the run is bound to the server it checked."""
 

@@ -286,7 +286,7 @@ class TestCommandLine:
 
     @pytest.mark.parametrize("argv, says", [
         (["--mode=backtest"], "unrecognized arguments: --mode=backtest"),
-        (["--backend=real"], "must be one of backtest, paper, demo"),
+        (["--backend=live"], "must be one of backtest, paper, demo, real"),
         (["--watchlist=2330"], "unrecognized arguments"),
         (["--back=demo"], "unrecognized arguments"),          # no prefix matching
         (["--days=abc"], "is not a valid number"),
