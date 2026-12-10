@@ -2,6 +2,7 @@ import enum
 import logging
 import os
 import signal
+import sys
 import threading
 import uuid
 from datetime import datetime
@@ -82,6 +83,41 @@ def _redact_secrets(cfg: dict) -> dict:
     }
 
 log = get_logger("ArenaX.server")
+
+
+def _mask(account_id) -> str | None:
+    """Enough of an account number to tell accounts apart: the last four."""
+    text = str(account_id or "")
+    return f"****{text[-4:]}" if len(text) >= 4 else None
+
+
+def _describe_account(real_account) -> dict | None:
+    """The broker session behind a paper or real backend, without secrets.
+
+    None for backends that have no broker session (backtest, demo). Read from
+    attributes only: no network call, so /api/v1/info stays cheap and works
+    while the session is down.
+    """
+    if real_account is None:
+        return None
+    api = getattr(real_account, "broker_api", None)
+    try:
+        name = real_account.get_broker_name()
+    except Exception:
+        name = type(api).__name__ if api is not None else None
+    connected = False
+    try:
+        connected = bool(api.is_connected()) if api is not None else False
+    except Exception:
+        pass
+    stock_account = getattr(getattr(api, "api", None), "stock_account", None)
+    return {
+        "broker": name,
+        # Sinopac's own sandbox (True) or the production account (False).
+        "simulation": getattr(api, "simulation", None),
+        "connected": connected,
+        "account": _mask(getattr(stock_account, "account_id", None)),
+    }
 
 # werkzeug embeds "IP - - [timestamp] " in every access-log message. The log
 # prefix already carries a timestamp, so drop werkzeug's (and the IP with it,
@@ -190,6 +226,7 @@ class ArenaX_BrokerSideServer:
         # checked this server before trading on it can tell when something
         # else is answering on the same port.
         self._instance_id = uuid.uuid4().hex
+        self._started_at = datetime.now()
         # Guards every touch of self.backend, taken by the request threads and
         # by the matching loop. Re-entrant because the backend calls itself:
         # place_order -> _is_within_trading_limit -> list_trades ->
@@ -303,7 +340,7 @@ class ArenaX_BrokerSideServer:
         # liveness probe behind the work it is meant to report on defeats the
         # probe: every harness here polls /health to decide the server is up.
         lock_free = frozenset((
-            '/health', '/favicon.ico', app.docs_path, app.spec_path,
+            '/health', '/api/v1/info', '/favicon.ico', app.docs_path, app.spec_path,
             app.spec_path.rstrip('/') + '/',
         ))
 
@@ -348,9 +385,11 @@ class ArenaX_BrokerSideServer:
             # on every request. A request meant for another server process --
             # the one that held this port before -- is refused before it can
             # place, cancel or read anything here.
-            # /health is exempt: it is how a client finds out who is here.
+            # /health and /api/v1/info are exempt: they are how a client
+            # finds out who is here.
             expected = request.headers.get(INSTANCE_HEADER)
-            if expected and expected != self._instance_id and request.path != "/health":
+            if (expected and expected != self._instance_id
+                    and request.path not in ("/health", "/api/v1/info")):
                 return jsonify({"ok": False, "error":
                                 f"instance mismatch: this is ArenaX {self._instance_id}, "
                                 f"the request is for {expected}"}), 409
@@ -549,6 +588,41 @@ class ArenaX_BrokerSideServer:
                 log.exception("timeline %s failed", one_line(",".join(symbols)))
                 return jsonify({"ok": False, "error": "could not read the timeline"}), 500
             return jsonify({"ok": True, "result": [t.isoformat() for t in stamps]}), 200
+
+        @app.get("/api/v1/info")
+        @app.doc(tags=["Health"])
+        def get_info():
+            """Which server this is and what it trades on. Read-only, no secrets.
+
+            For a person or a tool checking the environment before trading:
+            the CJTrade version and commit, this process, the backend, every
+            setting with where it came from (flag, environment, .cjsys or
+            default), and for paper and real the Sinopac session behind it --
+            simulation or production, and which account. Always served, even
+            while the backend is still warming up, like /health.
+            """
+            from cjtrade.pkgs import version
+            return jsonify({
+                "ok": True,
+                "server": {
+                    **version.describe(),
+                    "instance": self._instance_id,
+                    "pid": os.getpid(),
+                    "started_at": self._started_at.isoformat(timespec="seconds"),
+                    "python": sys.version.split()[0],
+                    "host": self.host,
+                    "port": self.port,
+                },
+                "backend": {
+                    "name": self._backend_str,
+                    "running": self._running,
+                    "connected": (self.backend.is_connected()
+                                  if hasattr(self.backend, "is_connected") else False),
+                    "data_readiness": self._data_readiness.value,
+                },
+                "settings": self.settings.public()["settings"],
+                "broker_account": _describe_account(getattr(self.backend, "real_account", None)),
+            })
 
         @app.get("/api/v1/config")
         @app.doc(tags=["Health"])

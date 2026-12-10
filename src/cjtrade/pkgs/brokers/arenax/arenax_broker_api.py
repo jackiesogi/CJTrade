@@ -178,6 +178,21 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
                 f"ArenaX server at {self.host}:{self.port} did not answer /health")
         return {"backend": health.get("backend"), "instance": health.get("instance")}
 
+    def server_info(self) -> dict:
+        """The server's version, process, backend, settings and broker session.
+
+        Raises
+        ------
+        ConnectionError
+            The server did not answer, or predates GET /api/v1/info.
+        """
+        info = self.middleware.server_info()
+        if not info:
+            raise ConnectionError(
+                f"ArenaX server at {self.host}:{self.port} did not answer "
+                f"GET /api/v1/info (an arenaxd older than this CJTrade?)")
+        return info
+
     def bind_instance(self, instance: str) -> None:
         """Send every later request to server process `instance` only.
 

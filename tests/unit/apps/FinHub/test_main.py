@@ -74,6 +74,7 @@ def authed(client):
 # ── auth is the gate on everything that touches money or processes ───────────
 
 PROTECTED = [
+    ("get", "/api/v1/environment"),
     ("get", "/api/v1/engine/status"),
     ("get", "/api/v1/engine/bots"),
     ("get", "/api/v1/broker/account"),
@@ -653,7 +654,7 @@ def test_another_users_run_is_a_404(client, authed):
 
 @pytest.mark.parametrize("path", ["/", "/dashboard", "/runs", "/bots",
                                   "/positions", "/orders", "/market",
-                                  "/trade", "/audit"])
+                                  "/trade", "/audit", "/environment"])
 def test_known_pages_serve_the_shell(client, path):
     res = client.get(path)
     assert res.status_code == 200
@@ -1390,3 +1391,97 @@ def test_identifiers_with_the_right_shape_pass():
     assert seg.segment("Bot_U1", seg.BOT_ID, "bot id") == "Bot_U1"
     with pytest.raises(seg.BadSegment):
         seg.segment("2330?x=1", seg.SYMBOL, "symbol")
+
+
+# ── environment ─────────────────────────────────────────────────────────────
+
+def _arenax_info(backend="backtest", simulation=None, version=None, commit=None,
+                 instance="inst-1"):
+    from cjtrade.pkgs import version as v
+    d = v.describe()
+    info = {"ok": True,
+            "server": {"version": version or d["version"],
+                       "commit": commit if commit is not None else d["commit"],
+                       "dirty": False, "instance": instance, "pid": 4242},
+            "backend": {"name": backend, "running": True, "connected": True,
+                        "data_readiness": "all_set"},
+            "settings": {"port": {"value": 8802, "from": "--port"}},
+            "broker_account": None}
+    if simulation is not None:
+        info["broker_account"] = {"broker": "sinopac", "simulation": simulation,
+                                  "connected": True, "account": "****6789"}
+    return info
+
+
+class TestEnvironment:
+    @pytest.fixture
+    def upstreams(self, monkeypatch):
+        state = {"info": _arenax_info(), "status": None}
+
+        async def info():
+            if isinstance(state["info"], Exception):
+                raise state["info"]
+            return state["info"]
+
+        async def health():
+            return {"backend": "paper", "running": True}
+
+        async def status():
+            if state["status"] is None:
+                raise EngineUnavailable("connection refused")
+            return state["status"]
+        monkeypatch.setattr(main.broker_client, "info", info)
+        monkeypatch.setattr(main.broker_client, "health", health)
+        monkeypatch.setattr(main.engine_client, "status", status)
+        return state
+
+    def levels(self, body):
+        return [(c["level"], c["text"]) for c in body["checks"]]
+
+    def test_a_backtest_server_is_reported_as_no_real_money(self, client, authed, upstreams):
+        body = client.get("/api/v1/environment", headers=authed).json()
+        assert body["arenax"]["available"] is True
+        assert body["arenax"]["info"]["settings"]["port"] == {"value": 8802, "from": "--port"}
+        assert self.levels(body)[0][0] == "ok"
+        assert body["finhub"]["version"] and body["engine"]["available"] is False
+
+    def test_a_real_server_on_the_production_account_is_the_first_warning(
+            self, client, authed, upstreams):
+        upstreams["info"] = _arenax_info(backend="real", simulation=False)
+        body = client.get("/api/v1/environment", headers=authed).json()
+        level, text = self.levels(body)[0]
+        assert level == "danger" and "REAL MONEY" in text and "****6789" in text
+
+    def test_sinopac_simulation_is_not_called_real_money(self, client, authed, upstreams):
+        upstreams["info"] = _arenax_info(backend="real", simulation=True)
+        body = client.get("/api/v1/environment", headers=authed).json()
+        assert not any("REAL MONEY" in t for _, t in self.levels(body))
+
+    def test_a_different_arenax_version_is_pointed_out(self, client, authed, upstreams):
+        upstreams["info"] = _arenax_info(version="0.0.1", commit="deadbee")
+        body = client.get("/api/v1/environment", headers=authed).json()
+        assert any(l == "warning" and "0.0.1 (deadbee)" in t for l, t in self.levels(body))
+
+    def test_an_engine_bound_to_another_arenax_process_is_a_danger(
+            self, client, authed, upstreams):
+        upstreams["status"] = {"engine": {"arenax_instance": "old-inst"},
+                               "config": {"backend_mode": "backtest"}}
+        body = client.get("/api/v1/environment", headers=authed).json()
+        assert any(l == "danger" and "different ArenaX process" in t
+                   for l, t in self.levels(body))
+
+    def test_an_engine_on_another_backend_than_the_server_is_a_danger(
+            self, client, authed, upstreams):
+        upstreams["status"] = {"engine": {"arenax_instance": "inst-1"},
+                               "config": {"backend_mode": "paper"}}
+        body = client.get("/api/v1/environment", headers=authed).json()
+        assert any(l == "danger" and "--backend=paper" in t for l, t in self.levels(body))
+
+    def test_an_older_arenaxd_still_reports_its_backend(self, client, authed, upstreams):
+        upstreams["info"] = BrokerError("HTTP 404")
+        body = client.get("/api/v1/environment", headers=authed).json()
+        assert body["arenax"]["available"] is True and body["arenax"]["backend"] == "paper"
+        assert "predates" in body["arenax"]["reason"]
+
+    def test_no_secrets_in_the_database_url(self):
+        assert main._redact_url("postgresql://u:hunter2@db/x") == "postgresql://u:<redacted>@db/x"

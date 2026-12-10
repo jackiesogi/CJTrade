@@ -76,10 +76,17 @@ from typing import Any
 from typing import Optional
 
 from aiohttp import web
+from cjtrade.pkgs import version
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.backtest import BacktestResult
 
 log = get_logger("engine.status")
+
+
+def _bound_instance(view) -> Optional[str]:
+    """The arenaxd instance the engine's broker client is bound to, if any."""
+    api = getattr(getattr(view, "account_client", None), "broker_api", None)
+    return getattr(getattr(api, "middleware", None), "instance", None)
 
 # Not configurable. See the module docstring.
 STATUS_HOST = "127.0.0.1"
@@ -431,6 +438,10 @@ def build_app(view: EngineView, port: int = DEFAULT_STATUS_PORT) -> web.Applicat
             "session_id": view.session_id,
             "started_at": view.started_at.isoformat(),
             "uptime_s": round((datetime.now() - view.started_at).total_seconds(), 1),
+            # Which engine, and which arenaxd process its requests are bound
+            # to -- so a viewer can check it trades on the server it thinks.
+            "engine": {**version.describe(), "pid": os.getpid(),
+                       "arenax_instance": _bound_instance(view)},
             "config": {
                 "broker": cfg.broker,
                 "backend_mode": cfg.backend_mode,

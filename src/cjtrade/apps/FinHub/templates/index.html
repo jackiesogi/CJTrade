@@ -65,6 +65,7 @@
             <a href="#" onclick="showSection('trade')"     id="nav-trade"     class="nav-link"><i data-lucide="arrow-left-right" class="nav-icon"></i><span>Manual Trade</span></a>
             <a href="#" onclick="showSection('editor')"    id="nav-editor"    class="nav-link"><i data-lucide="file-code-2" class="nav-icon"></i><span>Strategies</span></a>
             <a href="#" onclick="showSection('audit')"     id="nav-audit"     class="nav-link"><i data-lucide="shield-check" class="nav-icon"></i><span>Audit</span></a>
+            <a href="#" onclick="showSection('environment')" id="nav-environment" class="nav-link"><i data-lucide="server" class="nav-icon"></i><span>Environment</span></a>
         </nav>
 
         <!-- Run-in-flight strip. Always visible, because everything else on
@@ -491,6 +492,48 @@
                     </thead>
                     <tbody id="auditTable" class="divide-y divide-slate-100"></tbody>
                 </table>
+            </section>
+        </div>
+
+        <!-- ─── Environment ─── -->
+        <!-- What this FinHub is connected to. Every fact comes from a tool that
+             answers without FinHub (arenaxd's /api/v1/info, also shown by
+             `cjshell info`; the engine's /status); this page lines them up. -->
+        <div id="section-environment" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
+            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                <div>
+                    <h2 class="text-lg md:text-2xl font-bold">Environment</h2>
+                    <p class="text-xs text-slate-500 mt-1">Which ArenaX server, backend and broker account this FinHub trades on, and the versions of each part. Shell equivalent: <code class="font-mono">cjshell info</code>.</p>
+                </div>
+                <button onclick="loadEnvironment()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition inline-flex items-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
+            </section>
+            <section id="envChecks" class="space-y-2"></section>
+            <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
+                    <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">ArenaX server</h3>
+                    <dl id="envArenax" class="text-xs space-y-1.5"></dl>
+                </div>
+                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
+                    <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">Engine (run in flight)</h3>
+                    <dl id="envEngine" class="text-xs space-y-1.5"></dl>
+                </div>
+                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
+                    <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">FinHub</h3>
+                    <dl id="envFinhub" class="text-xs space-y-1.5"></dl>
+                </div>
+            </section>
+            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
+                <h3 class="px-4 md:px-6 py-3 bg-slate-50 border-b text-[10px] font-bold text-slate-400 uppercase">ArenaX settings, and where each came from</h3>
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-white text-[10px] font-bold text-slate-400 uppercase border-b">
+                        <tr><th class="px-4 md:px-6 py-3">Setting</th><th class="px-4 md:px-6 py-3">Value</th><th class="px-4 md:px-6 py-3">From</th></tr>
+                    </thead>
+                    <tbody id="envSettings" class="divide-y divide-slate-100"></tbody>
+                </table>
+            </section>
+            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+                <h3 class="px-4 md:px-6 py-3 bg-slate-50 border-b text-[10px] font-bold text-slate-400 uppercase">Processes FinHub started for the current run</h3>
+                <pre id="envProcesses" class="p-4 text-[11px] leading-relaxed font-mono text-slate-700 overflow-x-auto whitespace-pre-wrap">—</pre>
             </section>
         </div>
     </main>

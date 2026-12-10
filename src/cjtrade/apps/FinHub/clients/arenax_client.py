@@ -117,6 +117,11 @@ class ArenaXClient:
                                    json={"api_key": self.api_key})
         return bool(body.get("ok"))
 
+    async def info(self) -> dict:
+        """Which server this is and what it trades on (GET /api/v1/info).
+        Answered while warming up, like /health."""
+        return await self._request("GET", "/api/v1/info")
+
     async def config(self) -> dict:
         """The server's resolved config, secrets withheld by the server."""
         return await self._request("GET", "/api/v1/config")

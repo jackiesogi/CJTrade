@@ -667,24 +667,35 @@ class InfoCommand(CommandBase):
         self.example = "info"
 
     def execute(self, client: AccountClient, *args, **kwargs) -> None:
-        import cjtrade
-        # The version of the installed package, plus the commit when it runs
-        # from a checkout. This used to test for src/cjtrade/core/cjtrade_shell.py,
-        # a path that no longer exists and that only made sense from the repo
-        # root, so it never printed anything.
-        version = cjtrade.__version__
-        try:
-            commit = subprocess.check_output(
-                ["git", "rev-parse", "--short", "HEAD"],
-                cwd=Path(cjtrade.__file__).resolve().parent,
-                stderr=subprocess.DEVNULL,
-            ).decode().strip()
-            version += f" ({commit})"
-        except (OSError, subprocess.CalledProcessError):
-            pass
-        out.info(f"Interactive shell version: {version}")
+        from cjtrade.pkgs import version
+        out.info(f"Interactive shell version: {version.version_string()}")
         out.info(f"Connected broker: {client.get_broker_name()}")
         out.info(f"News source: {os.getenv('NEWS_SOURCE', 'cnyes')}")
+        # On ArenaX, which server: the same facts FinHub's Environment page
+        # shows, so the shell is not the tool that knows less.
+        server_info = getattr(client.broker_api, "server_info", None)
+        if server_info is None:
+            return
+        try:
+            info = server_info()
+        except Exception as e:
+            out.info(f"ArenaX server: not readable ({e})")
+            return
+        srv, be = info.get("server", {}), info.get("backend", {})
+        commit = f" ({srv['commit']}{', modified' if srv.get('dirty') else ''})" if srv.get("commit") else ""
+        out.info(f"ArenaX server: {srv.get('version')}{commit}, pid {srv.get('pid')}, "
+                 f"instance {str(srv.get('instance'))[:8]}, up since {srv.get('started_at')}")
+        out.info(f"ArenaX backend: {be.get('name')} "
+                 f"({'running' if be.get('running') else 'not running'}, "
+                 f"data {be.get('data_readiness')})")
+        acct = info.get("broker_account")
+        if acct:
+            env = {True: "Sinopac simulation", False: "PRODUCTION (real money)"}.get(
+                acct.get("simulation"), "unknown")
+            out.info(f"Broker account: {acct.get('broker')} {acct.get('account') or '(no account)'}, "
+                     f"{env}, {'connected' if acct.get('connected') else 'not connected'}")
+        for name, entry in sorted((info.get("settings") or {}).items()):
+            out.info(f"  {name} = {entry.get('value')!r}  (from {entry.get('from')})")
 
 
 class ClearCommand(CommandBase):
