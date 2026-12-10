@@ -168,7 +168,7 @@ class FubonBrokerAPI(BrokerAPIBase):
         self.db = connect_sqlite(database=self.db_path)
         prepare_cjtrade_tables(conn=self.db)
         if self._shared_mirror:
-            merge_legacy_mirrors(conn=self.db, broker="fubon")
+            merge_legacy_mirrors(conn=self.db, broker="fubon", username=self.username)
         self._connected = True
         self._install_callbacks()
         return True

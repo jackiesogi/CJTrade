@@ -125,7 +125,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
             self.db = connect_sqlite(database=self.db_path)
             prepare_cjtrade_tables(conn=self.db)
             if self._shared_mirror:
-                merge_legacy_mirrors(conn=self.db, broker='sinopac')
+                merge_legacy_mirrors(conn=self.db, broker='sinopac', username=self.username)
 
             # self._sync_positions_with_broker()
             return True

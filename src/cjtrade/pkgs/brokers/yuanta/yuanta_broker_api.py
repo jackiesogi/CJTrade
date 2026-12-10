@@ -256,7 +256,7 @@ class YuantaBrokerAPI(BrokerAPIBase):
         self.db = connect_sqlite(database=self.db_path)
         prepare_cjtrade_tables(conn=self.db)
         if self._shared_mirror:
-            merge_legacy_mirrors(conn=self.db, broker="yuanta")
+            merge_legacy_mirrors(conn=self.db, broker="yuanta", username=self.username)
         self._connected = True
         log.info("yuanta connected (%s)", self.environment)
         return True

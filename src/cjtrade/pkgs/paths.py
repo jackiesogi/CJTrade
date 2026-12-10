@@ -143,14 +143,6 @@ def mirror_db_path(broker: str, username: str = "") -> Path:
     stem = f"{broker}_{username}" if username else broker
     return data_dir() / "mirrors" / f"{stem}.db"
 
-def legacy_mirror_db_paths(broker: str) -> list[Path]:
-    """The ``<broker>_<username>.db`` mirrors older CJShell versions wrote.
-
-    Brokers now share one mirror per broker; these are merged into it.
-    """
-    d = data_dir() / "mirrors"
-    return sorted(d.glob(f"{broker}_*.db")) if d.is_dir() else []
-
 
 def account_states_dir() -> Path:
     """Per-session account snapshots, one immutable uuid-named file each.
