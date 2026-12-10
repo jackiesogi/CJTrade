@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FinHub | CJTrade Console</title>
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Icons: Lucide, pinned with an integrity hash so a changed file on the
@@ -589,7 +589,7 @@
 
 <div id="toast" class="fixed bottom-6 right-6 z-[60] space-y-2"></div>
 
-<script src="/static/vendor/codemirror.bundle.js"></script>
-<script src="/static/app.js"></script>
+<script src="{{ static_url('vendor/codemirror.bundle.js') }}"></script>
+<script src="{{ static_url('app.js') }}"></script>
 </body>
 </html>
