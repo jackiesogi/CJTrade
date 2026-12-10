@@ -188,6 +188,16 @@ class TestToSinopacProduct:
         api = NS(Contracts=NS(Stocks={"2330": contract}))
         assert _to_sinopac_product(api, Product(symbol="2330")) is contract
 
+    def test_a_product_rebuilt_from_json_resolves_like_one_built_in_code(self):
+        # ArenaX's order route builds Product(**payload), where type and
+        # exchange are the strings "Stocks" and "TSE". That used to fail here
+        # with "Cannot resolve Sinopac contract" while cjshell, which builds
+        # the enums directly, placed the same order fine.
+        contract = NS(code="2317")
+        api = NS(Contracts=NS(Stocks={"2317": contract}))
+        payload = {"symbol": "2317", "type": "Stocks", "exchange": "TSE"}
+        assert _to_sinopac_product(api, Product(**payload)) is contract
+
     def test_an_unknown_symbol_raises_value_error(self):
         api = NS(Contracts=NS(Stocks={}))
         with pytest.raises(ValueError, match="Cannot resolve Sinopac contract"):

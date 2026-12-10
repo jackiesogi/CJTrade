@@ -34,6 +34,16 @@ class TestProduct:
         assert p.tags == []
         assert p.metadata == {}
 
+    def test_type_and_exchange_given_as_strings_become_enums(self):
+        p = Product(symbol="2317", type="Stocks", exchange="TSE")
+        assert p.type is ProductType.STOCK and p.exchange is Exchange.TSE
+
+    def test_an_unknown_type_or_exchange_is_refused(self):
+        with pytest.raises(ValueError):
+            Product(symbol="2317", type="Bonds")
+        with pytest.raises(ValueError):
+            Product(symbol="2317", exchange="NYSE")
+
     def test_frozen(self):
         p = Product(symbol="0050")
         with pytest.raises(Exception):  # FrozenInstanceError

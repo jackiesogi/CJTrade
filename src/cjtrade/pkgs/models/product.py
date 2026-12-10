@@ -63,6 +63,17 @@ class Product:
     tags: List[str] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # A Product rebuilt from JSON (ArenaX's order route does
+        # Product(**payload)) arrives with "Stocks" and "TSE" as plain
+        # strings, and a dataclass does not convert them. Broker adapters
+        # read .value off these fields, so a plain string failed there --
+        # Sinopac's as "Cannot resolve Sinopac contract". Converting here
+        # makes every Product carry the enums, wherever it was built from,
+        # and an unknown value is refused at construction.
+        object.__setattr__(self, "type", ProductType(self.type))
+        object.__setattr__(self, "exchange", Exchange(self.exchange))
+
     def to_dict(self) -> Dict[str, Any]:
         """Return the product as a dict, with enum fields as their string values."""
         return {
