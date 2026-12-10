@@ -102,3 +102,18 @@ def test_the_matching_loop_asks_only_while_something_is_open_and_not_too_often(b
     assert backend._check_if_any_order_filled() is True
     assert backend._check_if_any_order_filled() is False      # throttled
     assert backend.real_account.listed == 1
+
+
+def test_a_broker_without_execution_prices_is_recorded_at_the_order_price(backend):
+    """Yuanta reports the executed quantity only."""
+    backend.account_state.orders_placed.append(order(price=100.0))
+    backend.real_account.listing = [trade("o1", "FILLED", 10, 0.0)]
+    backend.refresh_fills()
+    assert backend.account_state.fill_history[0]["price"] == 100.0
+
+
+def test_nothing_here_is_specific_to_one_broker():
+    import inspect
+    from cjtrade.apps.ArenaX import real_backend
+    src = inspect.getsource(real_backend).lower()
+    assert "shioaji" not in src and "import sj" not in src and "sinopac_broker" not in src

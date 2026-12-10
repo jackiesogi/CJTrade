@@ -38,7 +38,8 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
     * ``real_account.get_positions()``  → ``List[Position]``          (direct use)
     * ``market_data.get_snapshots()``   → ``List[Snapshot]``          (direct use)
     * ``real_account.list_orders()``    → ``List[Trade]``             (direct use)
-    * ``real_account.list_orders()``    → executions (filled_quantity/value) for fill_history
+    * ``real_account.list_orders()``    → executions (filled_quantity/value) for fill_history,
+      from whichever broker adapter real_account wraps; nothing here is Sinopac's
     * ``real_account.place_order()``    → ``OrderResult``             (direct return)
     * ``real_account.cancel_order()``   → ``OrderResult``             (direct return)
     * ``market_data.get_kbars()``       → ``List[Kbar]``              (through the price cache)
@@ -143,6 +144,10 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
                 continue
             qty = int(getattr(trade, "filled_quantity", 0) or 0)
             value = float(getattr(trade, "filled_value", 0.0) or 0.0)
+            if qty and value <= 0:
+                # The broker reports how much executed but not at what price
+                # (Yuanta): the order's price, not 0.
+                value = qty * order.price
             done_qty, done_value = recorded.get(order.id, (0, 0.0))
             if qty > done_qty:
                 recorded[order.id] = (qty, value)
