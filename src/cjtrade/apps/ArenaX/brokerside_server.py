@@ -55,6 +55,10 @@ from flask import send_from_directory
 from werkzeug.serving import make_server
 # from cjtrade.apps.ArenaX.arenax_account_client import *
 
+# Request header naming the server process a client expects; see
+# _require_expected_instance. Also in pkgs/brokers/arenax/arenax_middleware.py.
+INSTANCE_HEADER = "X-ArenaX-Instance"
+
 external_config = {}
 
 # Substrings that mark a config value as a secret. Matched, not listed exactly,
@@ -337,6 +341,19 @@ class ArenaX_BrokerSideServer:
             exempt = ('/health', '/api/v1/backend') + tuple(lock_free)
             if request.path not in exempt and not self._running:
                 return jsonify({"ok": False, "error": "backend initializing, please retry"}), 503
+
+        @app.before_request
+        def _require_expected_instance():
+            # A client that checked this server before trading on it names it
+            # on every request. A request meant for another server process --
+            # the one that held this port before -- is refused before it can
+            # place, cancel or read anything here.
+            # /health is exempt: it is how a client finds out who is here.
+            expected = request.headers.get(INSTANCE_HEADER)
+            if expected and expected != self._instance_id and request.path != "/health":
+                return jsonify({"ok": False, "error":
+                                f"instance mismatch: this is ArenaX {self._instance_id}, "
+                                f"the request is for {expected}"}), 409
 
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         @app.route('/favicon.ico')

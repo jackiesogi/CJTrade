@@ -131,9 +131,15 @@ class FakeAccount:
             get_backtest_state=lambda session_id: {"fill_history": self.fills})
         self.market = SimpleNamespace(get_kbars=self._kbars)
         self.kwargs = None
-        # What /health says, one entry per read (the last one repeats).
-        self.identities = [{"backend": "real", "instance": "first"}]
-        self.broker_api = SimpleNamespace(server_identity=self._identity)
+        # What /health says, one entry per read (the last one repeats). None
+        # means "the run's own backend", filled in by Run.
+        self.identities = None
+        self.bound = None
+        self.broker_api = SimpleNamespace(server_identity=self._identity,
+                                          bind_instance=self._bind)
+
+    def _bind(self, instance):
+        self.bound = instance
 
     def _identity(self):
         return self.identities.pop(0) if len(self.identities) > 1 else self.identities[0]
@@ -211,6 +217,8 @@ class Run:
             ("Bot_A", "bot_b.py", "2330", ()), ("Bot_B", "bot_c.py", "2330", ("x",))]
         self.wire = wire or FakeWire({b: s for b, _, s, _ in self.roster})
         self.account = account or FakeAccount()
+        if self.account.identities is None:
+            self.account.identities = [{"backend": mode, "instance": "first"}]
         self.ctx = FakeContext(self.wire)
         self.procs, self.views, self.reports, self.clocks = [], [], [], []
         self.runner = SimpleNamespace(cleaned=0)
@@ -501,16 +509,25 @@ class TestRealPath:
                 wire=FakeWire({"U1": "2330"}))()
         assert r.view.gate.limits.max_notional_per_bot == 600.0
 
-    def test_the_kill_switch_measures_the_runs_money_not_the_whole_account(self, run, tmp_path):
-        # 5000 in the account, 1000 for the run. A 300 loss is 6% of the
-        # account, which a whole-account reading would never halt on, and 30%
-        # of the run's money, past the 25% limit.
+    def test_account_moves_the_run_did_not_make_do_not_move_its_equity(self, run, tmp_path):
+        """A manual trade, a dividend or settlement landing (T+2) changes the
+        account's cash. None of it is the strategy's, so the run's curve and
+        its kill switch stay on the run's own ledger."""
         account = FakeAccount(balance=5000.0, states=[5000, 5000, 4700])
         r = run(mode="real", fund=1000.0, account=account, bars=3,
                 argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
                 wire=FakeWire({"U1": "2330"}))()
-        assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 700]
-        assert r.view.gate.halted and "loss limit" in r.view.gate.halt_reason
+        assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 1000]
+        assert not r.view.gate.halted
+
+    def test_a_real_server_without_an_instance_id_is_refused(self, run, tmp_path):
+        """A daemon from before instance ids cannot be told from a replacement."""
+        account = FakeAccount()
+        account.identities = [{"backend": "real", "instance": None}]
+        r = run(mode="real", account=account,
+                argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
+                wire=FakeWire({"U1": "2330"}))()
+        assert r.procs == [] and account.disconnected == 1
 
     def test_a_real_run_against_a_server_that_is_not_real_starts_nothing(self, run, tmp_path):
         account = FakeAccount()
@@ -539,3 +556,26 @@ class TestRealPath:
         [result] = r.reports
         assert (result.initial_balance, result.final_balance, result.final_equity) == \
             (1000.0, 1000.0, 1000.0)
+
+
+class TestServerBinding:
+    """Every backend, not only real: the run is bound to the server it checked."""
+
+    @pytest.mark.parametrize("mode", ["backtest", "demo", "paper"])
+    def test_the_run_binds_to_the_server_it_checked(self, run, mode):
+        r = run(mode=mode)()
+        assert r.account.bound == "first"
+
+    @pytest.mark.parametrize("mode,server", [("backtest", "paper"), ("backtest", "real"),
+                                             ("paper", "real"), ("demo", "backtest")])
+    def test_a_server_of_another_backend_is_refused(self, run, mode, server):
+        account = FakeAccount()
+        account.identities = [{"backend": server, "instance": "first"}]
+        r = run(mode=mode, account=account)()
+        assert r.procs == [] and r.clocks == [] and account.disconnected == 1
+
+    def test_a_server_that_cannot_say_who_it_is_still_runs_a_backtest(self, run):
+        account = FakeAccount()
+        account.identities = [{}]
+        r = run(account=account)()
+        assert r.account.bound is None and len(r.procs) == 2

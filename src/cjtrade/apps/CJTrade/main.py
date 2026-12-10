@@ -47,6 +47,7 @@ import json
 import logging
 import os
 import random
+import signal
 import sys
 import time
 import uuid
@@ -73,6 +74,7 @@ from cjtrade.pkgs.brokers.account_client import BrokerType
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.models.backtest import BacktestResult
+from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.models.event import OrderEvent
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
@@ -225,6 +227,9 @@ CLOCK = "replay"             # "scaled" | "replay" | "realtime"
 # fields because they are properties of this engine, not of the market being
 # simulated. None switches a control off.
 RISK_MAX_ORDERS_PER_BAR = 3      # a strategy firing more than this per bar is a bug
+# How many identified order listings in a row must omit a placement whose
+# answer was lost before it is taken as never placed.
+UNLISTED_POLLS = 3
 RISK_MAX_LOSS_PCT = 0.25         # equity down this far halts new orders
 RISK_DUPLICATE_WINDOW_BARS = 3   # identical order within this many bars is refused
 
@@ -812,49 +817,64 @@ def server_identity(client: AccountClient) -> dict:
 
 
 class RunBasis:
-    """The part of the broker's account this run counts as its own.
+    """The cash and positions this run counts as its own.
 
-    Replay, demo and paper accounts belong to the run, so the basis is the
-    account itself. A real account does not: it holds cash and shares the run
-    never touched. There the run's cash is its budget plus every change in
-    the account's cash since the start, and its position in a symbol is what
-    the account holds beyond what it held at the start.
+    Replay, demo and paper accounts belong to the run, so there the basis is
+    the account itself. A real account does not: it holds cash and shares the
+    run never touched, and its cash balance lags its trades (Taiwan settles
+    T+2, so a filled buy shows the shares at once and the cash two days
+    later). So a real run keeps its own ledger instead: it starts at the
+    budget, and only the run's fills move it, with commission and tax from
+    CostModel. The account is read only for prices.
 
-    One object, used for every number the run reports -- the bots' reports,
-    the equity the kill switch watches, and the saved result -- so they
-    cannot disagree. Changes the run did not cause (a manual trade, a
-    dividend) count as the run's, which errs towards halting.
+    That isolates the run. A manual trade, a dividend or a move in shares
+    held before the run neither halts it nor hides its losses; the kill switch
+    measures exactly what the strategy did. One object is used for every
+    number the run reports -- the bots' reports, the equity the kill switch
+    watches and the saved result -- so they cannot disagree.
     """
 
-    def __init__(self, budget: float, start: AccountState | None = None):
+    def __init__(self, budget: float, scoped: bool = False,
+                 costs: CostModel | None = None):
         self.budget = budget
-        self.scoped = start is not None
-        self._cash0 = start.balance if start is not None else 0.0
-        self._held0 = ({p.symbol: p.quantity for p in start.positions}
-                       if start is not None else {})
+        self.scoped = scoped
+        self._costs = costs or CostModel()
+        self._cash = budget
+        self._held: dict[str, tuple[int, float]] = {}   # symbol -> (qty, avg cost)
+
+    def record_fill(self, order: Order) -> None:
+        """Book a fill of the whole of `order` at its price. Real runs only."""
+        if not self.scoped:
+            return
+        symbol, qty, price = order.product.symbol, order.quantity, order.price
+        held, cost = self._held.get(symbol, (0, 0.0))
+        if order.action == OrderAction.BUY:
+            _, notional, fee, _ = self._costs.buy_total(price, qty, symbol)
+            self._cash -= notional + fee
+            self._held[symbol] = (held + qty, (held * cost + notional) / (held + qty))
+        else:
+            _, notional, fee, tax = self._costs.sell_total(price, qty, symbol)
+            self._cash += notional - fee - tax
+            left = held - qty
+            if left > 0:
+                self._held[symbol] = (left, cost)
+            else:
+                self._held.pop(symbol, None)
 
     def cash(self, state: AccountState) -> float:
-        if not self.scoped:
-            return state.balance
-        return self.budget + (state.balance - self._cash0)
-
-    def position(self, p: Position) -> Position | None:
-        if not self.scoped:
-            return p
-        qty = p.quantity - self._held0.get(p.symbol, 0)
-        if qty <= 0:
-            return None
-        if qty == p.quantity:
-            return p
-        # The broker's average cost covers the older shares too; it is the
-        # best number there is for the run's share of them.
-        price = p.market_value / p.quantity if p.quantity else p.current_price
-        return Position(symbol=p.symbol, quantity=qty, avg_cost=p.avg_cost,
-                        current_price=p.current_price, market_value=price * qty,
-                        unrealized_pnl=(price - p.avg_cost) * qty)
+        return self._cash if self.scoped else state.balance
 
     def positions(self, state: AccountState) -> list[Position]:
-        return [q for q in (self.position(p) for p in state.positions) if q is not None]
+        if not self.scoped:
+            return list(state.positions)
+        prices = {p.symbol: p.current_price for p in state.positions}
+        out = []
+        for symbol, (qty, cost) in self._held.items():
+            price = prices.get(symbol) or cost
+            out.append(Position(symbol=symbol, quantity=qty, avg_cost=cost,
+                                current_price=price, market_value=price * qty,
+                                unrealized_pnl=(price - cost) * qty))
+        return out
 
     def equity(self, state: AccountState) -> float:
         return self.cash(state) + sum(p.market_value for p in self.positions(state))
@@ -886,6 +906,12 @@ class ExecutionEngine:
         # The Order is kept because a status refresh only tells us the status;
         # symbol, action, quantity and price have to come from somewhere.
         self._open: dict[str, tuple[str, Order]] = {}
+        # Placements whose answer was lost: they may or may not be at the
+        # broker. Tracked in _open like any resting order, and released only
+        # once the broker settles them or has not listed them for
+        # UNLISTED_POLLS identified refreshes in a row.
+        self._uncertain: set[str] = set()
+        self._unlisted: dict[str, int] = {}
 
     def _account_for(self, bot_id: str) -> _PaperAccount:
         return self._ledger.setdefault(bot_id, _PaperAccount(self.initial_balance))
@@ -921,15 +947,22 @@ class ExecutionEngine:
         return self._paper_report(intent, self._account_for(intent.bot_id),
                                   OrderStatus.REJECTED, 0, reason)
 
-    def _note_outcome(self, order_id: str, status: OrderStatus) -> None:
-        """Tell the gate an order reached a terminal state, so it can release
-        the capital it was holding against that bot's allocation.
+    def _note_outcome(self, order_id: str, status: OrderStatus,
+                      order: Order | None = None) -> None:
+        """An order reached a terminal state: book a fill in the run's ledger,
+        and tell the gate so it can release the capital it was holding
+        against that bot's allocation.
 
         By order id, so the gate ignores what it never recorded (an order the
         broker rejected on placement) and counts each order only once."""
-        if self.gate is None or protocol.is_resting(status):
+        if protocol.is_resting(status):
             return
-        self.gate.record_outcome(order_id, filled=(status == OrderStatus.FILLED))
+        self._uncertain.discard(order_id)
+        self._unlisted.pop(order_id, None)
+        if status == OrderStatus.FILLED and order is not None:
+            self.basis.record_fill(order)
+        if self.gate is not None:
+            self.gate.record_outcome(order_id, filled=(status == OrderStatus.FILLED))
 
     # ── broker path ───────────────────────────────────────────────────────────
 
@@ -952,21 +985,17 @@ class ExecutionEngine:
             log.error("%sorder %s outcome unknown, keeping it tracked: %s",
                       _at(order.created_at), order.id[:8], e)
             self._open[order.id] = (intent.bot_id, order)
+            self._uncertain.add(order.id)
             if self.gate is not None:
                 self.gate.record_submitted(intent.bot_id, order.product.symbol,
                                            order.action.value, order.quantity,
                                            order.price, order_id=order.id)
-            try:
-                return self._broker_report(intent, OrderStatus.UNKNOWN, 0,
-                                           f"outcome unknown, still tracked: {e}")
-            except Exception:
-                # The account is unreadable too; the bot still has to hear
-                # that this order is unresolved.
-                return OrderReport(
-                    bot_id=intent.bot_id,
-                    event=self._event(order, OrderStatus.UNKNOWN, 0,
-                                      f"outcome unknown, still tracked: {e}", None),
-                    balance=self.basis.budget, position=None)
+            # PLACED, a resting status, so the bot holds the symbol as it does
+            # for any order still at the broker. UNKNOWN would end the order
+            # in the bot's eyes and let it send another while this one may be
+            # live.
+            return self._broker_report(intent, OrderStatus.PLACED, 0,
+                                       f"outcome unknown, still tracked: {e}")
 
         # The id the broker answers with, which for ArenaX is the id we sent
         # (OrderResult.linked_order), but do not assume that.
@@ -978,7 +1007,7 @@ class ExecutionEngine:
             self.gate.record_submitted(intent.bot_id, order.product.symbol,
                                        order.action.value, order.quantity,
                                        order.price, order_id=order_id)
-        self._note_outcome(order_id, result.status)
+        self._note_outcome(order_id, result.status, order)
 
         return self._broker_report(intent, result.status,
                                    self._filled_qty(order, result.status),
@@ -1004,11 +1033,12 @@ class ExecutionEngine:
         for trade in trades or []:
             if trade.id not in self._open:
                 continue
+            self._unlisted.pop(trade.id, None)      # seen: the count restarts
             status = _as_status(trade.status)
             if protocol.is_resting(status):
                 continue
             bot_id, order = self._open.pop(trade.id)
-            self._note_outcome(trade.id, status)
+            self._note_outcome(trade.id, status, order)
             reports.append(self._broker_report(
                 OrderIntent(bot_id=bot_id, order=order), status,
                 self._filled_qty(order, status),
@@ -1021,11 +1051,25 @@ class ExecutionEngine:
         # hears a verdict, so silence here is a silent trading halt.
         #
         # Only when the broker listed *something* — an empty list is more likely
-        # a hiccup than every order vanishing at once.
-        if trades:
+        # a hiccup than every order vanishing at once — and only when every
+        # order it listed is identified. Sinopac lists an order whose id
+        # mapping it could not read as "N/A", so absence from such a list
+        # proves nothing.
+        identified = trades and all(t.id and t.id != "N/A" for t in trades)
+        if identified:
             listed = {t.id for t in trades}
             for order_id in [oid for oid in self._open if oid not in listed]:
+                if order_id in self._uncertain:
+                    # It may never have reached the broker, or the listing
+                    # may lag. Released only after several refreshes agree.
+                    self._unlisted[order_id] = self._unlisted.get(order_id, 0) + 1
+                    if self._unlisted[order_id] < UNLISTED_POLLS:
+                        continue
                 bot_id, order = self._open.pop(order_id)
+                if order_id in self._uncertain:
+                    # Established now: the broker never had it, so nothing
+                    # was spent and its reservation goes back.
+                    self._note_outcome(order_id, OrderStatus.UNKNOWN)
                 log.warning("%sorder %s no longer listed by broker, "
                             "reporting UNKNOWN", _at(as_of), order_id[:8])
                 reports.append(self._broker_report(
@@ -1080,7 +1124,7 @@ class ExecutionEngine:
             # report below has to be able to see it.
             if status in (OrderStatus.CANCELLED, OrderStatus.FILLED):
                 self._open.pop(order_id, None)
-                self._note_outcome(order_id, status)
+                self._note_outcome(order_id, status, order)
             else:
                 log.warning("%scancel %s answered %s; capital stays reserved",
                             _at(as_of), order_id[:8], status.value)
@@ -1119,19 +1163,29 @@ class ExecutionEngine:
     def _broker_report(self, intent: OrderIntent, status: OrderStatus,
                        filled_qty: int, message: str,
                        timestamp: datetime | None = None) -> OrderReport:
+        """The report for an order outcome, with the run's cash and position.
+
+        Never raises for an unreadable account. The outcome is the part that
+        matters, and a raise here used to end a cancel pass after its first
+        order, leaving the rest live. Without a read the report carries no
+        account data (balance None), and the bot keeps what it last knew.
+        """
         order = intent.order
         symbol = order.product.symbol
+        event = self._event(order, status, filled_qty, message, timestamp)
         # One sync for both numbers: get_balance() and get_positions() would
         # each run a full account sync and give two reads taken a round-trip
         # apart, which is not a state the account was ever actually in.
-        state = self.client.get_account_state()
+        try:
+            state = self.client.get_account_state()
+        except Exception as e:
+            log.warning("%saccount unreadable for the %s report on %s: %s",
+                        _at(timestamp or order.created_at), status.value,
+                        order.id[:8], e)
+            return OrderReport(bot_id=intent.bot_id, event=event, balance=None)
         position = next((p for p in self.basis.positions(state) if p.symbol == symbol), None)
-        return OrderReport(
-            bot_id=intent.bot_id,
-            event=self._event(order, status, filled_qty, message, timestamp),
-            balance=self.basis.cash(state),
-            position=position,
-        )
+        return OrderReport(bot_id=intent.bot_id, event=event,
+                           balance=self.basis.cash(state), position=position)
 
     # ── paper path (no broker session) ────────────────────────────────────────
 
@@ -1750,25 +1804,42 @@ async def main(args: argparse.Namespace | None = None):
         log.error("ArenaX broker conn failed (port %s), aborting", port)
         return
 
-    # A real run trades on whatever answers this port. Check it is a real
-    # server before anything else, and remember which process it is: one that
-    # is replaced mid-run (another arenaxd on the same port) halts the run
-    # rather than taking its orders. Done here, not in FinHub, so a run
+    # The run trades on whatever answers this port, so check what that is
+    # before anything else: the backend --backend names, and which server
+    # process it is. Every later request is bound to that process
+    # (bind_instance), so if another arenaxd takes the port mid-run -- a
+    # backtest swapped for a paper or real one included -- it refuses this
+    # run's orders, cancels and reads. Done here, not in FinHub, so a run
     # started from the command line gets the same check.
-    server_instance = None
-    if cfg.backend_mode == "real":
-        try:
-            identity = await asyncio.to_thread(server_identity, account_client)
-        except Exception as e:
+    real = cfg.backend_mode == "real"
+    try:
+        identity = await asyncio.to_thread(server_identity, account_client)
+    except Exception as e:
+        if real:
             log.error("ArenaX on port %s unreadable, aborting: %s", port, e)
             account_client.disconnect()
             return
-        if identity.get("backend") != "real":
-            log.error("--backend=real, but the server on port %s runs backend "
-                      "%r; aborting", port, identity.get("backend"))
-            account_client.disconnect()
-            return
-        server_instance = identity.get("instance")
+        log.warning("ArenaX on port %s did not say who it is (%s); running "
+                    "without the server check", port, e)
+        identity = {}
+    backend, server_instance = identity.get("backend"), identity.get("instance")
+    if (backend or real) and backend != cfg.backend_mode:
+        log.error("--backend=%s, but the server on port %s runs backend %r; "
+                  "aborting", cfg.backend_mode, port, backend)
+        account_client.disconnect()
+        return
+    if server_instance:
+        account_client.broker_api.bind_instance(server_instance)
+    elif real:
+        # A daemon from before instance ids. Without one nothing can tell a
+        # replacement from the server this run checked.
+        log.error("the real server on port %s reports no instance id; restart "
+                  "arenaxd with this version of CJTrade. Aborting", port)
+        account_client.disconnect()
+        return
+    elif identity:
+        log.warning("the server on port %s reports no instance id; restart it "
+                    "to have this run bound to it", port)
 
     # Before spawning bots: ReplayClock does its kbar fetch and clock alignment
     # here, and there is no point feeding bots if that fails.
@@ -1804,7 +1875,7 @@ async def main(args: argparse.Namespace | None = None):
             account_client.disconnect()
             return
         bot_balance = min(start.balance, cfg.initial_balance)
-        basis = RunBasis(bot_balance, start)
+        basis = RunBasis(bot_balance, scoped=True)
         log.info("real account holds %.0f cash and %d position(s); this run "
                  "may use %.0f", start.balance, len(start.positions), bot_balance)
     else:
@@ -2056,7 +2127,9 @@ async def main(args: argparse.Namespace | None = None):
         # bar would just hold the loop while the server is down.
         nonlocal account_read_failures
         try:
-            if server_instance is not None:
+            # Live runs only: under replay the bound requests already refuse
+            # a replacement, and a /health per replayed bar would slow it.
+            if server_instance and cfg.is_live:
                 now_serving = (await asyncio.to_thread(
                     server_identity, account_client)).get("instance")
                 if now_serving != server_instance and not gate.halted:
@@ -2152,8 +2225,20 @@ async def main(args: argparse.Namespace | None = None):
         STATUS_PORT,
     )
 
+    # SIGTERM -- how FinHub's Stop and most process managers end a process --
+    # would otherwise kill it outright and skip the teardown below, leaving
+    # resting orders live at the broker. Cancelling the main task turns it
+    # into the same path a finished run or Ctrl-C takes.
+    stopping = asyncio.current_task()
+    try:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stopping.cancel)
+    except (NotImplementedError, RuntimeError, ValueError):
+        pass        # Windows, or not the main thread: no handler to install
+
     try:
         await hub.start(pub_socket)
+    except asyncio.CancelledError:
+        log.info("stop requested; cancelling resting orders before exiting")
     finally:
         # First, so a poller cannot catch the engine half dismantled: what
         # follows cancels orders and kills the bots, and a /status answered
@@ -2256,7 +2341,10 @@ def cli(argv=None) -> None:
     The command line is parsed first, so --help and an unknown or misspelt
     option answer at once: the form used to ignore both and start prompting.
     """
-    asyncio.run(main(build_parser().parse_args(argv)))
+    try:
+        asyncio.run(main(build_parser().parse_args(argv)))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

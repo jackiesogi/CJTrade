@@ -775,6 +775,13 @@ async def start_run(run_in: schemas.RunCreate, db: Session = Depends(get_db),
     except SupervisorError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     real = cfg.mode == REAL_MODE
+    if real and not settings.may_trade_real(current_user.username):
+        # Checked first, and fail closed: an account on this FinHub is not by
+        # itself permission to automate trading on the real Sinopac account.
+        raise HTTPException(
+            status_code=403,
+            detail="This account may not start real-money runs. The FinHub "
+                   "operator allows it with FINHUB_REAL_TRADING_USERS.")
     if real and not run_in.confirm:
         raise HTTPException(
             status_code=422,

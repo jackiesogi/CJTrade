@@ -58,6 +58,9 @@ ENGINE_READY_TIMEOUT_S = 180.0
 POLL_INTERVAL_S = 0.5
 # How long a child gets to exit on SIGTERM before SIGKILL.
 GRACE_S = 10.0
+# The engine longer: on SIGTERM it cancels every resting order, one broker
+# round-trip each, and a SIGKILL in the middle leaves the rest live.
+ENGINE_GRACE_S = 60.0
 
 VALID_MODES = ("backtest", "paper", "demo", "real")
 # Trades the actual Sinopac account. FinHub never starts a server for it: the
@@ -450,6 +453,14 @@ class RunSupervisor:
                     self._spawn_broker(cfg)
                     await self._await_broker(client)
                 self._spawn_engine(cfg, roster_path)
+            except BrokerError as exc:
+                # The server went away mid-start. As a SupervisorError the
+                # route records a failed run and answers 409; left as it is,
+                # the request is a 500 and the run row stays at "starting".
+                await self._stop_children()
+                raise SupervisorError(
+                    f"the ArenaX server on port {cfg.arenax_port} stopped "
+                    f"answering: {exc}") from exc
             except Exception:
                 # Never leave half a run behind: if the engine failed to spawn
                 # we would otherwise keep a broker nobody is driving.
@@ -661,13 +672,18 @@ class RunSupervisor:
             except PermissionError as exc:
                 log.warning("could not signal %s group: %s", child.name, exc)
                 break
-            deadline = time.monotonic() + (GRACE_S if sig == signal.SIGTERM else 2.0)
+            grace = ENGINE_GRACE_S if child.name == "engine" else GRACE_S
+            deadline = time.monotonic() + (grace if sig == signal.SIGTERM else 2.0)
             while time.monotonic() < deadline:
                 if not child.alive:
                     break
                 await asyncio.sleep(0.2)
             if not child.alive:
                 break
+        if child.name == "engine" and child.exit_code == -signal.SIGKILL:
+            log.error("the engine had to be killed before its teardown finished; "
+                      "resting orders may still be live at the broker -- check "
+                      "them (cjshell lsodr, or FinHub's Orders page)")
         log.info("stopped %s (pid %s, exit %s)", child.name, pid, child.exit_code)
         return {"name": child.name, "pid": pid, "was_alive": True,
                 "exit_code": child.exit_code}

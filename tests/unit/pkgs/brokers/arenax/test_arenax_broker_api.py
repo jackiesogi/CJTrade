@@ -293,3 +293,36 @@ class TestServerIdentity:
         api.middleware.check_health = lambda: None
         with pytest.raises(ConnectionError):
             api.server_identity()
+
+
+class TestInstanceBinding:
+    def test_a_bound_middleware_names_the_server_on_every_request(self, monkeypatch):
+        from cjtrade.pkgs.brokers.arenax import arenax_middleware as mw_mod
+        seen = []
+
+        class Res:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"ok": True}
+
+        def fake_get(url, timeout=None, headers=None):
+            seen.append(headers)
+            return Res()
+
+        def fake_request(method, url, json=None, headers=None, timeout=None):
+            seen.append(headers)
+            return Res()
+        monkeypatch.setattr(mw_mod.requests, "get", fake_get)
+        monkeypatch.setattr(mw_mod.requests, "request", fake_request)
+        mw = mw_mod.ArenaXMiddleWare.__new__(mw_mod.ArenaXMiddleWare)
+        mw.base_url = "http://127.0.0.1:1"
+        mw._get("api/v1/account")
+        assert "X-ArenaX-Instance" not in (seen[-1] or {})
+        broker = ArenaXBrokerAPI_v2(middleware=mw, api_key="k", username="t")
+        broker.bind_instance("abc")
+        mw._get("api/v1/account")
+        mw._post("api/v1/orders", {})
+        assert seen[-2]["X-ArenaX-Instance"] == "abc"
+        assert seen[-1]["X-ArenaX-Instance"] == "abc"

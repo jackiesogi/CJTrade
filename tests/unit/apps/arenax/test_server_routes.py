@@ -140,6 +140,24 @@ class TestReadinessGate:
         # Which process this is, so a client can tell when it is replaced.
         assert isinstance(instance, str) and len(instance) == 32
 
+    def test_a_request_for_another_server_process_is_refused(self, backend):
+        server = _server(backend, running=True)
+        client = server._app.test_client()
+        r = client.get("/api/v1/account", headers={"X-ArenaX-Instance": "someone-else"})
+        assert r.status_code == 409 and "instance mismatch" in r.get_json()["error"]
+
+    def test_health_answers_whoever_is_asked_for(self, backend):
+        """It is how a client finds out the server was replaced."""
+        client = _server(backend, running=True)._app.test_client()
+        r = client.get("/health", headers={"X-ArenaX-Instance": "someone-else"})
+        assert r.status_code == 200
+
+    def test_a_request_for_this_server_goes_through(self, backend):
+        server = _server(backend, running=True)
+        client = server._app.test_client()
+        r = client.get("/health", headers={"X-ArenaX-Instance": server._instance_id})
+        assert r.status_code == 200
+
     def test_the_backend_route_is_reachable_while_down(self, backend):
         client = _server(backend, running=False)._app.test_client()
         assert client.put("/api/v1/backend", json={}).status_code == 400

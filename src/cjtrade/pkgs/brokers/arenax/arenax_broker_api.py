@@ -178,6 +178,14 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
                 f"ArenaX server at {self.host}:{self.port} did not answer /health")
         return {"backend": health.get("backend"), "instance": health.get("instance")}
 
+    def bind_instance(self, instance: str) -> None:
+        """Send every later request to server process `instance` only.
+
+        Another process answering on the same port refuses them (409), so an
+        order meant for this server is never placed on a replacement.
+        """
+        self.middleware.instance = instance
+
     def account_snapshot(self) -> tuple[float, List[Position]]:
         """Balance and positions from one GET /api/v1/account.
 

@@ -552,6 +552,7 @@
                     <h3 class="text-sm font-black text-amber-900">This run trades the real Sinopac account</h3>
                     <ul class="text-xs text-amber-800 space-y-1 list-disc list-inside">
                         <li>FinHub does not start the server. Start it yourself first: <code class="font-mono">I_UNDERSTAND_REAL_TRADING_RISKS=y arenaxd --backend=real --port=8802</code></li>
+                        <li>Only users listed in <code class="font-mono">FINHUB_REAL_TRADING_USERS</code> may start one.</li>
                         <li>Only your enabled strategies that passed their check, for a symbol in the watch list, are run. With none, the run is refused.</li>
                         <li>Stopping the run cancels the bots' resting orders. It does not sell positions, and it leaves the server running.</li>
                     </ul>

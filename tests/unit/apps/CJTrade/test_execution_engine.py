@@ -200,7 +200,7 @@ class TestBrokerExecution:
         eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
         order_intent = intent()
         ev = run(eng.execute(order_intent)).event
-        assert ev.new_status == OrderStatus.UNKNOWN and "still tracked" in ev.message
+        assert ev.new_status == OrderStatus.PLACED and "still tracked" in ev.message
         assert order_intent.order.id in eng._open
         assert g.exposure(order_intent.bot_id) > 0
 
@@ -348,50 +348,61 @@ def account(balance, *positions):
 
 
 class TestRunBasis:
-    """What a run counts as its own: all of a simulated account, its budget's
-    share of a real one."""
+    """What a run counts as its own: all of a simulated account, and in a real
+    one only what its own fills did to its budget."""
 
-    def test_without_a_start_the_account_is_the_run(self):
+    def test_without_scoping_the_account_is_the_run(self):
         basis = engine.RunBasis(1000)
         state = account(900.0, Position("2330", 2, 100.0, 100.0, 200.0))
         assert basis.cash(state) == 900.0
         assert basis.positions(state) == state.positions
         assert basis.equity(state) == 1100.0
 
-    def test_a_real_account_counts_the_budget_plus_the_change_in_cash(self):
-        basis = engine.RunBasis(1000, start=account(50_000.0))
-        assert basis.cash(account(50_000.0)) == 1000
-        assert basis.cash(account(49_800.0)) == 800
+    def test_a_real_run_starts_at_its_budget_whatever_the_account_holds(self):
+        basis = engine.RunBasis(1000, scoped=True)
+        state = account(50_000.0, Position("2330", 100, 90.0, 100.0, 10_000.0))
+        assert (basis.cash(state), basis.positions(state), basis.equity(state)) == \
+            (1000, [], 1000)
 
-    def test_holdings_from_before_the_run_are_not_the_runs(self):
-        held = Position("2330", 100, 90.0, 100.0, 10_000.0)
-        basis = engine.RunBasis(1000, start=account(50_000.0, held))
-        assert basis.positions(account(50_000.0, held)) == []
-        assert basis.equity(account(50_000.0, held)) == 1000
+    def test_only_the_runs_fills_move_it(self):
+        """The account's cash lags its trades by two days (T+2) and moves with
+        anything else done on it; neither is the run's."""
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_fill(intent(qty=10, price=100).order)
+        # Account cash not yet settled, shares already there, price up.
+        state = account(50_000.0, Position("2330", 110, 95.0, 105.0, 11_550.0))
+        [mine] = basis.positions(state)
+        assert (mine.quantity, mine.current_price, mine.market_value) == (10, 105.0, 1050.0)
+        assert basis.cash(state) == pytest.approx(10_000 - 1000 - 20)     # min commission
+        assert basis.equity(state) == pytest.approx(10_000 - 1000 - 20 + 1050)
 
-    def test_shares_bought_on_top_of_old_holdings_are_the_runs(self):
-        basis = engine.RunBasis(1000, start=account(50_000.0,
-                                                    Position("2330", 100, 90.0, 100.0, 10_000.0)))
-        now = account(49_800.0, Position("2330", 102, 90.2, 100.0, 10_200.0))
-        [mine] = basis.positions(now)
-        assert (mine.quantity, mine.market_value) == (2, 200.0)
-        assert basis.equity(now) == 1000.0       # 800 cash + 200 of stock
+    def test_a_sell_books_its_proceeds_less_fees_and_tax(self):
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_fill(intent(qty=10, price=100).order)
+        basis.record_fill(intent(action=OrderAction.SELL, qty=10, price=110).order)
+        state = account(50_000.0)
+        assert basis.positions(state) == []
+        assert basis.cash(state) == pytest.approx(10_000 - 1020 + 1100 - 20 - 3.3)
 
-    def test_the_bots_are_told_the_runs_cash_not_the_accounts(self):
-        """With 50,000 in the account and 1,000 for the run, the first fill
-        used to tell the bot it had 49,800 and the next order sized on that."""
+    def test_a_loss_on_the_runs_shares_shows_in_its_equity(self):
+        basis = engine.RunBasis(10_000, scoped=True)
+        basis.record_fill(intent(qty=10, price=100).order)
+        assert basis.equity(account(0.0, Position("2330", 10, 100.0, 70.0, 700.0))) == \
+            pytest.approx(10_000 - 1020 + 700)
+
+    def test_the_bots_are_told_the_runs_cash_and_shares(self):
         broker = FakeBroker()
-        broker.state = account(49_800.0, Position("2330", 2, 100.0, 100.0, 200.0))
-        basis = engine.RunBasis(1000, start=account(50_000.0))
+        broker.state = account(50_000.0, Position("2330", 102, 90.2, 100.0, 10_200.0))
+        basis = engine.RunBasis(1000, scoped=True)
         eng = engine.ExecutionEngine(broker, initial_balance=1000, basis=basis)
         report = run(eng.execute(intent(qty=2, price=100)))
-        assert report.balance == 800
+        assert report.balance == pytest.approx(1000 - 200 - 20)
         assert report.position.quantity == 2
 
     def test_the_saved_result_is_on_the_same_basis(self):
         """No trades on a 5,000 account with 1,000 for the run is a flat run,
         not a 4,000 profit."""
-        basis = engine.RunBasis(1000, start=account(5000.0))
+        basis = engine.RunBasis(1000, scoped=True)
         rec = engine.RunRecorder("s1", initial_balance=1000, basis=basis)
         client = SimpleNamespace(
             control_plane=SimpleNamespace(get_backtest_state=lambda session_id: {"fill_history": []}),
@@ -399,6 +410,72 @@ class TestRunBasis:
         result = rec.build_result(client)
         assert (result.initial_balance, result.final_balance, result.final_equity) == \
             (1000, 1000, 1000)
+
+
+class TestUnreadableAccount:
+    def test_a_report_without_an_account_read_carries_no_account_data(self):
+        broker = FakeBroker()
+        broker.get_account_state = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        report = run(engine.ExecutionEngine(broker).execute(intent()))
+        assert report.event.new_status == OrderStatus.FILLED
+        assert report.balance is None and report.position is None
+
+    def test_a_cancel_pass_goes_on_when_the_account_is_unreadable(self):
+        """It used to stop after the first cancel, leaving the rest live."""
+        eng, broker = resting_engine("o1", "o2")
+        broker.get_account_state = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        reports = run(eng.cancel_open_orders(T1))
+        assert broker.cancelled == ["o1", "o2"] and eng._open == {}
+        assert [r.balance for r in reports] == [None, None]
+
+    def test_the_bot_keeps_its_ledger_when_a_report_has_no_account_data(self):
+        from cjtrade.apps.CJTrade.bot_runner import LocalLedgerMirror
+        from cjtrade.apps.CJTrade.protocol import OrderReport
+        ledger = LocalLedgerMirror(800.0)
+        ledger.positions["2330"] = Position("2330", 2, 100.0, 100.0, 200.0)
+        event = engine.ExecutionEngine(None)._event(intent().order, OrderStatus.PLACED, 0, "x")
+        ledger.apply(OrderReport(bot_id="Bot_A", event=event, balance=None))
+        assert ledger.balance == 800.0 and ledger.positions["2330"].quantity == 2
+
+
+class TestUncertainPlacement:
+    def lost(self, g=None):
+        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
+        order_intent = intent(order_id="u1")
+        report = run(eng.execute(order_intent))
+        eng.client.status = OrderStatus.FILLED
+        return eng, eng.client, report
+
+    def test_the_bot_is_told_it_is_still_pending(self):
+        """PLACED is resting, so the bot keeps the symbol held. UNKNOWN would
+        free it to send a second order while the first may be live."""
+        from cjtrade.apps.CJTrade import protocol
+        _, _, report = self.lost()
+        assert report.event.new_status == OrderStatus.PLACED
+        assert protocol.is_resting(report.event.new_status)
+
+    def test_an_unidentified_listing_does_not_release_it(self):
+        eng, broker, _ = self.lost()
+        broker.trades = [trade("N/A", "COMMITTED_WAIT_MATCHING")]
+        for _ in range(engine.UNLISTED_POLLS + 1):
+            run(eng.poll_open_orders(T1))
+        assert "u1" in eng._open
+
+    def test_it_is_released_only_after_several_listings_omit_it(self):
+        g = gate()
+        eng, broker, _ = self.lost(g)
+        broker.trades = [trade("other", "COMMITTED_WAIT_MATCHING")]
+        for _ in range(engine.UNLISTED_POLLS - 1):
+            assert run(eng.poll_open_orders(T1)) == []
+        [report] = run(eng.poll_open_orders(T1))
+        assert report.event.new_status == OrderStatus.UNKNOWN and eng._open == {}
+        assert g.exposures == {"Bot_A": 0.0}       # it was never placed
+
+    def test_a_listing_that_shows_it_settles_it(self):
+        eng, broker, _ = self.lost()
+        broker.trades = [trade("u1", "FILLED")]
+        [report] = run(eng.poll_open_orders(T1))
+        assert report.event.new_status == OrderStatus.FILLED and eng._open == {}
 
 
 class TestAsStatus:

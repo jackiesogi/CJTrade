@@ -180,7 +180,10 @@ class OrderReport:
     """
     bot_id: str
     event: OrderEvent
-    balance: float
+    # None when master could not read the account for this report. The bot
+    # then keeps its last cash and positions: an unreadable account is not an
+    # empty one, and a made-up number would be acted on.
+    balance: Optional[float]
     position: Optional[Position] = None
 
 

@@ -24,6 +24,11 @@ log = get_logger("brokers.arenax")
 
 
 
+
+# Names the server process a request is for. Must match
+# apps/ArenaX/brokerside_server.py's INSTANCE_HEADER.
+INSTANCE_HEADER = "X-ArenaX-Instance"
+
 class ArenaXMiddleWare:
     """HTTP client for the ArenaX broker-side server.
 
@@ -44,10 +49,16 @@ class ArenaXMiddleWare:
         self.port = port
         self.base_url = f"http://{self.host}:{self.port}"
 
+    def _instance_headers(self) -> dict:
+        # Set by ArenaXBrokerAPI.bind_instance. Every request then names the
+        # server process it is for, and any other process refuses it (409).
+        instance = getattr(self, "instance", None)
+        return {INSTANCE_HEADER: instance} if instance else {}
+
     def _get(self, path: str):
         url = f"{self.base_url}/{path}"
         try:
-            res = requests.get(url, timeout=30)
+            res = requests.get(url, timeout=30, headers=self._instance_headers())
             res.raise_for_status()
             return res.json()
         except requests.exceptions.RequestException as e:
@@ -77,6 +88,7 @@ class ArenaXMiddleWare:
                 hdrs.update(extra)
             if isinstance(headers, dict):
                 hdrs.update(headers)
+            hdrs.update(self._instance_headers())
 
             res = requests.request(method, url, json=data, headers=hdrs, timeout=10)
 

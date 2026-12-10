@@ -305,7 +305,23 @@ def test_run_config_takes_real_mode_without_a_replay_start():
 
 # ── real runs ───────────────────────────────────────────────────────────────
 
-def test_a_real_run_without_confirmation_is_refused(client, authed):
+@pytest.fixture
+def real_allowed(client, authed, monkeypatch):
+    me = client.get("/api/v1/auth/me", headers=authed).json()["username"]
+    monkeypatch.setattr(main.settings, "REAL_TRADING_USERS", f"someone,{me}")
+
+
+def test_a_real_run_is_refused_for_a_user_not_on_the_list(client, authed, monkeypatch):
+    """Being able to sign in is not permission to automate trading on the
+    Sinopac account. Empty, the default, allows nobody."""
+    monkeypatch.setattr(main.settings, "REAL_TRADING_USERS", "")
+    res = client.post("/api/v1/runs", headers=authed,
+                      json={"symbols": ["2454"], "mode": "real", "confirm": True})
+    assert res.status_code == 403
+    assert "FINHUB_REAL_TRADING_USERS" in res.json()["detail"]
+
+
+def test_a_real_run_without_confirmation_is_refused(client, authed, real_allowed):
     res = client.post("/api/v1/runs", headers=authed,
                       json={"symbols": ["2454"], "mode": "real"})
     assert res.status_code == 422
@@ -313,7 +329,7 @@ def test_a_real_run_without_confirmation_is_refused(client, authed):
 
 
 def test_a_real_run_with_no_qualifying_strategy_is_refused_not_defaulted(
-        client, authed, monkeypatch):
+        client, authed, monkeypatch, real_allowed):
     """A backtest with nothing chosen runs the engine's built-in bots. A real
     run must not: nobody picked those for the account."""
     async def must_not_start(*a, **k):
@@ -1263,3 +1279,22 @@ def test_identifiers_with_the_right_shape_pass():
     assert seg.segment("Bot_U1", seg.BOT_ID, "bot id") == "Bot_U1"
     with pytest.raises(seg.BadSegment):
         seg.segment("2330?x=1", seg.SYMBOL, "symbol")
+
+
+def test_a_server_that_vanishes_during_a_reused_start_is_a_supervisor_error(tmp_path):
+    """The second health read, on the reuse path, used to let BrokerError out
+    as a 500 with the run row stuck at "starting"."""
+    import asyncio
+
+    class GoneAfterCheck(_FakeArenaX):
+        reads = 0
+
+        async def health(self):
+            GoneAfterCheck.reads += 1
+            if GoneAfterCheck.reads > 1:
+                raise BrokerError("broker unreachable")
+            return {"backend": "real", "running": True}
+    sup, spawned = _real_supervisor(tmp_path, GoneAfterCheck())
+    with pytest.raises(SupervisorError, match="stopped answering"):
+        asyncio.run(sup.start(_parse(symbols=["2317"], mode="real"), 1, STRATEGY))
+    assert spawned == []
