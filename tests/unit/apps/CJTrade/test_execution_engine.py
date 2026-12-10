@@ -507,6 +507,14 @@ class TestRealPreTradeChecks:
         assert ok.event.new_status == OrderStatus.COMMITTED_WAIT_MATCHING
         assert again.event.new_status == OrderStatus.REJECTED   # already offered
 
+    def test_a_market_order_is_refused_because_nothing_bounds_its_cost(self):
+        eng, broker = real_engine()
+        i = intent(qty=1, price=100)
+        i.order.price_type = PriceType.MKT
+        report = run(eng.execute(i))
+        assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
+        assert "limit orders only" in report.event.message
+
     def test_simulated_runs_are_not_checked_here(self):
         eng = engine.ExecutionEngine(FakeBroker(), initial_balance=100)
         report = run(eng.execute(intent(action=OrderAction.SELL, qty=10)))
@@ -539,6 +547,18 @@ class TestCancelReconciliation:
         broker.list_orders = lambda: (_ for _ in ()).throw(ConnectionError("down"))
         assert run(eng.cancel_open_orders(T1)) == []
         assert "a1" in eng._open                  # settled by the next refresh
+
+    def test_a_cancelled_order_missing_from_the_listing_is_not_settled(self):
+        """A failed listing request reads as []: that is not a zero fill."""
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="a1")))
+        broker.list_orders = lambda: []
+        assert run(eng.cancel_open_orders(T1)) == []
+        assert "a1" in eng._open
+        broker.list_orders = lambda: [SimpleNamespace(id="a1", status="CANCELLED",
+                                                      filled_quantity=4, filled_value=400.0)]
+        run(eng.poll_open_orders(T1))
+        assert eng.basis.held("2330") == 4 and eng._open == {}
 
     def test_a_part_fill_stays_in_the_gates_exposure(self):
         """Released in full, the same bot could buy again past its allocation."""
@@ -577,6 +597,24 @@ class TestLatePlacement:
             await task
         run(scenario())
         assert broker.cancelled == ["late"] and eng._open == {}
+
+
+class TestOrderIds:
+    def test_an_order_id_is_placed_once(self):
+        """Tracking, bookings and reservations are keyed by it."""
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = engine.ExecutionEngine(broker)
+        run(eng.execute(intent(order_id="dup")))
+        again = run(eng.execute(intent(order_id="dup", reason="x")))
+        assert again.event.new_status == OrderStatus.REJECTED
+        assert "already used" in again.event.message and len(broker.placed) == 1
+
+    def test_an_id_refused_by_the_gate_can_be_sent_again(self):
+        broker = FakeBroker()
+        eng = engine.ExecutionEngine(broker, gate=gate(max_orders_per_bar=0))
+        run(eng.execute(intent(order_id="r1")))
+        eng.gate = gate()
+        assert run(eng.execute(intent(order_id="r1"))).event.new_status == OrderStatus.FILLED
 
 
 class TestFencing:

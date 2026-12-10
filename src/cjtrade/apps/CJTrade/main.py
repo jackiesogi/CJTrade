@@ -82,6 +82,7 @@ from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderStatus
+from cjtrade.pkgs.models.order import PriceType
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.risk import RiskGate
 from cjtrade.pkgs.risk import RiskLimits
@@ -958,6 +959,8 @@ class ExecutionEngine:
         # until they come back, and cancelled on arrival if their bot was
         # stopped meanwhile (see _execute_via_broker).
         self._placing: dict[str, str] = {}
+        # Every order id this run has sent, so none is sent twice.
+        self._seen_ids: set[str] = set()
 
     def _account_for(self, bot_id: str) -> _PaperAccount:
         return self._ledger.setdefault(bot_id, _PaperAccount(self.initial_balance))
@@ -969,9 +972,17 @@ class ExecutionEngine:
             why = "the run is stopping" if self._closed else f"{intent.bot_id} is stopped"
             return OrderReport(bot_id=intent.bot_id, balance=None,
                                event=self._event(intent.order, OrderStatus.REJECTED, 0, why))
+        if intent.order.id in self._seen_ids:
+            # One id, one placement: tracking, bookings and reservations are
+            # all keyed by it, and a second order under the same id would be
+            # taken for the first.
+            return OrderReport(bot_id=intent.bot_id, balance=None, event=self._event(
+                intent.order, OrderStatus.REJECTED, 0,
+                f"order id {intent.order.id[:8]} was already used in this run"))
         refusal = self._refuse(intent)
         if refusal is not None:
             return refusal
+        self._seen_ids.add(intent.order.id)
         if self.client is not None:
             bot = intent.bot_id
             self._in_flight[bot] = self._in_flight.get(bot, 0) + 1
@@ -1043,6 +1054,11 @@ class ExecutionEngine:
         holdings check, and neither the gate nor the broker knows which of
         the account's shares are the run's.
         """
+        if order.price_type != PriceType.LMT or not order.price or order.price <= 0:
+            # The cash check reserves price x quantity. A market order has no
+            # price that bounds what it costs, so it could spend past the run's
+            # budget; a real run takes limit orders only.
+            return "a real run takes limit orders only, so the budget bounds what it costs"
         symbol = order.product.symbol
         resting = [(o, o.quantity - self._booked.get(oid, (0, 0.0))[0])
                    for oid, (_, o) in self._open.items()]
@@ -1171,10 +1187,17 @@ class ExecutionEngine:
                 log.error("order %s: executions not readable after a late cancel; "
                           "kept tracked: %s", order_id[:8], e)
                 return
-            if trade is not None:
-                self._book(order_id, order, self._executed_in_listing(
-                    order, trade, _as_status(trade.status)), None)
-        self._open.pop(order_id, None)
+            if trade is None:
+                # An empty or partial listing (a failed request reads as
+                # []) is not a confirmed zero fill. Kept tracked; the next
+                # refresh books it from a listing that has it.
+                log.error("order %s: not in the listing after a late cancel; kept "
+                          "tracked until a refresh finds it", order_id[:8])
+                return
+            self._book(order_id, order, self._executed_in_listing(
+                order, trade, _as_status(trade.status)), None)
+        if self._open.pop(order_id, None) is None:
+            return              # the event loop settled it meanwhile
         self._note_outcome(order_id, status)
         log.warning("order %s came back after its bot stopped; cancelled (%s)",
                     order_id[:8], status.value)
@@ -1238,18 +1261,22 @@ class ExecutionEngine:
 
         reports = []
         for trade in trades or []:
-            if trade.id not in self._open:
+            # One read of the entry: a late-placement cancel on a worker
+            # thread can remove it between a membership check and a lookup.
+            entry = self._open.get(trade.id)
+            if entry is None:
                 continue
+            bot_id, order = entry
             self._unlisted.pop(trade.id, None)      # seen: the count restarts
             status = _as_status(trade.status)
             # Book what has executed, resting or not: a PARTIAL order that is
             # then cancelled has still bought what it bought.
-            self._book(trade.id, self._open[trade.id][1],
-                       self._executed_in_listing(self._open[trade.id][1], trade, status),
+            self._book(trade.id, order, self._executed_in_listing(order, trade, status),
                        as_of)
             if protocol.is_resting(status):
                 continue
-            bot_id, order = self._open.pop(trade.id)
+            if self._open.pop(trade.id, None) is None:
+                continue            # settled meanwhile on the worker thread
             self._note_outcome(trade.id, status)
             reports.append(self._broker_report(
                 OrderIntent(bot_id=bot_id, order=order), status,
@@ -1277,7 +1304,10 @@ class ExecutionEngine:
                     self._unlisted[order_id] = self._unlisted.get(order_id, 0) + 1
                     if self._unlisted[order_id] < UNLISTED_POLLS:
                         continue
-                bot_id, order = self._open.pop(order_id)
+                entry = self._open.pop(order_id, None)
+                if entry is None:
+                    continue        # settled meanwhile on the worker thread
+                bot_id, order = entry
                 if order_id in self._uncertain:
                     # Established now: the broker never had it, so nothing
                     # was spent and its reservation goes back.
@@ -1352,10 +1382,11 @@ class ExecutionEngine:
             # answer does not say how much. One listing books it; if it cannot
             # be read, the orders stay tracked and reserved, and the next
             # refresh settles them from its own listing.
-            if not await self._book_from_listing([(oid, o) for oid, _, o, _, _ in settled], as_of):
-                settled = []
+            found = await self._book_from_listing([(oid, o) for oid, _, o, _, _ in settled], as_of)
+            settled = [entry for entry in settled if entry[0] in found]
         for order_id, bot_id, order, status, message in settled:
-            self._open.pop(order_id, None)
+            if self._open.pop(order_id, None) is None:
+                continue        # settled meanwhile by a late-placement cancel
             self._note_outcome(order_id, status)
             # After booking, so the cash and position it carries are the
             # ledger's as this pass leaves it.
@@ -1375,20 +1406,33 @@ class ExecutionEngine:
         return reports
 
     async def _book_from_listing(self, orders: list[tuple[str, Order]],
-                                 as_of: datetime | None) -> bool:
-        """Book what `orders` executed, from one listing. False if unreadable."""
+                                 as_of: datetime | None) -> set[str]:
+        """Book what `orders` executed, from one listing.
+
+        Returns the ids the listing had. Only those are reconciled: a failed
+        request reads as an empty listing, and an order missing from it is
+        not a confirmed zero fill -- settling it would lose a part fill for
+        good.
+        """
         try:
             trades = {t.id: t for t in await asyncio.to_thread(self.client.list_orders) or []}
         except Exception as e:
             log.error("%sexecutions of %d cancelled order(s) could not be read; "
                       "they stay tracked until a refresh can: %s", _at(as_of), len(orders), e)
-            return False
+            return set()
+        found = set()
         for order_id, order in orders:
             trade = trades.get(order_id)
-            if trade is not None:
-                self._book(order_id, order, self._executed_in_listing(
-                    order, trade, _as_status(trade.status)), as_of)
-        return True
+            if trade is None:
+                continue
+            found.add(order_id)
+            self._book(order_id, order, self._executed_in_listing(
+                order, trade, _as_status(trade.status)), as_of)
+        missing = len(orders) - len(found)
+        if missing:
+            log.error("%s%d cancelled order(s) not in the listing; they stay tracked "
+                      "until a refresh finds them", _at(as_of), missing)
+        return found
 
     def _filled_qty(self, order: Order, status: OrderStatus) -> int:
         """How much of `order` is done, as far as we can tell.
@@ -1886,6 +1930,19 @@ async def await_bots(pub_socket, pull_socket, registry: "BotRegistry",
     return sorted(waiting)
 
 
+def _intent_is_authentic(msg: OrderIntent, tokens: dict[str, str]) -> bool:
+    """Is `msg` from the bot it names: a bot this run spawned, with its token?
+
+    Both checks, in this order. Comparing first would let a bot_id nobody
+    spawned through with an empty token, since a missing entry and an empty
+    token are both "".
+    """
+    expected = tokens.get(msg.bot_id)
+    if not expected or not msg.token:
+        return False
+    return hmac.compare_digest(msg.token, expected)
+
+
 async def handle_bot_messages(pull_socket, pub_socket, engine: ExecutionEngine,
                               registry: BotRegistry, hub: "EventHub",
                               tokens: dict[str, str] | None = None):
@@ -1906,8 +1963,7 @@ async def handle_bot_messages(pull_socket, pub_socket, engine: ExecutionEngine,
                 # Only from a bot this run spawned: the socket is loopback but
                 # open to every local process, and an intent with a known
                 # bot_id would otherwise trade as that bot.
-                if tokens is not None and not hmac.compare_digest(
-                        msg.token or "", tokens.get(msg.bot_id, "")):
+                if tokens is not None and not _intent_is_authentic(msg, tokens):
                     log_risk.warning("%sdropped an order intent claiming to be %s: "
                                      "it does not carry that bot's token",
                                      _at(hub.market_time), msg.bot_id)
@@ -2492,15 +2548,25 @@ async def main(args: argparse.Namespace | None = None):
     # Read-only HTTP view of the run, loopback only — see status_api's module
     # docstring for why it is HTTP, why nothing here renders, and what the
     # security posture is. Started last, so everything it reads already exists.
-    status_runner = await status_api.start(
-        status_api.EngineView(
-            session_id=session_id, started_at=run_started_at, cfg=cfg,
-            clock_name=clock_name, clock=clock, hub=hub, recorder=recorder,
-            registry=bot_registry, gate=gate, account_client=account_client,
-            bots=bots, stop_bot=stop_bot,
-        ),
-        STATUS_PORT,
-    )
+    #
+    # A real run's equity, P&L and exposure are a real account's, and reads
+    # are open on loopback unless a token is set. So a real run serves them
+    # only behind one: FinHub always sets it; started by hand, set
+    # CJ_ENGINE_CONTROL_TOKEN to get the status API.
+    if cfg.backend_mode == "real" and not os.environ.get(status_api.CONTROL_TOKEN_ENV):
+        log.info("status API off for this real run: set %s to serve it, "
+                 "token-gated", status_api.CONTROL_TOKEN_ENV)
+        status_runner = None
+    else:
+        status_runner = await status_api.start(
+            status_api.EngineView(
+                session_id=session_id, started_at=run_started_at, cfg=cfg,
+                clock_name=clock_name, clock=clock, hub=hub, recorder=recorder,
+                registry=bot_registry, gate=gate, account_client=account_client,
+                bots=bots, stop_bot=stop_bot,
+            ),
+            STATUS_PORT,
+        )
 
     # SIGTERM -- how FinHub's Stop and most process managers end a process --
     # would otherwise kill it outright and skip the teardown below, leaving
