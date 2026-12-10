@@ -253,6 +253,16 @@ def _from_sinopac_product(sj_contract) -> Product:
         raise ValueError(f"Cannot convert Shioaji contract to Product: {e}") from e
 
 
+def _deal_to_dict(deal) -> Dict[str, Any]:
+    """One shioaji fill as plain JSON-ready values: seq, price, quantity, ts."""
+    return {
+        "seq": str(getattr(deal, "seq", "")),
+        "price": float(getattr(deal, "price", 0) or 0),
+        "quantity": int(getattr(deal, "quantity", 0) or 0),
+        "ts": getattr(deal, "ts", None),
+    }
+
+
 def _from_sinopac_result(sj_result) -> OrderResult:
     if sj_result is None or not hasattr(sj_result, "status") or sj_result.status is None:
         return OrderResult(
@@ -271,13 +281,19 @@ def _from_sinopac_result(sj_result) -> OrderResult:
 
     cj_status = STATUS_MAP.get(sj_result.status.status, OrderStatus.UNKNOWN)
 
+    # Plain values only. These used to be shioaji's own objects (the status
+    # object and its DealsView), and ArenaX returns this metadata as JSON: the
+    # order reached Sinopac, then the response failed with "Object of type
+    # DealsView is not JSON serializable", so the caller saw an error for an
+    # order that had in fact been placed.
+    sj_status = sj_result.status.status
     return OrderResult(
         status=cj_status,
         message="",
         metadata={
             "broker": "sinopac",
-            "raw_status": sj_result.status,
-            "deals": getattr(sj_result.status, "deals", []),
+            "raw_status": str(getattr(sj_status, "value", sj_status)),
+            "deals": [_deal_to_dict(d) for d in (getattr(sj_result.status, "deals", None) or [])],
         },
         linked_order=getattr(sj_result.status, "id", "")
     )

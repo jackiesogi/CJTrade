@@ -188,6 +188,16 @@ class TestToSinopacProduct:
         api = NS(Contracts=NS(Stocks={"2330": contract}))
         assert _to_sinopac_product(api, Product(symbol="2330")) is contract
 
+    def test_a_product_rebuilt_from_json_resolves_like_one_built_in_code(self):
+        # ArenaX's order route builds Product(**payload), where type and
+        # exchange are the strings "Stocks" and "TSE". That used to fail here
+        # with "Cannot resolve Sinopac contract" while cjshell, which builds
+        # the enums directly, placed the same order fine.
+        contract = NS(code="2317")
+        api = NS(Contracts=NS(Stocks={"2317": contract}))
+        payload = {"symbol": "2317", "type": "Stocks", "exchange": "TSE"}
+        assert _to_sinopac_product(api, Product(**payload)) is contract
+
     def test_an_unknown_symbol_raises_value_error(self):
         api = NS(Contracts=NS(Stocks={}))
         with pytest.raises(ValueError, match="Cannot resolve Sinopac contract"):
@@ -230,13 +240,23 @@ class TestFromSinopacResult:
         assert _from_sinopac_result(trade).status == cj_status
 
     def test_the_result_links_to_the_shioaji_order_id_and_keeps_the_deals(self):
-        deals = [NS(price=10.0, quantity=1)]
+        deals = [NS(seq="000001", price=10.0, quantity=1, ts=1765262400)]
         status = NS(status=sj.OrderStatus.PartFilled, id="abc123", deals=deals)
         result = _from_sinopac_result(NS(status=status))
         assert result.linked_order == "abc123"
         assert result.metadata["broker"] == "sinopac"
-        assert result.metadata["deals"] == deals
-        assert result.metadata["raw_status"] is status
+        assert result.metadata["deals"] == [
+            {"seq": "000001", "price": 10.0, "quantity": 1, "ts": 1765262400}]
+        assert result.metadata["raw_status"] == "PartFilled"
+
+    def test_the_result_can_be_sent_as_json(self):
+        # ArenaX returns result.to_dict() through jsonify. shioaji's own
+        # status enum and DealsView are not JSON-serializable, and putting
+        # them in metadata made a placed order come back as an error.
+        import json
+        status = NS(status=sj.OrderStatus.Filled, id="abc123",
+                    deals=[NS(seq="1", price=90.45, quantity=1, ts=1765262400)])
+        json.dumps(_from_sinopac_result(NS(status=status)).to_dict())
 
     def test_a_status_without_id_or_deals_gets_empty_defaults(self):
         result = _from_sinopac_result(NS(status=NS(status=sj.OrderStatus.Submitted)))

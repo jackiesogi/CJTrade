@@ -537,6 +537,31 @@ class TestPlaceOrder:
         assert order_status_in_db(broker.db, order.id) is None
 
 
+    def test_a_failure_after_sinopac_accepted_the_order_is_unknown_not_rejected(
+            self, broker, monkeypatch):
+        # Sinopac holds the order once place_order returns a trade with an
+        # id. Calling a later failure REJECTED would invite a second order.
+        broker.api.next_trade = sj_trade(sj_id="sjX")
+        def broken_db(**kwargs):
+            raise RuntimeError("disk full")
+        monkeypatch.setattr(mod, "insert_new_order_to_db", broken_db)
+        order = make_order()
+        result = broker.place_order(order)
+        assert result.status == OrderStatus.UNKNOWN
+        assert result.linked_order == order.id
+        assert "sjX" in result.message and "before placing it again" in result.message
+        assert result.metadata["sinopac_order_id"] == "sjX"
+        assert cj_sj_order_map[order.id] is broker.api.next_trade   # cancel can still find it
+
+    def test_a_failure_before_sending_is_still_a_rejection(self, broker, monkeypatch):
+        def refused(contract, order):
+            raise RuntimeError("price out of range")
+        monkeypatch.setattr(broker.api, "place_order", refused)
+        result = broker.place_order(make_order())
+        assert result.status == OrderStatus.REJECTED
+        assert "price out of range" in result.message
+
+
 class TestSyncState:
     def track(self, broker, cj_id, trade):
         cj_sj_order_map[cj_id] = trade
