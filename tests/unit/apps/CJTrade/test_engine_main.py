@@ -249,6 +249,9 @@ class Run:
             return clock or engine.ReplayClock(FakeMiddleware(), stamps(bars))
 
         monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
+        if mode == "real":
+            # A real run serves its status API only behind a token.
+            monkeypatch.setenv(engine.status_api.CONTROL_TOKEN_ENV, "test-token")
         self.argv = list(argv)
         monkeypatch.setattr(engine, "setup_logging", lambda level: None)
         monkeypatch.setattr(engine, "load_config", lambda *a, **k: self.cfg)
@@ -619,3 +622,46 @@ class _ForgedTokens(dict):
 
     def __setitem__(self, key, value):
         super().__setitem__(key, "forged")
+
+
+class TestIntentAuthentication:
+    TOKENS = {"Bot_A": "a" * 43}
+
+    def intent(self, bot_id, token):
+        return protocol.OrderIntent(bot_id=bot_id, order=buy("2330"), token=token)
+
+    @pytest.mark.parametrize("bot_id,token,ok", [
+        ("Bot_A", "a" * 43, True),
+        ("Bot_A", "wrong", False),
+        ("Bot_A", "", False),
+        ("not-spawned", "", False),        # the hole: missing entry == empty token
+        ("not-spawned", "a" * 43, False),
+    ])
+    def test_only_a_spawned_bot_with_its_own_token(self, bot_id, token, ok):
+        assert engine._intent_is_authentic(self.intent(bot_id, token), self.TOKENS) is ok
+
+    def test_an_unknown_bot_with_an_empty_token_trades_nothing(self, run):
+        wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
+        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire)
+
+        def forge(update):
+            if update.seq == 0:
+                wire._push(protocol.OrderIntent(bot_id="not-spawned", order=buy("2330"),
+                                                token=""))
+        wire.hooks.append(forge)
+        r()
+        assert [o.id for o in r.account.placed] != [] and all(
+            o.product.symbol == "2330" for o in r.account.placed)
+        assert len(r.account.placed) == 1          # Bot_A's own, not the forgery
+
+
+class TestRealStatusApi:
+    def test_a_real_run_without_a_token_serves_no_status(self, run, tmp_path, monkeypatch):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", '
+                        '"symbol": "2330", "extra": ["s.py"]}]')
+        r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
+                argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))
+        monkeypatch.delenv(engine.status_api.CONTROL_TOKEN_ENV, raising=False)
+        r()
+        assert r.views == [] and len(r.procs) == 1      # ran, without the listener
