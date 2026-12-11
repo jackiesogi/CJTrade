@@ -6,6 +6,7 @@ wants `order_lot: "IntraDayOdd"` and `type: "Stocks"`. Those live as named
 constants in clients/arenax_client.py and are asserted here so a careless edit
 to them fails something.
 """
+import asyncio
 import os
 import tempfile
 import uuid
@@ -79,6 +80,7 @@ PROTECTED = [
     ("get", "/api/v1/engine/bots"),
     ("get", "/api/v1/broker/account"),
     ("get", "/api/v1/broker/orders"),
+    ("get", "/api/v1/broker/manual-orders"),
     ("get", "/api/v1/runs"),
     ("get", "/api/v1/supervisor"),
     ("get", "/api/v1/audit"),
@@ -298,6 +300,7 @@ def test_a_manual_order_is_tagged_and_recorded(client, authed, monkeypatch):
         return {"order_id": "deadbeef" * 4, "status": "FILLED",
                 "message": "Order filled.", "metadata": {}, "request": {}}
     monkeypatch.setattr(main.broker_client, "place_order", fake_place)
+    monkeypatch.setattr(main.broker_client, "orders", _broker_down)
 
     res = client.post("/api/v1/broker/orders", headers=authed, json={
         "symbol": "2317", "action": "BUY", "quantity": 80, "price": 252.5,
@@ -328,6 +331,108 @@ def test_a_broker_rejection_is_reported_not_raised(client, authed, monkeypatch):
     assert res.status_code == 200
     assert res.json()["status"] == "REJECTED"
     assert res.json()["message"] == "Insufficient balance"
+
+
+# ── a manual order carries market time and the broker's current status ──────
+
+def _client_with(monkeypatch, replies):
+    """An ArenaXClient whose HTTP calls answer from `replies` by path."""
+    client_obj = arenax_client.ArenaXClient("http://127.0.0.1:1", "k")
+    sent = []
+
+    async def fake_request(method, path, json=None, params=None):
+        sent.append((method, path, json))
+        reply = replies[(method, path)]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    monkeypatch.setattr(client_obj, "_request", fake_request)
+    return client_obj, sent
+
+
+def test_an_order_is_stamped_with_the_brokers_market_time(monkeypatch):
+    """The server keeps created_at as the order's time and counts the daily
+    trading limit by its date, so a wall-clock stamp put a backtest order on
+    the wrong day."""
+    client_obj, sent = _client_with(monkeypatch, {
+        ("GET", "/api/v1/clock"): {"mock_current_time": "2025-12-23T10:09:28.673460"},
+        ("POST", "/api/v1/orders"): {"ok": True, "result": {
+            "status": "COMMITTED_WAIT_MATCHING", "message": "waiting"}},
+    })
+    result = asyncio.run(client_obj.place_order("2317", "BUY", 10, 100.0))
+    posted = sent[-1][2]
+    assert posted["created_at"] == "2025-12-23T10:09:28.673460"
+    assert result["placed_at"] == "2025-12-23T10:09:28.673460"
+
+
+def test_an_unreadable_clock_stops_the_order(monkeypatch):
+    client_obj, sent = _client_with(monkeypatch, {
+        ("GET", "/api/v1/clock"): BrokerError("broker unreachable"),
+    })
+    with pytest.raises(BrokerError):
+        asyncio.run(client_obj.place_order("2317", "BUY", 10, 100.0))
+    assert not any(method == "POST" for method, _, _ in sent)
+
+
+def _place(client, authed, monkeypatch, order_id, status="COMMITTED_WAIT_MATCHING"):
+    async def fake_place(**kwargs):
+        return {"order_id": order_id, "status": status, "message": "waiting",
+                "metadata": {}, "placed_at": "2025-12-23T10:09:28.673460",
+                "request": {}}
+    monkeypatch.setattr(main.broker_client, "place_order", fake_place)
+    res = client.post("/api/v1/broker/orders", headers=authed, json={
+        "symbol": "2330", "action": "BUY", "quantity": 1, "price": 1000.0,
+        "odd_lot": True, "confirm": True})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _manual_row(client, authed, order_id):
+    rows = client.get("/api/v1/broker/manual-orders", headers=authed).json()
+    return next(r for r in rows if r["order_id"] == order_id)
+
+
+def test_a_manual_order_records_market_time_not_finhubs_clock(
+        client, authed, monkeypatch):
+    order_id = uuid.uuid4().hex
+    placed = _place(client, authed, monkeypatch, order_id)
+    assert placed["market_time"] == "2025-12-23 10:09:28"
+
+
+def test_the_manual_order_list_shows_the_brokers_current_status(
+        client, authed, monkeypatch):
+    """The upper table said FILLED while this one kept the placement answer."""
+    order_id = uuid.uuid4().hex
+    _place(client, authed, monkeypatch, order_id)
+
+    async def listed():
+        return [{"id": order_id, "status": "FILLED",
+                 "order_datetime": "2025-12-23 10:09:28"}]
+    monkeypatch.setattr(main.broker_client, "orders", listed)
+    row = _manual_row(client, authed, order_id)
+    assert row["status"] == "FILLED"
+    assert row["status_live"] is True
+    assert row["market_time"] == "2025-12-23 10:09:28"
+
+    # Kept once the broker forgets the order, and marked as last known.
+    async def forgotten():
+        return []
+    monkeypatch.setattr(main.broker_client, "orders", forgotten)
+    row = _manual_row(client, authed, order_id)
+    assert row["status"] == "FILLED"
+    assert row["status_live"] is False
+
+
+def test_the_manual_order_list_survives_a_broker_that_is_down(
+        client, authed, monkeypatch):
+    order_id = uuid.uuid4().hex
+    _place(client, authed, monkeypatch, order_id)
+    monkeypatch.setattr(main.broker_client, "orders", _broker_down)
+    res = client.get("/api/v1/broker/manual-orders", headers=authed)
+    assert res.status_code == 200
+    row = next(r for r in res.json() if r["order_id"] == order_id)
+    assert row["status"] == "COMMITTED_WAIT_MATCHING"
+    assert row["status_live"] is False
 
 
 # ── RunConfig is where a run request is made safe ───────────────────────────

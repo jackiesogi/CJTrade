@@ -267,7 +267,7 @@
                     <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">lsodr</code>, <code class="font-mono">cancel</code></p>
                 </div>
                 <div class="flex gap-2 w-full sm:w-auto">
-                    <button onclick="loadOrders()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
+                    <button onclick="loadOrders(); loadManualOrders()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
                     <button onclick="cancelAll()" class="px-4 py-2.5 text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="x" class="btn-icon"></i>Cancel all</button>
                 </div>
             </section>
@@ -283,7 +283,7 @@
                 <h3 class="px-4 md:px-6 py-3 bg-slate-50 border-b text-[10px] font-bold text-slate-400 uppercase">Orders placed by hand</h3>
                 <table class="w-full text-left text-sm">
                     <thead class="bg-white text-[10px] font-bold text-slate-400 uppercase border-b">
-                        <tr><th class="px-4 md:px-6 py-3">When</th><th class="px-4 md:px-6 py-3">ID</th><th class="px-4 md:px-6 py-3">Symbol</th><th class="px-4 md:px-6 py-3">Side</th><th class="px-4 md:px-6 py-3 text-right">Qty</th><th class="px-4 md:px-6 py-3 text-right">Price</th><th class="px-4 md:px-6 py-3">Result</th></tr>
+                        <tr><th class="px-4 md:px-6 py-3">Placed</th><th class="px-4 md:px-6 py-3">ID</th><th class="px-4 md:px-6 py-3">Symbol</th><th class="px-4 md:px-6 py-3">Side</th><th class="px-4 md:px-6 py-3 text-right">Qty</th><th class="px-4 md:px-6 py-3 text-right">Price</th><th class="px-4 md:px-6 py-3">Result</th></tr>
                     </thead>
                     <tbody id="manualOrdersTable" class="divide-y divide-slate-100"></tbody>
                 </table>

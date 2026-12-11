@@ -122,7 +122,12 @@ class ManualOrderSchema(BaseModel):
     price: float
     order_lot: str
     status: str
+    # True when `status` came from the broker's order list on this read;
+    # False when the broker no longer lists the order and `status` is the
+    # last answer FinHub saw.
+    status_live: bool = False
     message: str
+    market_time: Optional[str] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
