@@ -165,9 +165,15 @@ class ArenaXClient:
     # ── orders  (shell: buy, sell, cancel) ────────────────────────────────────
 
     def build_order(self, symbol: str, action: str, quantity: int, price: float,
-                    odd_lot: bool = True, opt_field: Optional[dict] = None) -> dict:
+                    odd_lot: bool = True, opt_field: Optional[dict] = None,
+                    created_at: Optional[str] = None) -> dict:
         """The wire payload for one order. Separate from `place_order` so a
-        caller can see exactly what will be sent before sending it."""
+        caller can see exactly what will be sent before sending it.
+
+        `created_at` is the broker's market time, ISO 8601. `place_order`
+        reads it from the broker's clock; the wall clock is only the default
+        for a caller that builds a payload without sending it.
+        """
         return {
             "id": uuid.uuid4().hex,
             "product": {"symbol": symbol, "type": PRODUCT_TYPE, "exchange": EXCHANGE},
@@ -177,10 +183,12 @@ class ArenaXClient:
             "price_type": PRICE_TYPE_LIMIT,
             "order_type": ORDER_TYPE_ROD,
             "order_lot": LOT_ODD if odd_lot else LOT_COMMON,
-            # The server parses this, so it cannot be omitted. Wall clock, not
-            # the simulated clock: the broker overwrites it with its own market
-            # time on arrival, the same way ArenaXBrokerAPI_v2.place_order does.
-            "created_at": datetime.now().isoformat(),
+            # The server parses this and keeps it as the order's time: it is
+            # the order_datetime `lsodr` shows and the day the daily trading
+            # limit counts the order against. The server does not overwrite
+            # it, so it must be market time, as ArenaXBrokerAPI.place_order
+            # stamps it.
+            "created_at": created_at or datetime.now().isoformat(),
             "opt_field": opt_field or {},
         }
 
@@ -194,9 +202,15 @@ class ArenaXClient:
         a sell — and a refusal comes back as a REJECTED status with a reason,
         not an exception. So a caller must read `status`, not just the absence
         of an error.
+
+        The order is stamped with the broker's market time, read first. A
+        clock that cannot be read stops the order: sent with the wall clock,
+        a simulated order would land on the wrong day.
         """
+        clock = await self.clock()
         payload = self.build_order(symbol, action, quantity, price,
-                                   odd_lot=odd_lot, opt_field=opt_field)
+                                   odd_lot=odd_lot, opt_field=opt_field,
+                                   created_at=clock.get("mock_current_time"))
         body = await self._request("POST", "/api/v1/orders", json=payload)
         result = body.get("result") or {}
         return {
@@ -204,6 +218,7 @@ class ArenaXClient:
             "status": result.get("status", "UNKNOWN"),
             "message": result.get("message", ""),
             "metadata": result.get("metadata") or {},
+            "placed_at": payload["created_at"],
             "request": payload,
         }
 

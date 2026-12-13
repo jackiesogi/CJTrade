@@ -151,8 +151,14 @@ class ManualOrder(Base):
     quantity = Column(Integer)
     price = Column(Float)
     order_lot = Column(String)                  # Common | IntraDayOdd
-    status = Column(String)                     # as the broker answered
-    message = Column(String, default="")
+    # The broker's latest answer: the placement verdict at first, then
+    # whatever the broker's order list says each time the list is read.
+    status = Column(String)
+    message = Column(String, default="")        # the placement verdict's text
+    # The broker's time for the order, as `lsodr` shows it. Market time on a
+    # simulated broker, so it lines up with the fills and the run log.
+    market_time = Column(String, nullable=True)
+    # FinHub's wall clock when it recorded the row. Not market time.
     created_at = Column(DateTime, default=func.now())
 
     owner = relationship("User", back_populates="manual_orders")

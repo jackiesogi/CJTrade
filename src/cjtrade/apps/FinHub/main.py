@@ -147,6 +147,8 @@ def _ensure_schema() -> None:
         # Defaulted to 1m because that is what every run before this column
         # existed actually used -- the engine had the interval hardcoded.
         ("runs", "interval"): "VARCHAR NOT NULL DEFAULT '1m'",
+        # Null on older rows: their market time was never recorded.
+        ("manual_orders", "market_time"): "VARCHAR",
     }
 
     inspector = inspect(db_engine)
@@ -619,6 +621,17 @@ async def engine_roundtrips(current_user: models.User = Depends(get_current_user
 #  Broker  — one route per shell command, see README for the mapping
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _order_time(iso: Optional[str]) -> Optional[str]:
+    """An ISO market time in the shape the broker lists `order_datetime` in.
+
+    The same "YYYY-MM-DD HH:MM:SS", so a row written at placement compares
+    and sorts with one later read back from the broker.
+    """
+    if not iso:
+        return None
+    return str(iso).replace("T", " ")[:19]
+
+
 def _broker_call(coro):
     """Turn a BrokerError into a 502 with the broker's own words.
 
@@ -741,6 +754,7 @@ async def place_manual_order(order_in: schemas.OrderCreate,
         order_lot="IntraDayOdd" if order_in.odd_lot else "Common",
         status=result["status"],
         message=result["message"],
+        market_time=_order_time(result.get("placed_at")),
     )
     db.add(record)
     _audit(db, current_user, "MANUAL_ORDER", result["order_id"],
@@ -753,13 +767,43 @@ async def place_manual_order(order_in: schemas.OrderCreate,
 
 @app.get("/api/v1/broker/manual-orders",
          response_model=list[schemas.ManualOrderSchema], tags=["Broker"])
-def list_manual_orders(limit: int = 50, db: Session = Depends(get_db),
-                       current_user: models.User = Depends(get_current_user)):
-    """Which orders a human placed. The broker cannot answer this."""
-    return (db.query(models.ManualOrder)
+async def list_manual_orders(limit: int = 50, db: Session = Depends(get_db),
+                             current_user: models.User = Depends(get_current_user)):
+    """Which orders a human placed. The broker cannot answer this.
+
+    Which orders, yes; what became of them, no. Status and order time come
+    from the broker's order list, the one `lsodr` prints, and are written
+    back so the last answer survives the broker forgetting the order (an
+    arenaxd restart, a real broker's list rolling over at the day's end).
+    An order the broker does not list keeps that last answer and says so
+    with `status_live: false`. The broker being down is the same case for
+    every row: the table still lists what was placed.
+    """
+    rows = (db.query(models.ManualOrder)
             .filter(models.ManualOrder.owner_id == current_user.id)
             .order_by(models.ManualOrder.id.desc())
             .limit(max(1, min(limit, 500))).all())
+    try:
+        listed = {str(o.get("id")): o for o in await broker_client.orders()
+                  if isinstance(o, dict) and o.get("id")}
+    except BrokerError as exc:
+        log.debug("manual orders: broker order list unavailable: %s", exc)
+        listed = {}
+    changed = False
+    for row in rows:
+        order = listed.get(row.order_id)
+        row.status_live = order is not None
+        if order is None:
+            continue
+        status = order.get("status")
+        if status and status != row.status:
+            row.status, changed = str(status), True
+        when = order.get("order_datetime")
+        if when and when != "N/A" and when != row.market_time:
+            row.market_time, changed = str(when), True
+    if changed:
+        db.commit()
+    return rows
 
 
 @app.delete("/api/v1/broker/orders/{order_id}", tags=["Broker"])

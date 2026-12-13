@@ -1057,7 +1057,7 @@ async function cancelOne(orderId) {
                               { method: 'DELETE' });
         toast(`${orderId.slice(0, 8)}: ${res.status}`,
               res.status === 'CANCELLED' ? 'ok' : 'warn');
-        loadOrders();
+        loadOrders(); loadManualOrders();
     } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -1072,7 +1072,7 @@ async function cancelAll() {
     try {
         const res = await api('/api/v1/broker/orders/cancel-all', { method: 'POST' });
         toast(`${res.cancelled} cancelled of ${res.examined} examined`, 'ok');
-        loadOrders();
+        loadOrders(); loadManualOrders();
     } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -1082,15 +1082,22 @@ async function loadManualOrders() {
     try { rows = await api('/api/v1/broker/manual-orders?limit=50'); }
     catch (e) { emptyRow(tbody, 7, e.message); return; }
     if (!rows.length) { emptyRow(tbody, 7, 'Nothing placed by hand yet.'); return; }
+    /* The time is the broker's, the same market time the table above shows.
+     * created_at is FinHub's wall clock, kept as a tooltip; rows recorded
+     * before market_time existed have only that, and say so. */
     tbody.innerHTML = rows.map(o => `<tr class="hover:bg-slate-50">
-        <td class="px-4 md:px-6 py-3 text-xs tabular-nums text-slate-500">${shortTime(o.created_at)}</td>
+        <td class="px-4 md:px-6 py-3 text-xs tabular-nums text-slate-500"
+            title="Recorded by FinHub at ${esc(shortTime(o.created_at))} (FinHub's clock)">${o.market_time
+                ? esc(o.market_time)
+                : `${shortTime(o.created_at)} <span class="text-[9px] text-slate-400">FinHub clock</span>`}</td>
         <td class="px-4 md:px-6 py-3 font-mono text-xs">${esc(o.order_id.slice(0, 8))}</td>
         <td class="px-4 md:px-6 py-3 font-bold font-mono">${esc(o.symbol)}</td>
         <td class="px-4 md:px-6 py-3 font-bold ${o.action === 'BUY' ? 'text-rose-600' : 'text-emerald-600'}">${esc(o.action)}</td>
         <td class="px-4 md:px-6 py-3 text-right tabular-nums">${int(o.quantity)}</td>
         <td class="px-4 md:px-6 py-3 text-right tabular-nums">${num(o.price)}</td>
-        <td class="px-4 md:px-6 py-3"><span class="text-[10px] font-black uppercase px-2 py-1 rounded-md border ${orderBadge(o.status)}">${esc(o.status)}</span>
-            ${o.message ? `<p class="text-[10px] text-slate-400 mt-1">${esc(o.message)}</p>` : ''}</td>
+        <td class="px-4 md:px-6 py-3"><span class="text-[10px] font-black uppercase px-2 py-1 rounded-md border ${orderBadge(o.status)}"
+                ${o.status_live ? '' : 'title="Last known: the broker no longer lists this order"'}>${esc(o.status)}${o.status_live ? '' : ' ?'}</span>
+            ${o.message ? `<p class="text-[10px] text-slate-400 mt-1">At placement: ${esc(o.message)}</p>` : ''}</td>
     </tr>`).join('');
 }
 
@@ -1189,6 +1196,9 @@ async function quoteForOrder() {
     const panel = document.getElementById('quotePanel');
     if (!symbol) { panel.textContent = 'Enter a symbol first.'; return; }
     panel.textContent = 'Fetching…';
+    /* Same clock as the quote's timestamp; refreshed together so the two
+     * times on this page never disagree. */
+    loadMarketStatus();
     try {
         const body = await api(`/api/v1/broker/snapshot?symbols=${encodeURIComponent(symbol)}`);
         const s = (body.snapshots || [])[0];
@@ -1362,6 +1372,10 @@ function startPolling() {
         loadBrokerLamp();
         if (page === 'dashboard') { loadEquity(); loadRoundTrips(); }
         if (page === 'bots') { loadBots(); }
+        /* The clock is arenaxd's own, cheap on every backend. The order lists
+         * are not polled: on a real backend each read is a call to the
+         * broker, whose API is rate limited. */
+        if (page === 'trade') { loadMarketStatus(); }
         if (page === 'runs') {
             loadRuns();
             if (document.getElementById('logFollow').checked) loadRunLog();
