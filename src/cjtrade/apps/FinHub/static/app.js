@@ -84,8 +84,8 @@ function duration(seconds) {
  * Western platforms, and the shell's lspos already does it this way, so the UI
  * matching the shell matters more than matching other dashboards. */
 function pnlClass(v) {
-    if (v === null || v === undefined || Number(v) === 0) return 'text-slate-500';
-    return Number(v) > 0 ? 'text-rose-600' : 'text-emerald-600';
+    if (v === null || v === undefined || Number(v) === 0) return 'flat';
+    return Number(v) > 0 ? 'up' : 'down';
 }
 function signed(v, digits = 2) {
     if (v === null || v === undefined) return '—';
@@ -93,20 +93,15 @@ function signed(v, digits = 2) {
 }
 
 function toast(message, kind = 'info') {
-    const colours = {
-        info: 'bg-slate-900', ok: 'bg-emerald-600',
-        warn: 'bg-amber-600', error: 'bg-red-600',
-    };
     const el = document.createElement('div');
-    el.className = `${colours[kind]} text-white text-xs font-bold px-4 py-3 ` +
-                   `rounded-xl shadow-lg max-w-sm`;
+    el.className = `toast ${kind}`;
     el.textContent = message;
     document.getElementById('toast').appendChild(el);
     setTimeout(() => el.remove(), kind === 'error' ? 8000 : 4000);
 }
 
 function emptyRow(tbody, colspan, message) {
-    tbody.innerHTML = `<tr><td colspan="${colspan}" class="px-6 py-8 text-center text-slate-400 text-sm">${esc(message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${colspan}" class="tbl-empty">${esc(message)}</td></tr>`;
 }
 
 /* ── navigation ───────────────────────────────────────────────────────────── */
@@ -148,9 +143,7 @@ function toggleSidebar() {
     const bar = document.getElementById('sidebar');
     const overlay = document.getElementById('sidebarOverlay');
     const open = bar.classList.toggle('active');
-    bar.classList.toggle('-translate-x-full', !open);
     overlay.classList.toggle('hidden', !open);
-    overlay.classList.toggle('active', open);
 }
 function closeSidebar() {
     const bar = document.getElementById('sidebar');
@@ -166,10 +159,8 @@ async function refreshAll() {
 }
 
 function setLamp(id, state) {
-    const colours = { up: 'bg-emerald-500', down: 'bg-slate-300',
-                      warn: 'bg-amber-500' };
     const el = document.getElementById(id);
-    if (el) el.className = `w-2 h-2 rounded-full ${colours[state] || colours.down}`;
+    if (el) el.className = `lamp ${['up', 'warn', 'down'].includes(state) ? state : 'down'}`;
 }
 
 async function loadBrokerLamp() {
@@ -211,7 +202,7 @@ function renderNoRun() {
     document.getElementById('sidebarProgress').style.width = '0%';
     document.getElementById('sidebarStopBtn').classList.add('hidden');
     document.getElementById('dashBotCards').innerHTML =
-        '<p class="text-sm text-slate-400">Start a run to see its bots.</p>';
+        '<p class="muted">Start a run to see its bots.</p>';
 }
 
 function renderStatus(s, sup) {
@@ -231,13 +222,14 @@ function renderStatus(s, sup) {
     const sideBar = document.getElementById('sidebarProgress');
     if (prog.fraction !== null && prog.fraction !== undefined) {
         const width = `${Math.min(100, prog.fraction * 100).toFixed(1)}%`;
+        bar.classList.remove('live');
         bar.style.width = width;
         sideBar.style.width = width;
         document.getElementById('progressLabel').textContent =
             `${int(prog.bars_served)} / ${int(prog.bars_total)} bars  (${(prog.fraction * 100).toFixed(1)}%)`;
     } else {
         bar.style.width = '100%';
-        bar.classList.add('animate-pulse');
+        bar.classList.add('live');
         sideBar.style.width = '100%';
         document.getElementById('progressLabel').textContent =
             `${int(prog.bars_served)} bars served · live clock, no end`;
@@ -254,21 +246,21 @@ function renderStatus(s, sup) {
         `initial ${num(eq.initial)} · ${int(eq.samples)} samples`;
     const pnlEl = document.getElementById('kpiPnl');
     pnlEl.textContent = signed(eq.pnl);
-    pnlEl.className = `text-2xl md:text-3xl font-black tabular-nums ${pnlClass(eq.pnl)}`;
+    pnlEl.className = `stat-value ${pnlClass(eq.pnl)}`;
     document.getElementById('kpiPnlPct').textContent =
         eq.pnl_pct === null || eq.pnl_pct === undefined ? '—' : `${signed(eq.pnl_pct, 2)}%`;
 
     const halted = risk.halted;
     document.getElementById('kpiRisk').textContent = halted ? 'HALTED' : 'OK';
     document.getElementById('kpiRisk').className =
-        `text-2xl md:text-3xl font-black ${halted ? 'text-red-600' : 'text-purple-600'}`;
+        `stat-value ${halted ? 'bad-text' : ''}`;
     document.getElementById('kpiRiskNote').textContent =
         halted ? (risk.halt_reason || 'kill switch tripped')
                : `exposure ${num(Object.values(risk.exposure || {}).reduce((a, b) => a + b, 0), 0)}`;
 
     document.getElementById('sidebarRun').innerHTML =
         `<b>${esc((cfg.symbols || []).join(','))}</b> · ${esc(cfg.backend_mode)}<br>` +
-        `<span class="text-slate-400">${int(prog.bars_served)} bars</span>`;
+        `<span class="faint">${int(prog.bars_served)} bars</span>`;
     const stop = document.getElementById('sidebarStopBtn');
     stop.classList.toggle('hidden', !(sup && sup.busy));
 
@@ -304,8 +296,8 @@ function drawEquity(curve) {
         type: 'line',
         data: { labels, datasets: [{
             label: 'Equity', data: values, borderColor: '#0f172a',
-            backgroundColor: 'rgba(15,23,42,0.06)', borderWidth: 2,
-            pointRadius: 0, fill: true, tension: 0.15,
+            backgroundColor: 'rgba(15,23,42,0.05)', borderWidth: 1.5,
+            pointRadius: 0, fill: true, tension: 0,
         }]},
         options: {
             responsive: true, maintainAspectRatio: false,
@@ -315,8 +307,8 @@ function drawEquity(curve) {
                 tooltip: { callbacks: { title: fullStampTooltip(stamps) } },
             },
             scales: {
-                x: { ticks: { maxTicksLimit: 10, font: { size: 10 } }, grid: { display: false } },
-                y: { ticks: { font: { size: 10 } }, grid: { color: '#f1f5f9' } },
+                x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } },
+                y: { ticks: { callback: v => nf.format(v) }, grid: { color: '#e8eaed' }, border: { display: false } },
             },
             interaction: { mode: 'index', intersect: false },
         },
@@ -363,9 +355,9 @@ async function loadBots() {
     const bots = body.bots || [];
 
     if (!bots.length) {
-        target.innerHTML = '<p class="text-sm text-slate-400">'
+        target.innerHTML = '<p class="muted">'
             + 'No bots and no strategies. Write one on the '
-            + '<a href="#" onclick="showSection(\'editor\')" class="underline font-semibold">Strategies</a> page.</p>';
+            + '<a href="#" onclick="showSection(\'editor\')" class="link">Strategies</a> page.</p>';
         return;
     }
 
@@ -386,10 +378,10 @@ async function loadBots() {
  * that says whether it would even start. */
 function idleBotCard(b) {
     const dot = b.check_ok === 1
-        ? '<span class="text-emerald-500" title="checked, runnable">●</span>'
+        ? '<span class="status ok" title="checked, runnable"></span>'
         : b.check_ok === 0
-        ? `<span class="text-red-500" title="${esc(b.check_error || 'has errors')}">●</span>`
-        : '<span class="text-slate-300" title="not checked">●</span>';
+        ? `<span class="status bad" title="${esc(b.check_error || 'has errors')}"></span>`
+        : '<span class="status idle" title="not checked"></span>';
     /* Three reasons a strategy will not join the next run, and they need
      * different fixes: switch it on, check it, or point the run at its
      * symbol. "Idle" alone would not say which. */
@@ -400,25 +392,23 @@ function idleBotCard(b) {
         : 'Not checked yet, so it will be left out of a run';
     const control = off
         ? `<button onclick="enableBotStrategy(${b.strategy_id}, event)"
-             class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-1 rounded uppercase hover:bg-emerald-100">Enable</button>`
+             class="btn sm">Enable</button>`
         : `<button onclick="disableBotStrategy(${b.strategy_id}, ${JSON.stringify(b.name)}, event)"
-             class="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded uppercase hover:bg-slate-200">Disable</button>`;
+             class="btn sm">Disable</button>`;
     return `<div onclick="openStrategyFromBots(${b.strategy_id})"
-         class="bg-white p-5 rounded-2xl border border-dashed border-slate-300 shadow-sm hover:border-slate-400 cursor-pointer transition ${off ? 'opacity-60' : ''}">
-        <div class="flex justify-between items-start mb-3">
-            <div class="min-w-0">
-                <div class="flex items-center gap-2">${dot}
-                    <span class="font-black text-base truncate">${esc(b.name)}</span></div>
-                <p class="text-[10px] text-slate-400 font-bold uppercase ml-4">${esc(b.symbol)}</p>
+         class="bot draft ${off ? 'off' : ''}">
+        <div class="bot-head">
+            <div class="grow">
+                <div class="row g8">${dot}<span class="bot-name truncate">${esc(b.name)}</span></div>
+                <div class="bot-meta mono">${esc(b.symbol)}</div>
             </div>
-            <div class="flex flex-col items-end gap-1 shrink-0">
-                <span class="text-[10px] font-bold ${off ? 'text-amber-600' : 'text-slate-400'} uppercase">${off ? 'Off' : 'Idle'}</span>
+            <div class="bot-side">
+                <span class="small ${off ? 'warn-text' : 'muted'}">${off ? 'Off' : 'Idle'}</span>
                 ${control}
             </div>
         </div>
-        <p class="text-[11px] text-slate-500 leading-snug">${esc(verdict)}</p>
-        <p class="text-[10px] text-slate-400 mt-2 border-t border-slate-100 pt-2">
-            Not running. Edited ${esc(shortTime(b.updated_at))}.</p>
+        <p class="small">${esc(verdict)}</p>
+        <p class="bot-note">Not running. Edited ${esc(shortTime(b.updated_at))}.</p>
     </div>`;
 }
 
@@ -430,43 +420,42 @@ function liveBotCard(b) {
     const mon = s.monitors || {};
     const inflight = Object.entries(s.inflight || {});
     const tiles = HEADLINE_MONITORS.filter(k => k in mon).map(k =>
-        `<div><p class="text-[9px] font-bold text-slate-400 uppercase">${esc(k.replace(/_/g, ' '))}</p>
-              <p class="text-sm font-bold tabular-nums">${esc(mon[k])}</p></div>`).join('');
+        `<div><div class="tile-label">${esc(k.replace(/_/g, ' '))}</div>
+              <div class="tile-value">${esc(mon[k])}</div></div>`).join('');
     const stopped = s.stopped === true;
     const badge = stopped
-        ? '<span class="text-[10px] font-bold text-amber-600 uppercase">Stopped</span>'
+        ? '<span class="status warn small">Stopped</span>'
         : b.kind === 'engine'
-        ? '<span class="text-[10px] font-bold text-slate-400 uppercase">Built in</span>'
-        : '<span class="text-[10px] font-bold text-emerald-600 uppercase">Live</span>';
+        ? '<span class="status idle small">Built in</span>'
+        : '<span class="status live small">Live</span>';
     /* Only a bot that came from one of your strategies can be switched off
      * from here: the engine's built-in bots are not rows in this database, so
      * there is nothing to set a flag on. */
     const control = (b.strategy_id && !stopped)
         ? `<button onclick="disableBotStrategy(${b.strategy_id}, ${JSON.stringify(b.name)}, event)"
-             class="text-[10px] font-bold text-red-600 bg-red-50 border border-red-100 px-2 py-1 rounded uppercase hover:bg-red-100"
+             class="btn sm danger"
              title="Stops this bot now and cancels its resting orders. Does not sell what it holds.">Stop</button>`
         : '';
     const subtitle = b.kind === 'engine'
         ? `bar ${int(s.bar_index)}`
         : `${esc(b.bot_id)} · bar ${int(s.bar_index)}`;
-    return `<div onclick="openBotDetail('${esc(b.bot_id)}')"
-         class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-slate-400 cursor-pointer transition">
-        <div class="flex justify-between items-start mb-3">
-            <div class="min-w-0">
-                <span class="font-black text-base truncate">${esc(b.name)}</span>
-                <p class="text-[10px] text-slate-400 font-bold uppercase">${subtitle}</p>
+    return `<div onclick="openBotDetail('${esc(b.bot_id)}')" class="bot">
+        <div class="bot-head">
+            <div class="grow">
+                <div class="bot-name truncate">${esc(b.name)}</div>
+                <div class="bot-meta mono">${subtitle}</div>
             </div>
-            <div class="text-right shrink-0 flex flex-col items-end gap-1">
-                <p class="text-lg font-black tabular-nums">${num(s.balance, 0)}</p>
+            <div class="bot-side">
+                <div class="bot-cash">${num(s.balance, 0)}</div>
                 ${badge}
                 ${control}
             </div>
         </div>
-        <div class="grid grid-cols-3 gap-2 mb-3">${tiles}</div>
-        ${stopped ? `<p class="text-[10px] font-bold text-amber-600 mb-2 normal-case">Stopped: ${esc(s.stopped_reason || 'by request')}. Its position was left alone.</p>` : ''}
-        ${s.bars_dropped ? `<p class="text-[10px] font-bold text-amber-600 uppercase mb-2">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
-        ${inflight.length ? `<p class="text-[10px] text-slate-500 mb-2">In flight: ${inflight.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ')}</p>` : ''}
-        ${mon.last_decision ? `<p class="text-[11px] text-slate-500 border-t border-slate-100 pt-2 leading-snug">${esc(mon.last_decision)}</p>` : ''}
+        <div class="tiles">${tiles}</div>
+        ${stopped ? `<p class="bot-warn">Stopped: ${esc(s.stopped_reason || 'by request')}. Its position was left alone.</p>` : ''}
+        ${s.bars_dropped ? `<p class="bot-warn">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
+        ${inflight.length ? `<p class="bot-meta mt8">In flight: ${inflight.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ')}</p>` : ''}
+        ${mon.last_decision ? `<p class="bot-note">${esc(mon.last_decision)}</p>` : ''}
     </div>`;
 }
 
@@ -534,7 +523,7 @@ function setEnabledToggle(enabled) {
     box.disabled = false;
     box.checked = !!enabled;
     label.textContent = enabled ? 'Enabled' : 'Disabled';
-    label.className = enabled ? '' : 'text-amber-600';
+    label.className = enabled ? '' : 'warn-text';
 }
 
 async function toggleEditorEnabled() {
@@ -572,7 +561,7 @@ function renderBotCards(bots, containerId) {
     if (!container) return;
     const ids = Object.keys(bots);
     if (!ids.length) {
-        container.innerHTML = '<p class="text-sm text-slate-400">No bots reported.</p>';
+        container.innerHTML = '<p class="muted">No bots reported.</p>';
         return;
     }
     container.innerHTML = ids.map(id => {
@@ -580,35 +569,34 @@ function renderBotCards(bots, containerId) {
         if (!s) {
             /* Null, not absent: the engine spawned this bot and it has never
              * reported. Showing it as silent beats it vanishing from the grid. */
-            return `<div class="bg-white p-5 rounded-2xl border border-amber-200 shadow-sm">
-                <div class="flex justify-between items-start">
-                    <span class="font-black">${esc(id)}</span>
-                    <span class="text-[10px] font-bold text-amber-600 uppercase">Silent</span>
+            return `<div class="bot warn" style="cursor:default">
+                <div class="bot-head" style="margin-bottom:8px">
+                    <span class="bot-name">${esc(id)}</span>
+                    <span class="status warn small">Silent</span>
                 </div>
-                <p class="text-xs text-slate-400 mt-2">Spawned but has not reported a bar yet.</p>
+                <p class="small muted">Spawned but has not reported a bar yet.</p>
             </div>`;
         }
         const mon = s.monitors || {};
         const inflight = Object.entries(s.inflight || {});
         const tiles = HEADLINE_MONITORS.filter(k => k in mon).map(k =>
-            `<div><p class="text-[9px] font-bold text-slate-400 uppercase">${esc(k.replace(/_/g, ' '))}</p>
-                  <p class="text-sm font-bold tabular-nums">${esc(mon[k])}</p></div>`).join('');
-        return `<div onclick="openBotDetail('${esc(id)}')"
-             class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-slate-400 cursor-pointer transition">
-            <div class="flex justify-between items-start mb-3">
-                <div>
-                    <span class="font-black text-base">${esc(id)}</span>
-                    <p class="text-[10px] text-slate-400 font-bold uppercase">bar ${int(s.bar_index)}</p>
+            `<div><div class="tile-label">${esc(k.replace(/_/g, ' '))}</div>
+                  <div class="tile-value">${esc(mon[k])}</div></div>`).join('');
+        return `<div onclick="openBotDetail('${esc(id)}')" class="bot">
+            <div class="bot-head">
+                <div class="grow">
+                    <div class="bot-name">${esc(id)}</div>
+                    <div class="bot-meta mono">bar ${int(s.bar_index)}</div>
                 </div>
-                <div class="text-right">
-                    <p class="text-lg font-black tabular-nums">${num(s.balance, 0)}</p>
-                    <p class="text-[10px] text-slate-400">cash</p>
+                <div class="bot-side">
+                    <div class="bot-cash">${num(s.balance, 0)}</div>
+                    <div class="bot-meta">cash</div>
                 </div>
             </div>
-            <div class="grid grid-cols-3 gap-2 mb-3">${tiles}</div>
-            ${s.bars_dropped ? `<p class="text-[10px] font-bold text-amber-600 uppercase mb-2">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
-            ${inflight.length ? `<p class="text-[10px] text-slate-500 mb-2">In flight: ${inflight.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ')}</p>` : ''}
-            ${mon.last_decision ? `<p class="text-[11px] text-slate-500 border-t border-slate-100 pt-2 leading-snug">${esc(mon.last_decision)}</p>` : ''}
+            <div class="tiles">${tiles}</div>
+            ${s.bars_dropped ? `<p class="bot-warn">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
+            ${inflight.length ? `<p class="bot-meta mt8">In flight: ${inflight.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ')}</p>` : ''}
+            ${mon.last_decision ? `<p class="bot-note">${esc(mon.last_decision)}</p>` : ''}
         </div>`;
     }).join('');
 }
@@ -642,29 +630,27 @@ async function loadBotHistory(botId) {
      * field should see it here without touching this file. */
     document.getElementById('botDetailMonitors').innerHTML =
         Object.entries(mon).filter(([k]) => k !== 'last_decision').map(([k, v]) =>
-            `<div class="bg-slate-50 rounded-xl p-3 border border-slate-100">
-                <p class="text-[9px] font-bold text-slate-400 uppercase">${esc(k.replace(/_/g, ' '))}</p>
-                <p class="text-sm font-bold tabular-nums break-words">${esc(v)}</p>
-            </div>`).join('') ||
-        '<p class="text-sm text-slate-400">This strategy exposes no monitors.</p>';
+            `<div><div class="tile-label">${esc(k.replace(/_/g, ' '))}</div>
+                 <div class="tile-value">${esc(v)}</div></div>`).join('') ||
+        '<p class="muted">This strategy exposes no monitors.</p>';
 
     drawBotChart(rows);
 
     const tbody = document.getElementById('botHistoryTable');
     if (!rows.length) { emptyRow(tbody, 4, 'No reports kept.'); return; }
-    tbody.innerHTML = rows.slice().reverse().map(r => `<tr class="hover:bg-slate-50">
-        <td class="px-3 py-2 tabular-nums">${int(r.bar_index)}</td>
-        <td class="px-3 py-2 tabular-nums">${shortTime(r.market_time)}</td>
-        <td class="px-3 py-2 text-right tabular-nums">${num(r.balance, 0)}</td>
-        <td class="px-3 py-2 text-slate-500">${esc((r.monitors || {}).last_decision || '')}</td>
+    tbody.innerHTML = rows.slice().reverse().map(r => `<tr>
+        <td class="num">${int(r.bar_index)}</td>
+        <td class="num">${shortTime(r.market_time)}</td>
+        <td class="r num">${num(r.balance, 0)}</td>
+        <td class="muted">${esc((r.monitors || {}).last_decision || '')}</td>
     </tr>`).join('');
 }
 
 /* Colours for whatever a strategy decided to plot. Assigned by position so the
  * same series keeps its colour across polls, and two of them are never the
  * same shade of grey. Price is not in here: it has its own. */
-const PLOT_COLOURS = ['#2563eb', '#0f172a', '#7c3aed', '#059669', '#d97706',
-                      '#db2777', '#0891b2'];
+const PLOT_COLOURS = ['#0f172a', '#0f766e', '#b4472f', '#a16207', '#3b5b7a',
+                      '#5f7a2e', '#6b7280'];
 
 /* Axis labels for a run of market timestamps, at the coarsest granularity
  * that still tells them apart.
@@ -777,8 +763,8 @@ function drawBotChart(rows) {
     if (havePrice) {
         datasets.push({
             label: 'close', data: closes, yAxisID: 'y',
-            borderColor: '#94a3b8', backgroundColor: 'rgba(148,163,184,0.12)',
-            borderWidth: 2, pointRadius: 0, fill: true, tension: 0.1,
+            borderColor: '#9aa3ae', backgroundColor: 'rgba(154,163,174,0.10)',
+            borderWidth: 1.5, pointRadius: 0, fill: true, tension: 0,
             order: 10,          // drawn behind the indicator lines
         });
     }
@@ -799,7 +785,7 @@ function drawBotChart(rows) {
         datasets.push({
             label: key, data, yAxisID: offScale ? 'y2' : 'y',
             borderColor: PLOT_COLOURS[i % PLOT_COLOURS.length],
-            borderWidth: 1.5, pointRadius: 0, fill: false, tension: 0.1,
+            borderWidth: 1.5, pointRadius: 0, fill: false, tension: 0,
             borderDash: offScale ? [] : [4, 3],
             spanGaps: true,     // a warm-up gap is a gap, not a drop to zero
         });
@@ -809,18 +795,18 @@ function drawBotChart(rows) {
         /* Nothing to draw rather than a misleading line: before the first
          * report there is no price and no indicator. */
         datasets.push({ label: 'waiting for the first bar', data: [],
-                        borderColor: '#cbd5e1' });
+                        borderColor: '#c9ced6' });
     }
 
     const scales = {
-        x: { ticks: { maxTicksLimit: 12, font: { size: 9 } },
+        x: { ticks: { maxTicksLimit: 12 },
              grid: { display: false } },
-        y: { position: 'left', ticks: { font: { size: 9 } },
-             grid: { color: '#f1f5f9' } },
+        y: { position: 'left', grid: { color: '#e8eaed' },
+             border: { display: false } },
     };
     if (needsRightAxis) {
-        scales.y2 = { position: 'right', ticks: { font: { size: 9 } },
-                      grid: { display: false } };
+        scales.y2 = { position: 'right', grid: { display: false },
+                      border: { display: false } };
     }
 
     if (botChart) { botChart.destroy(); }
@@ -829,7 +815,7 @@ function drawBotChart(rows) {
         options: {
             responsive: true, maintainAspectRatio: false, animation: false,
             plugins: {
-                legend: { labels: { font: { size: 10 }, boxWidth: 12 } },
+                legend: { position: 'bottom', align: 'start' },
                 tooltip: { callbacks: {
                     title: fullStampTooltip(
                         stamps, i => `bar ${int(rows[i].bar_index)}`),
@@ -843,12 +829,8 @@ function drawBotChart(rows) {
 
 /* ── runs ─────────────────────────────────────────────────────────────────── */
 
-const RUN_BADGE = {
-    starting: 'bg-amber-50 text-amber-700 border-amber-200',
-    running:  'bg-emerald-50 text-emerald-700 border-emerald-200',
-    finished: 'bg-slate-100 text-slate-600 border-slate-200',
-    stopped:  'bg-slate-100 text-slate-500 border-slate-200',
-    failed:   'bg-red-50 text-red-700 border-red-200',
+const RUN_STATUS = {
+    starting: 'warn', running: 'live', finished: 'idle', stopped: 'idle', failed: 'bad',
 };
 
 async function loadRuns() {
@@ -857,17 +839,17 @@ async function loadRuns() {
     try { runs = await api('/api/v1/runs?limit=100'); }
     catch (e) { emptyRow(tbody, 9, e.message); return; }
     if (!runs.length) { emptyRow(tbody, 9, 'No runs yet. Press “New Run”.'); return; }
-    tbody.innerHTML = runs.map(r => `<tr class="hover:bg-slate-50 cursor-pointer" onclick="selectRun(${r.id})">
-        <td class="px-4 md:px-6 py-3 font-bold tabular-nums">${r.id}</td>
-        <td class="px-4 md:px-6 py-3"><span class="text-[10px] font-black uppercase px-2 py-1 rounded-md border ${RUN_BADGE[r.status] || RUN_BADGE.finished}">${esc(r.status)}</span></td>
-        <td class="px-4 md:px-6 py-3">${esc(r.mode)}</td>
-        <td class="px-4 md:px-6 py-3 font-mono text-xs">${esc(r.symbols)}</td>
-        <td class="hidden md:table-cell px-4 md:px-6 py-3 text-right tabular-nums">${int(r.days)}</td>
-        <td class="hidden md:table-cell px-4 md:px-6 py-3 text-right tabular-nums">${int(r.bars_served)}</td>
-        <td class="px-4 md:px-6 py-3 text-right tabular-nums font-bold ${pnlClass(r.pnl)}">${signed(r.pnl)}</td>
-        <td class="hidden lg:table-cell px-4 md:px-6 py-3 text-xs text-slate-500 tabular-nums">${shortTime(r.started_at)}</td>
-        <td class="px-4 md:px-6 py-3 text-right"><span class="text-[10px] font-black text-slate-500 uppercase">view →</span></td>
-    </tr>${r.error ? `<tr class="bg-red-50/40"><td colspan="9" class="px-4 md:px-6 py-2 text-[11px] font-mono text-red-700 whitespace-pre-wrap">${esc(r.error)}</td></tr>` : ''}`).join('');
+    tbody.innerHTML = runs.map(r => `<tr class="clickable" onclick="selectRun(${r.id})">
+        <td class="num strong">${r.id}</td>
+        <td><span class="status ${RUN_STATUS[r.status] || 'idle'}">${esc(r.status)}</span></td>
+        <td>${esc(r.mode)}</td>
+        <td class="mono">${esc(r.symbols)}</td>
+        <td class="hide-md r num">${int(r.days)}</td>
+        <td class="hide-md r num">${int(r.bars_served)}</td>
+        <td class="r num ${pnlClass(r.pnl)}">${signed(r.pnl)}</td>
+        <td class="hide-lg muted num">${shortTime(r.started_at)}</td>
+        <td class="r muted">Log</td>
+    </tr>${r.error ? `<tr class="row-error"><td colspan="9">${esc(r.error)}</td></tr>` : ''}`).join('');
 }
 
 function selectRun(runId) {
@@ -990,7 +972,7 @@ async function loadAccount() {
     document.getElementById('posCost').textContent = num(cost);
     const upnlEl = document.getElementById('posUpnl');
     upnlEl.textContent = signed(upnl);
-    upnlEl.className = `text-2xl font-black tabular-nums ${pnlClass(upnl)}`;
+    upnlEl.className = `stat-value ${pnlClass(upnl)}`;
 
     if (!positions.length) {
         emptyRow(tbody, 7, 'No positions. Buy something from Manual Trade, or start a run.');
@@ -999,26 +981,29 @@ async function loadAccount() {
     tbody.innerHTML = positions.map(p => {
         const base = (p.avg_cost || 0) * (p.quantity || 0);
         const ret = base ? (p.unrealized_pnl / base) * 100 : null;
-        return `<tr class="hover:bg-slate-50">
-            <td class="px-4 md:px-6 py-3 font-bold font-mono">${esc(p.symbol)}</td>
-            <td class="px-4 md:px-6 py-3 text-right tabular-nums">${int(p.quantity)}</td>
-            <td class="hidden md:table-cell px-4 md:px-6 py-3 text-right tabular-nums">${num(p.avg_cost)}</td>
-            <td class="px-4 md:px-6 py-3 text-right tabular-nums">${num(p.current_price)}</td>
-            <td class="px-4 md:px-6 py-3 text-right tabular-nums">${num(p.market_value)}</td>
-            <td class="px-4 md:px-6 py-3 text-right tabular-nums font-bold ${pnlClass(p.unrealized_pnl)}">${signed(p.unrealized_pnl)}</td>
-            <td class="hidden sm:table-cell px-4 md:px-6 py-3 text-right tabular-nums ${pnlClass(ret)}">${ret === null ? '—' : signed(ret) + '%'}</td>
+        return `<tr>
+            <td class="mono strong">${esc(p.symbol)}</td>
+            <td class="r num">${int(p.quantity)}</td>
+            <td class="r num hide-md">${num(p.avg_cost)}</td>
+            <td class="r num">${num(p.current_price)}</td>
+            <td class="r num">${num(p.market_value)}</td>
+            <td class="r num ${pnlClass(p.unrealized_pnl)}">${signed(p.unrealized_pnl)}</td>
+            <td class="r num hide-sm ${pnlClass(ret)}">${ret === null ? '—' : signed(ret) + '%'}</td>
         </tr>`;
     }).join('');
 }
 
-const ORDER_BADGE = {
-    FILLED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    CANCELLED: 'bg-slate-100 text-slate-500 border-slate-200',
-    REJECTED: 'bg-red-50 text-red-700 border-red-200',
-    PARTIAL: 'bg-blue-50 text-blue-700 border-blue-200',
+/* An order's state as a status dot: done is green, resting is amber, and the
+ * two ways of not happening (cancelled, refused) are told apart. */
+const ORDER_KIND = {
+    FILLED: 'ok', CANCELLED: 'idle', REJECTED: 'bad', PARTIAL: 'info',
 };
-function orderBadge(status) {
-    return ORDER_BADGE[status] || 'bg-amber-50 text-amber-700 border-amber-200';
+function orderKind(status) {
+    return ORDER_KIND[status] || 'warn';
+}
+/* The same state as a block, for the result of placing an order. */
+function orderNotice(status) {
+    return { ok: 'ok', bad: 'bad', warn: 'warn' }[orderKind(status)] || '';
 }
 const CANCELLABLE = new Set(['PLACED', 'COMMITTED_WAIT_MARKET_OPEN',
     'COMMITTED_WAIT_MATCHING', 'PARTIAL', 'PreSubmitted', 'Submitted',
@@ -1035,17 +1020,17 @@ async function loadOrders() {
     tbody.innerHTML = orders.map(o => {
         const id = o.id || o.ordno || '';
         const live = CANCELLABLE.has(String(o.status));
-        return `<tr class="hover:bg-slate-50">
-            <td class="px-4 md:px-6 py-3 font-mono text-xs">${esc(String(id).slice(0, 8))}</td>
-            <td class="px-4 md:px-6 py-3 text-xs tabular-nums text-slate-500">${esc(o.order_datetime)}</td>
-            <td class="px-4 md:px-6 py-3 font-bold font-mono">${esc(o.symbol)}</td>
-            <td class="px-4 md:px-6 py-3 font-bold ${o.action === 'BUY' ? 'text-rose-600' : 'text-emerald-600'}">${esc(o.action)}</td>
-            <td class="px-4 md:px-6 py-3 text-right tabular-nums">${int(o.quantity)}</td>
-            <td class="px-4 md:px-6 py-3 text-right tabular-nums">${num(o.price)}</td>
-            <td class="px-4 md:px-6 py-3"><span class="text-[10px] font-black uppercase px-2 py-1 rounded-md border ${orderBadge(o.status)}">${esc(o.status)}</span></td>
-            <td class="px-4 md:px-6 py-3 text-right">${live
-                ? `<button onclick="cancelOne('${esc(id)}')" class="text-[10px] font-black text-red-600 uppercase hover:underline">Cancel</button>`
-                : '<span class="text-[10px] text-slate-300 uppercase">—</span>'}</td>
+        return `<tr>
+            <td class="mono">${esc(String(id).slice(0, 8))}</td>
+            <td class="num muted">${esc(o.order_datetime)}</td>
+            <td class="mono strong">${esc(o.symbol)}</td>
+            <td class="${o.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(o.action)}</td>
+            <td class="r num">${int(o.quantity)}</td>
+            <td class="r num">${num(o.price)}</td>
+            <td><span class="status ${orderKind(o.status)}">${esc(o.status)}</span></td>
+            <td class="r">${live
+                ? `<button onclick="cancelOne('${esc(id)}')" class="btn sm danger">Cancel</button>`
+                : '<span class="faint">—</span>'}</td>
         </tr>`;
     }).join('');
 }
@@ -1085,19 +1070,19 @@ async function loadManualOrders() {
     /* The time is the broker's, the same market time the table above shows.
      * created_at is FinHub's wall clock, kept as a tooltip; rows recorded
      * before market_time existed have only that, and say so. */
-    tbody.innerHTML = rows.map(o => `<tr class="hover:bg-slate-50">
-        <td class="px-4 md:px-6 py-3 text-xs tabular-nums text-slate-500"
+    tbody.innerHTML = rows.map(o => `<tr>
+        <td class="num muted"
             title="Recorded by FinHub at ${esc(shortTime(o.created_at))} (FinHub's clock)">${o.market_time
                 ? esc(o.market_time)
-                : `${shortTime(o.created_at)} <span class="text-[9px] text-slate-400">FinHub clock</span>`}</td>
-        <td class="px-4 md:px-6 py-3 font-mono text-xs">${esc(o.order_id.slice(0, 8))}</td>
-        <td class="px-4 md:px-6 py-3 font-bold font-mono">${esc(o.symbol)}</td>
-        <td class="px-4 md:px-6 py-3 font-bold ${o.action === 'BUY' ? 'text-rose-600' : 'text-emerald-600'}">${esc(o.action)}</td>
-        <td class="px-4 md:px-6 py-3 text-right tabular-nums">${int(o.quantity)}</td>
-        <td class="px-4 md:px-6 py-3 text-right tabular-nums">${num(o.price)}</td>
-        <td class="px-4 md:px-6 py-3"><span class="text-[10px] font-black uppercase px-2 py-1 rounded-md border ${orderBadge(o.status)}"
+                : `${shortTime(o.created_at)} <span class="faint small">FinHub clock</span>`}</td>
+        <td class="mono">${esc(o.order_id.slice(0, 8))}</td>
+        <td class="mono strong">${esc(o.symbol)}</td>
+        <td class="${o.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(o.action)}</td>
+        <td class="r num">${int(o.quantity)}</td>
+        <td class="r num">${num(o.price)}</td>
+        <td><span class="status ${orderKind(o.status)}"
                 ${o.status_live ? '' : 'title="Last known: the broker no longer lists this order"'}>${esc(o.status)}${o.status_live ? '' : ' ?'}</span>
-            ${o.message ? `<p class="text-[10px] text-slate-400 mt-1">At placement: ${esc(o.message)}</p>` : ''}</td>
+            ${o.message ? `<p class="small faint">At placement: ${esc(o.message)}</p>` : ''}</td>
     </tr>`).join('');
 }
 
@@ -1111,15 +1096,15 @@ async function loadSnapshots() {
         const rows = body.snapshots || [];
         if (!rows.length) { emptyRow(tbody, 7, 'Nothing came back.'); return; }
         tbody.innerHTML = rows.map(s => s.error
-            ? `<tr><td class="px-3 py-2 font-mono font-bold">${esc(s.symbol)}</td><td colspan="6" class="px-3 py-2 text-red-600 text-xs">${esc(s.error)}</td></tr>`
-            : `<tr class="hover:bg-slate-50">
-                <td class="px-3 py-2 font-mono font-bold">${esc(s.symbol)}</td>
-                <td class="px-3 py-2 text-xs tabular-nums text-slate-500">${shortTime(s.timestamp)}</td>
-                <td class="px-3 py-2 text-right tabular-nums font-bold">${num(s.close)}</td>
-                <td class="px-3 py-2 text-right tabular-nums">${num(s.open)}</td>
-                <td class="px-3 py-2 text-right tabular-nums">${num(s.high)}</td>
-                <td class="px-3 py-2 text-right tabular-nums">${num(s.low)}</td>
-                <td class="px-3 py-2 text-right tabular-nums">${int(s.volume)}</td>
+            ? `<tr><td class="mono strong">${esc(s.symbol)}</td><td colspan="6" class="bad-text">${esc(s.error)}</td></tr>`
+            : `<tr>
+                <td class="mono strong">${esc(s.symbol)}</td>
+                <td class="num muted">${shortTime(s.timestamp)}</td>
+                <td class="r num strong">${num(s.close)}</td>
+                <td class="r num">${num(s.open)}</td>
+                <td class="r num">${num(s.high)}</td>
+                <td class="r num">${num(s.low)}</td>
+                <td class="r num">${int(s.volume)}</td>
             </tr>`).join('');
     } catch (e) { emptyRow(tbody, 7, e.message); }
 }
@@ -1146,15 +1131,15 @@ async function loadKbars() {
                 datasets: [{
                     label: `${symbol} close`, data: bars.map(b => b.close),
                     borderColor: '#0f172a', borderWidth: 1.5, pointRadius: 0,
-                    fill: false, tension: 0.1,
+                    fill: false, tension: 0,
                 }],
             },
             options: {
                 responsive: true, maintainAspectRatio: false, animation: false,
                 plugins: { legend: { display: false } },
                 scales: {
-                    x: { ticks: { maxTicksLimit: 10, font: { size: 9 } }, grid: { display: false } },
-                    y: { ticks: { font: { size: 9 } }, grid: { color: '#f1f5f9' } },
+                    x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } },
+                    y: { grid: { color: '#e8eaed' }, border: { display: false } },
                 },
             },
         });
@@ -1178,14 +1163,12 @@ async function loadClock() {
             ['Market open', body.market_open ? 'yes' : 'no'],
         ];
         panel.innerHTML = fields.map(([k, v]) =>
-            `<div class="bg-slate-50 rounded-xl p-3 border border-slate-100">
-                <p class="text-[9px] font-bold text-slate-400 uppercase">${esc(k)}</p>
-                <p class="text-sm font-bold tabular-nums">${esc(shortTime(v) === '—' ? v : shortTime(v))}</p>
-            </div>`).join('');
+            `<div><div class="tile-label">${esc(k)}</div>
+                 <div class="tile-value">${esc(shortTime(v) === '—' ? v : shortTime(v))}</div></div>`).join('');
         document.getElementById('clockDisplay').textContent =
             shortTime(c.mock_current_time);
     } catch (e) {
-        panel.innerHTML = `<p class="text-sm text-slate-400 col-span-4">${esc(e.message)}</p>`;
+        panel.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     }
 }
 
@@ -1204,12 +1187,12 @@ async function quoteForOrder() {
         const s = (body.snapshots || [])[0];
         if (!s || s.error) { panel.textContent = (s && s.error) || 'No price.'; return; }
         panel.innerHTML = `
-            <div class="flex items-baseline gap-2"><span class="text-3xl font-black tabular-nums">${num(s.close)}</span><span class="text-xs text-slate-400">${esc(s.symbol)}</span></div>
-            <p class="text-[11px] text-slate-400 mt-1">${shortTime(s.timestamp)} · day H ${num(s.high)} / L ${num(s.low)}</p>
-            <div class="flex gap-2 mt-3">
-                <button onclick="usePrice(${s.close})" class="text-[10px] font-black uppercase bg-slate-100 px-3 py-1.5 rounded-lg hover:bg-slate-200">Use ${num(s.close)}</button>
-                <button onclick="usePrice(${(s.close * 1.001).toFixed(2)})" class="text-[10px] font-black uppercase bg-slate-100 px-3 py-1.5 rounded-lg hover:bg-slate-200">+0.1%</button>
-                <button onclick="usePrice(${(s.close * 0.999).toFixed(2)})" class="text-[10px] font-black uppercase bg-slate-100 px-3 py-1.5 rounded-lg hover:bg-slate-200">−0.1%</button>
+            <div class="row base g8"><span class="stat-value" style="margin-top:0">${num(s.close)}</span><span class="muted mono">${esc(s.symbol)}</span></div>
+            <p class="small muted mt4">${shortTime(s.timestamp)} · day high ${num(s.high)}, low ${num(s.low)}</p>
+            <div class="row g8 mt12">
+                <button onclick="usePrice(${s.close})" class="btn sm">Use ${num(s.close)}</button>
+                <button onclick="usePrice(${(s.close * 1.001).toFixed(2)})" class="btn sm">+0.1%</button>
+                <button onclick="usePrice(${(s.close * 0.999).toFixed(2)})" class="btn sm">−0.1%</button>
             </div>`;
     } catch (e) { panel.textContent = e.message; }
 }
@@ -1223,10 +1206,10 @@ async function loadMarketStatus() {
     try {
         const body = await api('/api/v1/broker/clock');
         const open = body.market_open;
-        el.innerHTML = `<span class="font-bold ${open ? 'text-emerald-600' : 'text-slate-500'}">` +
+        el.innerHTML = `<span class="status ${open ? 'ok' : 'idle'}">` +
             `${open ? 'Open' : 'Closed'}</span> · market time ` +
-            `<b class="tabular-nums">${shortTime((body.clock || {}).mock_current_time)}</b>` +
-            `<p class="text-[11px] text-slate-400 mt-1">A closed market does not refuse the order: the ` +
+            `<b class="mono">${shortTime((body.clock || {}).mock_current_time)}</b>` +
+            `<p class="hint">A closed market does not refuse the order: the ` +
             `broker commits it and waits for the open.</p>`;
     } catch (e) { el.textContent = e.message; }
 }
@@ -1237,7 +1220,7 @@ async function submitOrder(event) {
     const out = document.getElementById('orderResult');
     const confirmed = document.getElementById('ordConfirm').checked;
     if (!confirmed) {
-        out.innerHTML = '<p class="text-amber-700 font-bold">Tick the acknowledgement first.</p>';
+        out.innerHTML = '<p class="warn-text strong">Tick the acknowledgement first.</p>';
         return;
     }
     const payload = {
@@ -1258,30 +1241,27 @@ async function submitOrder(event) {
         /* A rejection is a 200 with a REJECTED status, not an error: the broker
          * answered, it just said no, and the reason is the useful part. */
         const ok = res.status !== 'REJECTED';
-        out.innerHTML = `<div class="p-3 rounded-xl border ${orderBadge(res.status)}">
-            <p class="font-black uppercase text-[10px]">${esc(res.status)}</p>
-            <p class="mt-1">${esc(res.message || '')}</p>
-            <p class="text-[10px] text-slate-500 mt-1 font-mono">${esc(res.order_id)}</p>
+        out.innerHTML = `<div class="notice compact ${orderNotice(res.status)}">
+            <div class="notice-title">${esc(res.status)}</div>
+            <p>${esc(res.message || '')}</p>
+            <p class="small muted mono mt4">${esc(res.order_id)}</p>
         </div>`;
         toast(`${res.status}: ${res.message || payload.symbol}`, ok ? 'ok' : 'warn');
         document.getElementById('ordConfirm').checked = false;
         loadManualOrders();
     } catch (e) {
-        out.innerHTML = `<p class="text-red-600 font-bold">${esc(e.message)}</p>`;
+        out.innerHTML = `<p class="bad-text strong">${esc(e.message)}</p>`;
     } finally { button.disabled = false; }
 }
 
 /* ── environment ────────────────────────────────────────────────────────── */
 const ENV_LEVEL = {
-    danger:  'bg-red-50 border-red-200 text-red-800',
-    warning: 'bg-amber-50 border-amber-200 text-amber-800',
-    info:    'bg-slate-50 border-slate-200 text-slate-600',
-    ok:      'bg-emerald-50 border-emerald-200 text-emerald-800',
+    danger: 'bad', warning: 'warn', info: '', ok: 'ok',
 };
 function envRows(rows) {
     return rows.filter(([, v]) => v !== undefined && v !== null && v !== '')
-        .map(([k, v]) => `<div class="flex justify-between gap-3"><dt class="text-slate-400 font-semibold">${esc(k)}</dt>` +
-                         `<dd class="font-mono text-right break-all">${esc(String(v))}</dd></div>`).join('');
+        .map(([k, v]) => `<div><dt>${esc(k)}</dt>` +
+                         `<dd>${esc(String(v))}</dd></div>`).join('');
 }
 function versionOf(v) {
     if (!v || !v.version) return '';
@@ -1292,12 +1272,12 @@ async function loadEnvironment() {
     try { env = await api('/api/v1/environment'); }
     catch (e) {
         document.getElementById('envChecks').innerHTML =
-            `<p class="text-red-600 text-xs font-bold">${esc(e.message)}</p>`;
+            `<p class="bad-text strong">${esc(e.message)}</p>`;
         return;
     }
     document.getElementById('envChecks').innerHTML = env.checks.map(c =>
-        `<div class="p-3 rounded-xl border text-xs font-semibold ${ENV_LEVEL[c.level] || ENV_LEVEL.info}">` +
-        `<span class="uppercase text-[10px] font-black mr-2">${esc(c.level)}</span>${esc(c.text)}</div>`).join('');
+        `<div class="notice compact ${ENV_LEVEL[c.level] ?? ''}">` +
+        `<span class="notice-title" style="margin-right:8px">${esc(c.level)}</span>${esc(c.text)}</div>`).join('');
 
     const ax = env.arenax, info = ax.info || {}, srv = info.server || {}, be = info.backend || {};
     const acct = info.broker_account;
@@ -1333,10 +1313,10 @@ async function loadEnvironment() {
     const settings = info.settings || {};
     const names = Object.keys(settings).sort();
     document.getElementById('envSettings').innerHTML = names.length ? names.map(n =>
-        `<tr><td class="px-4 md:px-6 py-2 font-mono text-xs">${esc(n)}</td>` +
-        `<td class="px-4 md:px-6 py-2 font-mono text-xs">${esc(JSON.stringify(settings[n].value))}</td>` +
-        `<td class="px-4 md:px-6 py-2 text-xs text-slate-500">${esc(settings[n].from)}</td></tr>`).join('')
-        : '<tr><td colspan="3" class="px-4 md:px-6 py-3 text-xs text-slate-400">No settings to show.</td></tr>';
+        `<tr><td class="mono small">${esc(n)}</td>` +
+        `<td class="mono small">${esc(JSON.stringify(settings[n].value))}</td>` +
+        `<td class="small muted">${esc(settings[n].from)}</td></tr>`).join('')
+        : '<tr><td colspan="3" class="tbl-empty">No settings to show.</td></tr>';
 
     const children = (env.supervisor || {}).children || [];
     document.getElementById('envProcesses').textContent = children.length
@@ -1352,11 +1332,11 @@ async function loadAudit() {
     try { rows = await api('/api/v1/audit?limit=200'); }
     catch (e) { emptyRow(tbody, 4, e.message); return; }
     if (!rows.length) { emptyRow(tbody, 4, 'Nothing logged yet.'); return; }
-    tbody.innerHTML = rows.map(r => `<tr class="hover:bg-slate-50">
-        <td class="px-4 md:px-6 py-3 text-xs tabular-nums text-slate-500">${shortTime(r.timestamp)}</td>
-        <td class="px-4 md:px-6 py-3"><span class="text-[10px] font-black uppercase px-2 py-1 rounded-md border bg-slate-100 text-slate-600 border-slate-200">${esc(r.action)}</span></td>
-        <td class="px-4 md:px-6 py-3 font-mono text-xs">${esc(r.target)}</td>
-        <td class="hidden lg:table-cell px-4 md:px-6 py-3 text-xs text-slate-500">${esc(r.details)}</td>
+    tbody.innerHTML = rows.map(r => `<tr>
+        <td class="num muted">${shortTime(r.timestamp)}</td>
+        <td class="mono small">${esc(r.action)}</td>
+        <td class="mono small">${esc(r.target)}</td>
+        <td class="hide-lg small muted">${esc(r.details)}</td>
     </tr>`).join('');
 }
 
@@ -1445,11 +1425,11 @@ function onEditorChanged() {
 function setEditorStatus(message, kind) {
     const el = document.getElementById('editorStatus');
     el.textContent = message;
-    el.className = 'text-xs ' + (
-        kind === 'ok' ? 'text-emerald-600 font-semibold'
-        : kind === 'error' ? 'text-red-600 font-semibold'
-        : kind === 'busy' ? 'text-slate-500'
-        : 'text-slate-400');
+    el.className = 'small ' + (
+        kind === 'ok' ? 'ok-text strong'
+        : kind === 'error' ? 'bad-text strong'
+        : kind === 'busy' ? 'muted'
+        : 'faint');
 }
 
 function setEditorButtons(enabled) {
@@ -1463,30 +1443,30 @@ async function loadStrategies(selectId) {
     try {
         rows = await api('/api/v1/strategies');
     } catch (e) {
-        host.innerHTML = `<p class="px-4 py-6 text-xs text-red-600">${esc(e.message)}</p>`;
+        host.innerHTML = `<p class="tbl-empty bad-text">${esc(e.message)}</p>`;
         return;
     }
     if (!rows.length) {
-        host.innerHTML = '<p class="px-4 py-6 text-xs text-slate-400">'
-            + 'Nothing yet. Press <b>+ New Strategy</b>.</p>';
+        host.innerHTML = '<p class="tbl-empty">'
+            + 'Nothing yet. Press <b>New strategy</b>.</p>';
         return;
     }
     host.innerHTML = rows.map(s => {
         /* Three states, not two: never checked is not the same as checked and
          * broken, and a tick on unchecked text would be a lie. */
         const mark = s.last_check_ok === 1
-            ? '<span class="text-emerald-500" title="checked, runnable">●</span>'
+            ? '<span class="status ok" title="checked, runnable"></span>'
             : s.last_check_ok === 0
-            ? `<span class="text-red-500" title="${esc(s.last_check_error || 'has errors')}">●</span>`
-            : '<span class="text-slate-300" title="not checked">●</span>';
+            ? `<span class="status bad" title="${esc(s.last_check_error || 'has errors')}"></span>`
+            : '<span class="status idle" title="not checked"></span>';
         const active = editorStrategy && editorStrategy.id === s.id;
         const off = s.enabled === false;
         return `<button onclick="openStrategy(${s.id})"
-            class="w-full text-left px-4 py-3 hover:bg-slate-50 transition ${active ? 'bg-slate-50' : ''} ${off ? 'opacity-50' : ''}">
-            <div class="flex items-center gap-2">${mark}
-                <span class="font-bold text-sm truncate">${esc(s.name)}</span>
-                ${off ? '<span class="text-[9px] font-bold text-amber-600 uppercase shrink-0">off</span>' : ''}</div>
-            <div class="text-[11px] text-slate-400 mt-0.5 ml-4">${esc(s.symbol)}
+            class="list-item ${active ? 'active' : ''} ${off ? 'off' : ''}">
+            <div class="row g8">${mark}
+                <span class="strong truncate">${esc(s.name)}</span>
+                ${off ? '<span class="small warn-text fixed">off</span>' : ''}</div>
+            <div class="small muted" style="margin-left:14px"><span class="mono">${esc(s.symbol)}</span>
                 · ${esc(shortTime(s.updated_at))}</div>
         </button>`;
     }).join('');
@@ -1554,9 +1534,9 @@ function renderCheck(result) {
     const panel = document.getElementById('editorDiagnostics');
     panel.classList.toggle('hidden', diags.length === 0);
     panel.innerHTML = diags.map(d => `
-        <div class="text-xs flex gap-2 ${d.severity === 'warning' ? 'text-amber-700' : 'text-red-600'}">
+        <div class="small row top ${d.severity === 'warning' ? 'warn-text' : 'bad-text'}">
             <button onclick="gotoLine(${d.line})"
-                class="font-mono font-bold shrink-0 hover:underline">L${d.line}</button>
+                class="link mono fixed">L${d.line}</button>
             <span>${esc(d.message)}</span>
         </div>`).join('');
 
@@ -1567,11 +1547,11 @@ function renderCheck(result) {
         const lo = p.min === undefined || p.min === null ? '—' : p.min;
         const hi = p.max === undefined || p.max === null ? '—' : p.max;
         const bounds = (p.min !== undefined || p.max !== undefined)
-            ? ` <span class="text-slate-400">(${esc(lo)} … ${esc(hi)})</span>` : '';
-        return `<div class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-            <div class="font-semibold">${esc(p.label)}</div>
-            <div class="text-slate-500 tabular-nums">${esc(String(p.default))}
-                <span class="text-slate-300">${esc(p.kind)}</span>${bounds}</div>
+            ? ` <span class="faint">(${esc(lo)} … ${esc(hi)})</span>` : '';
+        return `<div class="param small">
+            <div class="param-name">${esc(p.label)}</div>
+            <div class="param-sub">${esc(String(p.default))}
+                <span class="faint">${esc(p.kind)}</span>${bounds}</div>
         </div>`;
     }).join('');
 
@@ -1730,20 +1710,26 @@ async function submitStrategy(event) {
 
 window.addEventListener('popstate', () => showSection(currentPage(), false));
 
-/* Swap each <i data-lucide> for its SVG. The Lucide script loads async, so
- * it may arrive before or after the page is parsed: this runs from both its
- * onload and DOMContentLoaded and draws once, when both are ready. If the
- * script never loads the labels still carry the meaning. */
-let iconsDrawn = false;
-function drawIcons() {
-    if (iconsDrawn || !window.lucide || document.readyState === 'loading') return;
-    iconsDrawn = true;
-    lucide.createIcons({ attrs: { 'stroke-width': 1.75 } });
+/* Charts share one look: hairline grid, small muted ticks, a dark square
+ * tooltip. Set once here so no chart has to repeat it, and skipped if the
+ * Chart.js script did not load (the numbers on the page still work). */
+function styleCharts() {
+    if (!window.Chart) return;
+    const d = Chart.defaults;
+    d.font.family = "'IBM Plex Sans', system-ui, sans-serif";
+    d.font.size = 11;
+    d.color = '#636c78';
+    d.borderColor = '#e1e4e8';
+    d.plugins.tooltip.backgroundColor = '#0f172a';
+    d.plugins.tooltip.cornerRadius = 3;
+    d.plugins.tooltip.padding = 8;
+    d.plugins.tooltip.boxPadding = 4;
+    d.plugins.legend.labels.usePointStyle = false;
+    d.plugins.legend.labels.boxWidth = 16;
+    d.plugins.legend.labels.boxHeight = 2;
 }
-window.drawIcons = drawIcons;
-
 document.addEventListener('DOMContentLoaded', async () => {
-    drawIcons();
+    styleCharts();
     if (!token()) { window.location.href = '/login'; return; }
 
     try {

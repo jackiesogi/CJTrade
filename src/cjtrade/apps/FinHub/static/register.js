@@ -29,19 +29,19 @@ document.getElementById('register-form').onsubmit = async (e) => {
 
         if (resp.ok) {
             // Visual feedback for successful identity creation
-            submitBtn.innerText = 'ACCOUNT CREATED!';
-            submitBtn.classList.replace('bg-slate-900', 'bg-emerald-500');
+            submitBtn.innerText = 'Account created';
+            submitBtn.disabled = true;
 
             setTimeout(() => {
                 window.location.href = '/login';
             }, 1000);
         } else {
             // Display API-specific error details (e.g., User already exists)
-            errorDiv.innerText = data.detail || "Registration rejected by server.";
+            errorDiv.innerText = data.detail || "The server refused the registration.";
             errorDiv.classList.remove('hidden');
         }
     } catch (err) {
-        errorDiv.innerText = "Connection lost. Please check your network.";
+        errorDiv.innerText = "Cannot reach FinHub. Check that it is running.";
         errorDiv.classList.remove('hidden');
         console.error("Critical Registration Error:", err);
     }

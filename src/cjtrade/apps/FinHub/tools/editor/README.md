@@ -21,7 +21,7 @@ bundle and a blank editor in the browser.
 
 ## Why vendored rather than loaded from a CDN
 
-Tailwind and Chart.js do come from CDNs in `templates/index.html`, so this is
+Chart.js and the fonts do come from CDNs in `templates/index.html`, so this is
 inconsistent on purpose. The editor is where somebody writes the code that
 places orders: a page that cannot load its editor offline, or that silently
 takes a new CodeMirror release mid-session, is a worse trade here than 460 KB

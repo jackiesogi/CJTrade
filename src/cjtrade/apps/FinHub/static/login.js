@@ -29,11 +29,11 @@ document.getElementById('login-form').onsubmit = async (e) => {
             window.location.href = '/';
         } else {
             // Display authentication failure (e.g., Invalid credentials)
-            errorDiv.innerText = data.detail || "Authentication failed. Please check your credentials.";
+            errorDiv.innerText = data.detail || "Sign-in failed. Check your username and password.";
             errorDiv.classList.remove('hidden');
         }
     } catch (err) {
-        errorDiv.innerText = "System unreachable. Check your connection.";
+        errorDiv.innerText = "Cannot reach FinHub. Check that it is running.";
         errorDiv.classList.remove('hidden');
         console.error("Critical Login Error:", err);
     }

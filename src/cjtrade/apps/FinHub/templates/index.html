@@ -5,492 +5,496 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FinHub | CJTrade Console</title>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
-    <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <!-- Icons: Lucide, pinned with an integrity hash so a changed file on the
-         CDN is refused rather than run. Without it the labels still show.
-         async, not defer: a stalled deferred script would still hold back
-         DOMContentLoaded, which is where app.js starts the page. drawIcons()
-         runs from here or from app.js, whichever comes last. -->
-    <script async src="https://cdn.jsdelivr.net/npm/lucide@1.89.0/dist/umd/lucide.min.js"
-            integrity="sha384-l3w3Rss/MaguVRiDBTW1Ez3kZSvUiG2kW4W4IUvQh0nvEFxQbeODaNYE9rsvpft2"
-            crossorigin="anonymous" onload="window.drawIcons && drawIcons()"></script>
 </head>
-<body class="bg-[#f8fafc] text-slate-900 min-h-screen">
-
+<body>
 <!-- ══ Top bar ══ -->
-<nav class="bg-white/80 backdrop-blur-md border-b border-slate-100 sticky top-0 z-40 px-4 md:px-6 py-3 md:py-4 flex justify-between items-center">
-    <div class="flex items-center space-x-2 md:space-x-4">
-        <button onclick="toggleSidebar()" class="p-2 hover:bg-slate-100 rounded-lg transition lg:hidden">
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
-        </button>
-        <div class="flex items-center space-x-3">
-            <div class="w-8 h-8 bg-slate-900 rounded-lg flex items-center justify-center shadow-lg text-white font-bold text-sm">FH</div>
-            <div class="flex flex-col">
-                <span class="text-lg font-extrabold tracking-tight">FinHub</span>
-                <span class="text-[10px] text-slate-400 font-medium">CJTrade Console</span>
+<header class="topbar">
+    <div class="row">
+        <button onclick="toggleSidebar()" class="btn menu" aria-label="Menu">Menu</button>
+        <div class="brand">
+            <div class="brand-mark">FH</div>
+            <div class="brand-text">
+                <span class="brand-name">FinHub</span>
+                <span class="brand-sub">CJTrade Console</span>
             </div>
         </div>
     </div>
-    <div class="flex items-center space-x-2 md:space-x-3">
+    <div class="topbar-right">
         <!-- Live service lamps. Two separate processes, so two separate lamps:
              the broker can be up with no run in flight, which is normal. -->
-        <div class="hidden sm:flex items-center gap-3 text-[10px] font-bold uppercase">
-            <span class="flex items-center gap-1.5"><span id="lampEngine" class="w-2 h-2 rounded-full bg-slate-300"></span><span class="text-slate-400">Engine</span></span>
-            <span class="flex items-center gap-1.5"><span id="lampBroker" class="w-2 h-2 rounded-full bg-slate-300"></span><span class="text-slate-400">Broker</span></span>
+        <div class="lamps hide-sm">
+            <span class="lamp-item"><span id="lampEngine" class="lamp"></span>Engine</span>
+            <span class="lamp-item"><span id="lampBroker" class="lamp"></span>Broker</span>
         </div>
-        <span id="clockDisplay" class="hidden md:block text-xs font-semibold text-slate-500 tabular-nums">--</span>
-        <button onclick="openRunModal()" class="px-3 md:px-4 py-2 text-xs font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition inline-flex items-center gap-1.5"><i data-lucide="play" class="btn-icon"></i>New Run</button>
+        <span id="clockDisplay" class="clock hide-md">--</span>
+        <button onclick="openRunModal()" class="btn primary">New run</button>
     </div>
-</nav>
+</header>
 
-<div class="flex h-[calc(100vh-64px)] md:h-[calc(100vh-68px)]">
-
+<div class="shell">
     <!-- ══ Sidebar ══ -->
-    <aside id="sidebar" class="fixed lg:relative w-72 max-w-[90vw] h-full bg-white border-r border-slate-200 p-4 md:p-6 flex flex-col transform transition-transform duration-300 ease-in-out -translate-x-full lg:translate-x-0 z-30 overflow-y-auto shadow-lg lg:shadow-none">
-        <div class="flex items-center justify-between mb-8">
-            <h2 class="text-sm font-bold text-slate-400 uppercase tracking-widest">Console</h2>
-            <button onclick="toggleSidebar()" class="p-2 hover:bg-slate-100 rounded-lg transition lg:hidden">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-            </button>
-        </div>
-
-        <nav class="space-y-1.5 flex-grow">
-            <a href="#" onclick="showSection('dashboard')" id="nav-dashboard" class="nav-link"><i data-lucide="layout-dashboard" class="nav-icon"></i><span>Dashboard</span></a>
-            <a href="#" onclick="showSection('runs')"      id="nav-runs"      class="nav-link"><i data-lucide="history" class="nav-icon"></i><span>Runs</span></a>
-            <a href="#" onclick="showSection('bots')"      id="nav-bots"      class="nav-link"><i data-lucide="bot" class="nav-icon"></i><span>Bots</span></a>
-            <a href="#" onclick="showSection('positions')" id="nav-positions" class="nav-link"><i data-lucide="briefcase-business" class="nav-icon"></i><span>Positions</span></a>
-            <a href="#" onclick="showSection('orders')"    id="nav-orders"    class="nav-link"><i data-lucide="clipboard-list" class="nav-icon"></i><span>Orders</span></a>
-            <a href="#" onclick="showSection('market')"    id="nav-market"    class="nav-link"><i data-lucide="chart-candlestick" class="nav-icon"></i><span>Market</span></a>
-            <a href="#" onclick="showSection('trade')"     id="nav-trade"     class="nav-link"><i data-lucide="arrow-left-right" class="nav-icon"></i><span>Manual Trade</span></a>
-            <a href="#" onclick="showSection('editor')"    id="nav-editor"    class="nav-link"><i data-lucide="file-code-2" class="nav-icon"></i><span>Strategies</span></a>
-            <a href="#" onclick="showSection('audit')"     id="nav-audit"     class="nav-link"><i data-lucide="shield-check" class="nav-icon"></i><span>Audit</span></a>
-            <a href="#" onclick="showSection('environment')" id="nav-environment" class="nav-link"><i data-lucide="server" class="nav-icon"></i><span>Environment</span></a>
+    <aside id="sidebar" class="sidebar">
+        <nav>
+            <div class="nav-group">
+                <div class="nav-group-title">Monitor</div>
+                <a href="#" onclick="showSection('dashboard')" id="nav-dashboard" class="nav-link">Dashboard</a>
+                <a href="#" onclick="showSection('runs')"      id="nav-runs"      class="nav-link">Runs</a>
+                <a href="#" onclick="showSection('bots')"      id="nav-bots"      class="nav-link">Bots</a>
+            </div>
+            <div class="nav-group">
+                <div class="nav-group-title">Account</div>
+                <a href="#" onclick="showSection('positions')" id="nav-positions" class="nav-link">Positions</a>
+                <a href="#" onclick="showSection('orders')"    id="nav-orders"    class="nav-link">Orders</a>
+                <a href="#" onclick="showSection('market')"    id="nav-market"    class="nav-link">Market</a>
+            </div>
+            <div class="nav-group">
+                <div class="nav-group-title">Act</div>
+                <a href="#" onclick="showSection('trade')"     id="nav-trade"     class="nav-link">Manual trade</a>
+                <a href="#" onclick="showSection('editor')"    id="nav-editor"    class="nav-link">Strategies</a>
+            </div>
+            <div class="nav-group">
+                <div class="nav-group-title">System</div>
+                <a href="#" onclick="showSection('audit')"       id="nav-audit"       class="nav-link">Audit</a>
+                <a href="#" onclick="showSection('environment')" id="nav-environment" class="nav-link">Environment</a>
+            </div>
         </nav>
 
-        <!-- Run-in-flight strip. Always visible, because everything else on
-             the page means something different depending on it. -->
-        <div class="mt-6 mb-6 bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-3">
-            <h4 class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Run in flight</h4>
-            <div id="sidebarRun" class="text-xs text-slate-500">None</div>
-            <div class="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
-                <div id="sidebarProgress" class="bg-slate-900 h-1.5 rounded-full transition-all" style="width:0%"></div>
+        <div class="sidebar-foot">
+            <!-- Run-in-flight strip. Always visible, because everything else on
+                 the page means something different depending on it. -->
+            <div class="sidebar-block">
+                <div class="sidebar-label">Run in flight</div>
+                <div id="sidebarRun" class="small muted">None</div>
+                <div class="progress mt8"><div id="sidebarProgress" style="width:0%"></div></div>
+                <button id="sidebarStopBtn" onclick="stopCurrentRun()" class="hidden btn danger sm block mt8">Stop run</button>
             </div>
-            <button id="sidebarStopBtn" onclick="stopCurrentRun()" class="hidden w-full text-xs font-bold text-red-600 bg-red-50 border border-red-100 py-2 rounded-lg hover:bg-red-100 transition inline-flex items-center justify-center gap-1.5"><i data-lucide="square" class="btn-icon"></i>Stop run</button>
-        </div>
-
-        <div class="bg-slate-900 p-4 md:p-5 rounded-2xl text-white">
-            <div class="font-bold text-sm" id="currentUserDisplay">Loading…</div>
-            <button onclick="logout()" class="text-xs text-red-400 font-bold mt-2 hover:underline uppercase transition">Terminate Session</button>
+            <div class="sidebar-block">
+                <div class="sidebar-label">Signed in as</div>
+                <div class="sidebar-user" id="currentUserDisplay">Loading…</div>
+                <button onclick="logout()" class="link small muted mt4">Sign out</button>
+            </div>
         </div>
     </aside>
-    <div id="sidebarOverlay" onclick="toggleSidebar()" class="hidden lg:hidden fixed inset-0 bg-slate-900 opacity-0 transition-opacity z-20"></div>
+    <div id="sidebarOverlay" onclick="toggleSidebar()" class="hidden scrim"></div>
 
     <!-- ══ Main ══ -->
-    <main class="flex-1 overflow-y-auto w-full">
+    <main class="main">
 
         <!-- ─── Dashboard ─── -->
-        <div id="section-dashboard" class="page px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div id="section-dashboard" class="page">
+            <header class="page-head">
                 <div>
-                    <h2 class="text-lg md:text-2xl font-bold text-slate-900">Run Dashboard</h2>
-                    <p class="text-xs text-slate-500 mt-1" id="dashSubtitle">No run in flight</p>
+                    <h1 class="page-title">Dashboard</h1>
+                    <p class="page-note mono small" id="dashSubtitle">No run in flight</p>
                 </div>
-                <div class="flex gap-2 w-full sm:w-auto">
-                    <label class="flex items-center gap-2 text-xs font-bold text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3">
-                        <input type="checkbox" id="autoRefresh" checked class="accent-slate-900"> Auto
-                    </label>
-                    <button onclick="refreshAll()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
+                <div class="page-actions">
+                    <label class="check inline small"><input type="checkbox" id="autoRefresh" checked> Auto refresh</label>
+                    <button onclick="refreshAll()" class="btn">Refresh</button>
                 </div>
-            </section>
+            </header>
 
             <!-- Progress -->
-            <section class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                <div class="flex justify-between items-baseline">
-                    <p class="text-[10px] font-bold text-slate-400 uppercase">Progress</p>
-                    <p class="text-xs font-semibold text-slate-500 tabular-nums" id="progressLabel">—</p>
+            <section class="panel panel-body">
+                <div class="row between base">
+                    <span class="muted">Progress</span>
+                    <span class="small mono muted" id="progressLabel">—</span>
                 </div>
-                <div class="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                    <div id="progressBar" class="bg-slate-900 h-3 rounded-full transition-all" style="width:0%"></div>
-                </div>
-                <div class="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500">
-                    <span>Market time <b class="text-slate-800 tabular-nums" id="progMarketTime">—</b></span>
-                    <span>Clock <b class="text-slate-800" id="progClock">—</b></span>
-                    <span>Session <b class="text-slate-800 font-mono" id="progSession">—</b></span>
-                    <span>Uptime <b class="text-slate-800 tabular-nums" id="progUptime">—</b></span>
+                <div class="progress"><div id="progressBar" style="width:0%"></div></div>
+                <div class="meta">
+                    <span>Market time <b id="progMarketTime">—</b></span>
+                    <span>Clock <b id="progClock">—</b></span>
+                    <span>Session <b id="progSession">—</b></span>
+                    <span>Uptime <b id="progUptime">—</b></span>
                 </div>
             </section>
 
             <!-- KPIs -->
-            <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Equity</p>
-                    <div class="text-2xl md:text-3xl font-black tabular-nums" id="kpiEquity">—</div>
-                    <p class="text-[10px] text-slate-400 mt-2" id="kpiEquityNote">cash + positions</p>
+            <section class="panel stats">
+                <div class="stat">
+                    <div class="stat-label">Equity</div>
+                    <div class="stat-value" id="kpiEquity">—</div>
+                    <div class="stat-note" id="kpiEquityNote">cash + positions</div>
                 </div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 border-l-4 border-l-slate-300" id="kpiPnlCard">
-                    <p class="text-[10px] font-bold text-slate-400 uppercase mb-2">P&amp;L</p>
-                    <div class="text-2xl md:text-3xl font-black tabular-nums" id="kpiPnl">—</div>
-                    <p class="text-[10px] text-slate-400 mt-2" id="kpiPnlPct">—</p>
+                <div class="stat">
+                    <div class="stat-label">P&amp;L</div>
+                    <div class="stat-value" id="kpiPnl">—</div>
+                    <div class="stat-note" id="kpiPnlPct">—</div>
                 </div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 border-l-4 border-l-blue-500">
-                    <p class="text-[10px] font-bold text-blue-500 uppercase mb-2">Round trips</p>
-                    <div class="text-2xl md:text-3xl font-black text-blue-600 tabular-nums" id="kpiTrips">—</div>
-                    <p class="text-[10px] text-slate-400 mt-2" id="kpiWinRate">—</p>
+                <div class="stat">
+                    <div class="stat-label">Round trips</div>
+                    <div class="stat-value" id="kpiTrips">—</div>
+                    <div class="stat-note" id="kpiWinRate">—</div>
                 </div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 border-l-4 border-l-purple-500" id="kpiRiskCard">
-                    <p class="text-[10px] font-bold text-purple-500 uppercase mb-2">Risk gate</p>
-                    <div class="text-2xl md:text-3xl font-black text-purple-600" id="kpiRisk">—</div>
-                    <p class="text-[10px] text-slate-400 mt-2" id="kpiRiskNote">—</p>
+                <div class="stat">
+                    <div class="stat-label">Risk gate</div>
+                    <div class="stat-value" id="kpiRisk">—</div>
+                    <div class="stat-note" id="kpiRiskNote">—</div>
                 </div>
             </section>
 
             <!-- Equity curve -->
-            <section class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm h-80 md:h-96 flex flex-col">
-                <h3 class="text-xs font-bold text-slate-400 mb-4 uppercase">Equity curve</h3>
-                <div class="flex-grow relative"><canvas id="equityChart"></canvas></div>
+            <section class="panel">
+                <div class="panel-head"><h2 class="panel-title">Equity curve</h2></div>
+                <div class="panel-body"><div class="chart"><canvas id="equityChart"></canvas></div></div>
             </section>
 
-            <!-- Bot cards -->
+            <!-- Bots -->
             <section>
-                <h3 class="text-xs font-bold text-slate-400 mb-3 uppercase">Bots</h3>
-                <div id="dashBotCards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+                <h2 class="section-title">Bots</h2>
+                <div id="dashBotCards" class="bot-grid"></div>
             </section>
         </div>
 
         <!-- ─── Runs ─── -->
-        <div id="section-runs" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div id="section-runs" class="page hidden">
+            <header class="page-head">
                 <div>
-                    <h2 class="text-lg md:text-2xl font-bold">Runs</h2>
-                    <p class="text-xs text-slate-500 mt-1">FinHub starts the broker and the engine, and stops them when it stops</p>
+                    <h1 class="page-title">Runs</h1>
+                    <p class="page-note">FinHub starts the broker and the engine, and stops them when it stops.</p>
                 </div>
-                <button onclick="openRunModal()" class="px-4 md:px-6 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition w-full sm:w-auto inline-flex items-center justify-center gap-2"><i data-lucide="play" class="btn-icon"></i>New Run</button>
-            </section>
+                <div class="page-actions"><button onclick="openRunModal()" class="btn primary">New run</button></div>
+            </header>
 
-            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase border-b">
+            <section class="panel scroll-x">
+                <table class="tbl">
+                    <thead>
                         <tr>
-                            <th class="px-4 md:px-6 py-3">#</th>
-                            <th class="px-4 md:px-6 py-3">Status</th>
-                            <th class="px-4 md:px-6 py-3">Mode</th>
-                            <th class="px-4 md:px-6 py-3">Symbols</th>
-                            <th class="hidden md:table-cell px-4 md:px-6 py-3 text-right">Days</th>
-                            <th class="hidden md:table-cell px-4 md:px-6 py-3 text-right">Bars</th>
-                            <th class="px-4 md:px-6 py-3 text-right">P&amp;L</th>
-                            <th class="hidden lg:table-cell px-4 md:px-6 py-3">Started</th>
-                            <th class="px-4 md:px-6 py-3 text-right">Log</th>
+                            <th>#</th>
+                            <th>Status</th>
+                            <th>Mode</th>
+                            <th>Symbols</th>
+                            <th class="r hide-md">Days</th>
+                            <th class="r hide-md">Bars</th>
+                            <th class="r">P&amp;L</th>
+                            <th class="hide-lg">Started</th>
+                            <th class="r"></th>
                         </tr>
                     </thead>
-                    <tbody id="runsTable" class="divide-y divide-slate-100"></tbody>
+                    <tbody id="runsTable"></tbody>
                 </table>
             </section>
 
-            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                <div class="flex justify-between items-center px-4 md:px-6 py-3 bg-slate-50 border-b">
-                    <h3 class="text-[10px] font-bold text-slate-400 uppercase" id="logTitle">Run log</h3>
-                    <div class="flex gap-2">
-                        <label class="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase"><input type="checkbox" id="logFollow" class="accent-slate-900"> Follow</label>
-                        <button onclick="loadRunLog()" class="text-[10px] font-black text-slate-600 uppercase hover:underline">Reload</button>
+            <section class="panel">
+                <div class="panel-head">
+                    <h2 class="panel-title" id="logTitle">Run log</h2>
+                    <div class="row g12">
+                        <label class="check inline small"><input type="checkbox" id="logFollow"> Follow</label>
+                        <button onclick="loadRunLog()" class="btn sm">Reload</button>
                     </div>
                 </div>
-                <pre id="runLog" class="p-4 text-[11px] leading-relaxed font-mono text-slate-700 overflow-x-auto max-h-96 overflow-y-auto whitespace-pre">Pick a run above.</pre>
+                <pre id="runLog" class="log">Pick a run above.</pre>
             </section>
         </div>
 
         <!-- ─── Bots ─── -->
-        <div id="section-bots" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200">
-                <h2 class="text-lg md:text-2xl font-bold">Bots</h2>
-                <!-- Every bot you have, not only the running ones: a strategy
-                     that has just been written was invisible here until a run
-                     happened to be in flight. -->
-                <p class="text-xs text-slate-500 mt-1">Every strategy you have saved, plus whatever the engine is running. A live bot reports once per bar; click its card for the history.</p>
-                <p class="text-xs text-slate-400 mt-1" id="botsEngineNote">—</p>
-            </section>
-            <div id="botCards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
-            <section id="botDetail" class="hidden bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-                <div class="flex justify-between items-start">
-                    <div>
-                        <h3 class="text-lg font-black" id="botDetailName">—</h3>
-                        <p class="text-xs text-slate-500" id="botDetailWhy">—</p>
-                    </div>
-                    <button onclick="closeBotDetail()" class="text-slate-400 text-xs font-bold uppercase hover:text-slate-600">Close</button>
+        <div id="section-bots" class="page hidden">
+            <header class="page-head">
+                <div>
+                    <h1 class="page-title">Bots</h1>
+                    <!-- Every bot you have, not only the running ones: a strategy
+                         that has just been written was invisible here until a run
+                         happened to be in flight. -->
+                    <p class="page-note">Every strategy you have saved, plus whatever the engine is running. A live bot reports once per bar; select one for its history.</p>
+                    <p class="page-note faint small" id="botsEngineNote">—</p>
                 </div>
-                <div id="botDetailMonitors" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3"></div>
-                <div class="h-64"><canvas id="botChart"></canvas></div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left text-xs">
-                        <thead class="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase border-b">
-                            <tr><th class="px-3 py-2">Bar</th><th class="px-3 py-2">Market time</th><th class="px-3 py-2 text-right">Balance</th><th class="px-3 py-2">Why</th></tr>
-                        </thead>
-                        <tbody id="botHistoryTable" class="divide-y divide-slate-100"></tbody>
+            </header>
+            <div id="botCards" class="bot-grid"></div>
+            <section id="botDetail" class="hidden panel">
+                <div class="panel-head">
+                    <div>
+                        <h2 class="panel-title" id="botDetailName">—</h2>
+                        <p class="small muted" id="botDetailWhy">—</p>
+                    </div>
+                    <button onclick="closeBotDetail()" class="btn sm quiet">Close</button>
+                </div>
+                <div class="panel-body">
+                    <div id="botDetailMonitors" class="tiles"></div>
+                    <div class="chart short"><canvas id="botChart"></canvas></div>
+                </div>
+                <div class="scroll-x">
+                    <table class="tbl tight">
+                        <thead><tr><th>Bar</th><th>Market time</th><th class="r">Balance</th><th>Why</th></tr></thead>
+                        <tbody id="botHistoryTable"></tbody>
                     </table>
                 </div>
             </section>
         </div>
 
         <!-- ─── Positions ─── -->
-        <div id="section-positions" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div id="section-positions" class="page hidden">
+            <header class="page-head">
                 <div>
-                    <h2 class="text-lg md:text-2xl font-bold">Positions</h2>
-                    <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">balance</code> + <code class="font-mono">lspos</code></p>
+                    <h1 class="page-title">Positions</h1>
+                    <p class="page-note">Shell equivalent: <code>balance</code> and <code>lspos</code></p>
                 </div>
-                <button onclick="loadAccount()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition inline-flex items-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
+                <div class="page-actions"><button onclick="loadAccount()" class="btn">Refresh</button></div>
+            </header>
+            <section class="panel stats">
+                <div class="stat"><div class="stat-label">Cash</div><div class="stat-value" id="posBalance">—</div></div>
+                <div class="stat"><div class="stat-label">Market value</div><div class="stat-value" id="posValue">—</div></div>
+                <div class="stat"><div class="stat-label">Total cost</div><div class="stat-value" id="posCost">—</div></div>
+                <div class="stat"><div class="stat-label">Unrealised</div><div class="stat-value" id="posUpnl">—</div></div>
             </section>
-            <section class="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Cash</p><div class="text-2xl font-black tabular-nums" id="posBalance">—</div></div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Market value</p><div class="text-2xl font-black tabular-nums" id="posValue">—</div></div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Total cost</p><div class="text-2xl font-black tabular-nums" id="posCost">—</div></div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm"><p class="text-[10px] font-bold text-slate-400 uppercase mb-2">Unrealised</p><div class="text-2xl font-black tabular-nums" id="posUpnl">—</div></div>
-            </section>
-            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase border-b">
-                        <tr><th class="px-4 md:px-6 py-3">Symbol</th><th class="px-4 md:px-6 py-3 text-right">Qty</th><th class="hidden md:table-cell px-4 md:px-6 py-3 text-right">Avg cost</th><th class="px-4 md:px-6 py-3 text-right">Price</th><th class="px-4 md:px-6 py-3 text-right">Value</th><th class="px-4 md:px-6 py-3 text-right">uPnL</th><th class="hidden sm:table-cell px-4 md:px-6 py-3 text-right">Return</th></tr>
+            <section class="panel scroll-x">
+                <table class="tbl">
+                    <thead>
+                        <tr><th>Symbol</th><th class="r">Qty</th><th class="r hide-md">Avg cost</th><th class="r">Price</th><th class="r">Value</th><th class="r">uPnL</th><th class="r hide-sm">Return</th></tr>
                     </thead>
-                    <tbody id="positionsTable" class="divide-y divide-slate-100"></tbody>
+                    <tbody id="positionsTable"></tbody>
                 </table>
                 <!-- Taiwan convention: red is up, green is down. Said out loud
                      because it is the opposite of most Western platforms. -->
-                <p class="px-4 md:px-6 py-3 bg-slate-50 border-t text-[10px] font-bold text-slate-400 uppercase">Red = gain, green = loss (Taiwan convention)</p>
+                <p class="panel-body small muted" style="border-top:1px solid var(--rule)">Red is a gain and green is a loss, as in Taiwan.</p>
             </section>
         </div>
 
         <!-- ─── Orders ─── -->
-        <div id="section-orders" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div id="section-orders" class="page hidden">
+            <header class="page-head">
                 <div>
-                    <h2 class="text-lg md:text-2xl font-bold">Orders</h2>
-                    <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">lsodr</code>, <code class="font-mono">cancel</code></p>
+                    <h1 class="page-title">Orders</h1>
+                    <p class="page-note">Shell equivalent: <code>lsodr</code> and <code>cancel</code></p>
                 </div>
-                <div class="flex gap-2 w-full sm:w-auto">
-                    <button onclick="loadOrders(); loadManualOrders()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
-                    <button onclick="cancelAll()" class="px-4 py-2.5 text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition flex-1 sm:flex-none inline-flex items-center justify-center gap-2"><i data-lucide="x" class="btn-icon"></i>Cancel all</button>
+                <div class="page-actions">
+                    <button onclick="loadOrders(); loadManualOrders()" class="btn">Refresh</button>
+                    <button onclick="cancelAll()" class="btn danger">Cancel all</button>
                 </div>
-            </section>
-            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase border-b">
-                        <tr><th class="px-4 md:px-6 py-3">ID</th><th class="px-4 md:px-6 py-3">Placed</th><th class="px-4 md:px-6 py-3">Symbol</th><th class="px-4 md:px-6 py-3">Side</th><th class="px-4 md:px-6 py-3 text-right">Qty</th><th class="px-4 md:px-6 py-3 text-right">Price</th><th class="px-4 md:px-6 py-3">Status</th><th class="px-4 md:px-6 py-3 text-right">Action</th></tr>
+            </header>
+            <section class="panel scroll-x">
+                <table class="tbl">
+                    <thead>
+                        <tr><th>ID</th><th>Placed</th><th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th><th>Status</th><th class="r"></th></tr>
                     </thead>
-                    <tbody id="ordersTable" class="divide-y divide-slate-100"></tbody>
+                    <tbody id="ordersTable"></tbody>
                 </table>
             </section>
-            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
-                <h3 class="px-4 md:px-6 py-3 bg-slate-50 border-b text-[10px] font-bold text-slate-400 uppercase">Orders placed by hand</h3>
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-white text-[10px] font-bold text-slate-400 uppercase border-b">
-                        <tr><th class="px-4 md:px-6 py-3">Placed</th><th class="px-4 md:px-6 py-3">ID</th><th class="px-4 md:px-6 py-3">Symbol</th><th class="px-4 md:px-6 py-3">Side</th><th class="px-4 md:px-6 py-3 text-right">Qty</th><th class="px-4 md:px-6 py-3 text-right">Price</th><th class="px-4 md:px-6 py-3">Result</th></tr>
+            <section class="panel scroll-x">
+                <div class="panel-head"><h2 class="panel-title">Orders placed by hand</h2></div>
+                <table class="tbl">
+                    <thead>
+                        <tr><th>Placed</th><th>ID</th><th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th><th>Result</th></tr>
                     </thead>
-                    <tbody id="manualOrdersTable" class="divide-y divide-slate-100"></tbody>
+                    <tbody id="manualOrdersTable"></tbody>
                 </table>
             </section>
         </div>
 
         <!-- ─── Market ─── -->
-        <div id="section-market" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200">
-                <h2 class="text-lg md:text-2xl font-bold">Market</h2>
-                <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">ohlcv</code>, <code class="font-mono">kbars</code>, <code class="font-mono">date</code></p>
-            </section>
-
-            <section class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <div class="flex flex-col md:flex-row gap-3 md:items-end">
-                    <div class="flex-1">
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Symbols (comma separated)</label>
-                        <input type="text" id="snapSymbols" value="2317,2330" placeholder="2317,2330" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none focus:ring-2 focus:ring-slate-900">
-                    </div>
-                    <button onclick="loadSnapshots()" class="px-6 py-3 text-sm font-bold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition">Snapshot</button>
+        <div id="section-market" class="page hidden">
+            <header class="page-head">
+                <div>
+                    <h1 class="page-title">Market</h1>
+                    <p class="page-note">Shell equivalent: <code>ohlcv</code>, <code>kbars</code> and <code>date</code></p>
                 </div>
-                <!-- A snapshot's open/high/low are the trading DAY's so far, not
-                     a one-minute bar's. Saying so on the page, because reading
-                     them as a bar is the easy mistake. -->
-                <p class="text-[11px] text-slate-400">close and timestamp are this moment's; open, high and low are the trading day's so far.</p>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left text-sm">
-                        <thead class="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase border-b">
-                            <tr><th class="px-3 py-2">Symbol</th><th class="px-3 py-2">Timestamp</th><th class="px-3 py-2 text-right">Close</th><th class="px-3 py-2 text-right">Open</th><th class="px-3 py-2 text-right">High</th><th class="px-3 py-2 text-right">Low</th><th class="px-3 py-2 text-right">Volume</th></tr>
+            </header>
+
+            <section class="panel">
+                <div class="panel-head"><h2 class="panel-title">Snapshot</h2></div>
+                <div class="panel-body">
+                    <div class="row end g12 wrap">
+                        <div class="field grow" style="min-width:220px">
+                            <label for="snapSymbols">Symbols, comma separated</label>
+                            <input type="text" id="snapSymbols" value="2317,2330" placeholder="2317,2330">
+                        </div>
+                        <button onclick="loadSnapshots()" class="btn primary">Snapshot</button>
+                    </div>
+                    <!-- A snapshot's open/high/low are the trading DAY's so far, not
+                         a one-minute bar's. Saying so on the page, because reading
+                         them as a bar is the easy mistake. -->
+                    <p class="hint">Close and timestamp are this moment's. Open, high and low are the trading day's so far.</p>
+                </div>
+                <div class="scroll-x">
+                    <table class="tbl">
+                        <thead>
+                            <tr><th>Symbol</th><th>Timestamp</th><th class="r">Close</th><th class="r">Open</th><th class="r">High</th><th class="r">Low</th><th class="r">Volume</th></tr>
                         </thead>
-                        <tbody id="snapshotTable" class="divide-y divide-slate-100"></tbody>
+                        <tbody id="snapshotTable"></tbody>
                     </table>
                 </div>
             </section>
 
-            <section class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <h3 class="text-[10px] font-bold text-slate-400 uppercase">Historical bars</h3>
-                <div class="grid grid-cols-2 md:grid-cols-5 gap-3 md:items-end">
-                    <div><label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Symbol</label><input type="text" id="kbSymbol" value="2317" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium outline-none"></div>
-                    <div><label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">From</label><input type="date" id="kbStart" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none"></div>
-                    <div><label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">To (exclusive)</label><input type="date" id="kbEnd" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none"></div>
-                    <div><label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Interval</label>
-                        <select id="kbInterval" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none"><option>1m</option><option>5m</option><option>1h</option><option selected>1d</option></select>
+            <section class="panel">
+                <div class="panel-head"><h2 class="panel-title">Historical bars</h2></div>
+                <div class="panel-body">
+                    <div class="grid c5 g12 end">
+                        <div class="field"><label for="kbSymbol">Symbol</label><input type="text" id="kbSymbol" value="2317"></div>
+                        <div class="field"><label for="kbStart">From</label><input type="date" id="kbStart"></div>
+                        <div class="field"><label for="kbEnd">To (exclusive)</label><input type="date" id="kbEnd"></div>
+                        <div class="field"><label for="kbInterval">Interval</label>
+                            <select id="kbInterval"><option>1m</option><option>5m</option><option>1h</option><option selected>1d</option></select>
+                        </div>
+                        <button onclick="loadKbars()" class="btn primary">Load</button>
                     </div>
-                    <button onclick="loadKbars()" class="px-4 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition">Load</button>
+                    <p class="hint" id="kbarsNote">Range is [from, to). The end date is excluded.</p>
+                    <div class="chart short"><canvas id="kbarsChart"></canvas></div>
                 </div>
-                <p class="text-[11px] text-slate-400" id="kbarsNote">Range is [from, to) — the end date is excluded.</p>
-                <div class="h-72"><canvas id="kbarsChart"></canvas></div>
             </section>
 
-            <section class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">Simulated clock</h3>
-                <div id="clockPanel" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm"></div>
+            <section class="panel">
+                <div class="panel-head"><h2 class="panel-title">Simulated clock</h2></div>
+                <div class="panel-body"><div id="clockPanel" class="tiles"></div></div>
             </section>
         </div>
 
         <!-- ─── Manual trade ─── -->
-        <div id="section-trade" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200">
-                <h2 class="text-lg md:text-2xl font-bold">Manual Trade</h2>
-                <p class="text-xs text-slate-500 mt-1">Shell equivalent: <code class="font-mono">buy</code>, <code class="font-mono">sell</code></p>
-            </section>
+        <div id="section-trade" class="page hidden">
+            <header class="page-head">
+                <div>
+                    <h1 class="page-title">Manual trade</h1>
+                    <p class="page-note">Shell equivalent: <code>buy</code> and <code>sell</code></p>
+                </div>
+            </header>
 
             <!-- Not a decoration. The engine's risk gate sits between a bot and
                  the broker; this form does not go through it. -->
-            <section class="bg-amber-50 border border-amber-200 rounded-2xl p-4 md:p-6">
-                <h3 class="text-sm font-black text-amber-900">This bypasses the engine's risk gate</h3>
-                <ul class="mt-2 text-xs text-amber-800 space-y-1 list-disc list-inside">
+            <section class="notice warn">
+                <div class="notice-title">This bypasses the engine's risk gate</div>
+                <ul>
                     <li>The per-bot allocation, the orders-per-bar limit, the duplicate check and the kill switch do not apply.</li>
                     <li>The broker still checks price, quantity, trading limit, balance and inventory, and refuses with a reason.</li>
                     <li>A running bot will not know this happened: its ledger mirror is built from the engine's reports, so a manual fill moves the balance underneath it.</li>
                 </ul>
             </section>
 
-            <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <form id="orderForm" class="space-y-4">
-                        <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Symbol</label>
-                                <input type="text" id="ordSymbol" placeholder="2317" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
+            <section class="grid c2" style="align-items:start">
+                <div class="panel">
+                    <div class="panel-head"><h2 class="panel-title">Order</h2></div>
+                    <div class="panel-body">
+                        <form id="orderForm" class="col" style="gap:16px">
+                            <div class="grid c2 g12">
+                                <div class="field">
+                                    <label for="ordSymbol">Symbol</label>
+                                    <input type="text" id="ordSymbol" placeholder="2317" required>
+                                </div>
+                                <div class="field">
+                                    <label for="ordAction">Side</label>
+                                    <select id="ordAction"><option value="BUY">BUY</option><option value="SELL">SELL</option></select>
+                                </div>
                             </div>
-                            <div>
-                                <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Side</label>
-                                <select id="ordAction" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900"><option value="BUY">BUY</option><option value="SELL">SELL</option></select>
+                            <div class="grid c2 g12">
+                                <div class="field">
+                                    <label for="ordPrice">Limit price</label>
+                                    <input type="number" step="0.01" id="ordPrice" placeholder="0.00" required class="num-input">
+                                </div>
+                                <div class="field">
+                                    <label for="ordQty">Quantity (shares)</label>
+                                    <input type="number" id="ordQty" placeholder="80" required class="num-input">
+                                </div>
                             </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Limit price</label>
-                                <input type="number" step="0.01" id="ordPrice" placeholder="0.00" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
+                            <div class="field">
+                                <label for="ordLot">Lot</label>
+                                <select id="ordLot">
+                                    <option value="1" selected>Intraday odd lot</option>
+                                    <option value="0">Common (1,000-share lots)</option>
+                                </select>
+                                <!-- The broker only ever sends a limit ROD order on
+                                     this path, so there is no order-type selector:
+                                     offering one would imply a choice that is not
+                                     wired through. -->
+                                <p class="hint">Always a limit ROD order on TSE, which is the only shape this broker path sends. No tick-size or lot-size rounding is applied; the price goes through as typed.</p>
                             </div>
-                            <div>
-                                <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Quantity (shares)</label>
-                                <input type="number" id="ordQty" placeholder="80" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
-                            </div>
-                        </div>
-                        <div>
-                            <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Lot</label>
-                            <select id="ordLot" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
-                                <option value="1" selected>Intraday odd lot</option>
-                                <option value="0">Common (1,000-share lots)</option>
-                            </select>
-                            <!-- The broker only ever sends a limit ROD order on
-                                 this path, so there is no order-type selector:
-                                 offering one would imply a choice that is not
-                                 wired through. -->
-                            <p class="text-[11px] text-slate-400 mt-2">Always a limit ROD order on TSE — that is the only shape this broker path sends. No tick-size or lot-size rounding is applied; the price goes through as typed.</p>
-                        </div>
-                        <label class="flex items-start gap-2 text-xs font-semibold text-slate-600">
-                            <input type="checkbox" id="ordConfirm" class="mt-0.5 accent-slate-900">
-                            <span>I understand this order is not checked by the engine's risk gate.</span>
-                        </label>
-                        <button type="submit" id="ordSubmit" class="w-full bg-slate-900 text-white font-bold py-3.5 rounded-2xl hover:bg-slate-800 shadow-lg transition disabled:opacity-40">Place order</button>
-                    </form>
-                    <div id="orderResult" class="mt-4 text-xs"></div>
+                            <label class="check">
+                                <input type="checkbox" id="ordConfirm">
+                                <span>I understand this order is not checked by the engine's risk gate.</span>
+                            </label>
+                            <button type="submit" id="ordSubmit" class="btn primary block">Place order</button>
+                        </form>
+                        <div id="orderResult" class="small"></div>
+                    </div>
                 </div>
 
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                    <div class="flex justify-between items-center">
-                        <h3 class="text-[10px] font-bold text-slate-400 uppercase">Price check</h3>
-                        <button onclick="quoteForOrder()" class="text-[10px] font-black text-slate-600 uppercase hover:underline">Fetch</button>
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2 class="panel-title">Price check</h2>
+                        <button onclick="quoteForOrder()" class="btn sm">Fetch price</button>
                     </div>
-                    <div id="quotePanel" class="text-sm text-slate-500">Enter a symbol and press Fetch.</div>
-                    <div class="pt-3 border-t border-slate-100">
-                        <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-2">Market status</h3>
-                        <div id="tradeMarketStatus" class="text-sm text-slate-500">—</div>
+                    <div class="panel-body">
+                        <div id="quotePanel"><span class="muted">Enter a symbol and press Fetch price.</span></div>
                     </div>
+                    <div class="panel-head" style="border-top:1px solid var(--rule)"><h2 class="panel-title">Market status</h2></div>
+                    <div class="panel-body"><div id="tradeMarketStatus" class="muted">—</div></div>
                 </div>
             </section>
         </div>
 
-        <!-- ─── Audit ─── -->
         <!-- ══ Strategies / editor ══ -->
-        <div id="section-editor" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div id="section-editor" class="page hidden">
+            <header class="page-head">
                 <div>
-                    <h2 class="text-lg md:text-2xl font-bold">Strategies</h2>
+                    <h1 class="page-title">Strategies</h1>
                     <!-- Said once, here, rather than left to be discovered: a
                          strategy is Python that runs on this host. -->
-                    <p class="text-xs text-slate-500 mt-1">A strategy is Python that runs on this machine, inside the engine's risk gate. Only you can see yours.</p>
+                    <p class="page-note">A strategy is Python that runs on this machine, inside the engine's risk gate. Only you can see yours.</p>
                 </div>
-                <div class="flex gap-2 w-full sm:w-auto">
-                    <button onclick="restoreExamples()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition flex-1 sm:flex-none" title="Copy back any of the built-in strategies you no longer have">Restore examples</button>
-                    <button onclick="openStrategyModal()" class="px-4 md:px-6 py-2.5 text-sm font-bold text-white bg-slate-900 rounded-lg shadow-md hover:bg-slate-800 transition flex-1 sm:flex-none">+ New Strategy</button>
+                <div class="page-actions">
+                    <button onclick="restoreExamples()" class="btn" title="Copy back any of the built-in strategies you no longer have">Restore examples</button>
+                    <button onclick="openStrategyModal()" class="btn primary">New strategy</button>
                 </div>
-            </section>
+            </header>
 
-            <div class="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 md:gap-6">
+            <div class="split">
                 <!-- the list -->
-                <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden self-start">
-                    <h3 class="text-[10px] font-bold text-slate-400 uppercase px-4 pt-4 pb-2">Your strategies</h3>
-                    <div id="strategyList" class="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
-                        <p class="px-4 py-6 text-xs text-slate-400">Loading…</p>
+                <section class="panel">
+                    <div class="panel-head"><h2 class="panel-title">Your strategies</h2></div>
+                    <div id="strategyList" style="max-height:70vh;overflow-y:auto">
+                        <p class="tbl-empty">Loading…</p>
                     </div>
                 </section>
 
                 <!-- the editor -->
-                <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
-                    <div class="px-4 md:px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-3">
-                        <div class="flex-grow min-w-0">
-                            <div class="font-bold text-sm truncate" id="editorTitle">No strategy open</div>
-                            <div class="text-[11px] text-slate-400" id="editorSubtitle">Pick one on the left, or make a new one</div>
+                <section class="panel" style="min-width:0">
+                    <div class="editor-bar">
+                        <div class="grow">
+                            <div class="strong truncate" id="editorTitle">No strategy open</div>
+                            <div class="small muted" id="editorSubtitle">Pick one on the left, or make a new one</div>
                         </div>
-                        <span id="editorDirty" class="hidden text-[10px] font-bold uppercase tracking-widest text-amber-600">Unsaved</span>
+                        <span id="editorDirty" class="hidden status warn small">Unsaved</span>
                         <!-- Off means off now: if this strategy is trading in
                              the run that is going, its bot is stopped. It does
                              not sell what the strategy already holds. -->
-                        <label class="flex items-center gap-2 text-xs font-bold text-slate-500 cursor-pointer select-none" title="Off stops its bot in the run that is going, and leaves it out of the next one. It does not sell what it holds.">
-                            <input type="checkbox" id="editorEnabled" onchange="toggleEditorEnabled()" disabled class="accent-slate-900 w-4 h-4">
+                        <label class="check inline" title="Off stops its bot in the run that is going, and leaves it out of the next one. It does not sell what it holds.">
+                            <input type="checkbox" id="editorEnabled" onchange="toggleEditorEnabled()" disabled>
                             <span id="editorEnabledLabel">Enabled</span>
                         </label>
-                        <button id="editorCheckBtn" onclick="checkStrategy()" disabled class="px-3 py-2 text-xs font-bold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition disabled:opacity-40">Check</button>
-                        <button id="editorSaveBtn" onclick="saveStrategy()" disabled class="px-4 py-2 text-xs font-bold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition disabled:opacity-40">Save</button>
-                        <button id="editorDeleteBtn" onclick="deleteStrategy()" disabled class="px-3 py-2 text-xs font-bold text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition disabled:opacity-40">Delete</button>
+                        <button id="editorCheckBtn" onclick="checkStrategy()" disabled class="btn sm">Check</button>
+                        <button id="editorSaveBtn" onclick="saveStrategy()" disabled class="btn sm primary">Save</button>
+                        <button id="editorDeleteBtn" onclick="deleteStrategy()" disabled class="btn sm danger">Delete</button>
                     </div>
 
-                    <div id="editorHost" class="h-[55vh] min-h-[20rem] overflow-hidden"></div>
+                    <div id="editorHost" class="editor-host"></div>
 
-                    <div class="border-t border-slate-100 px-4 md:px-5 py-3 space-y-3">
-                        <div id="editorStatus" class="text-xs text-slate-400">Nothing checked yet.</div>
-                        <div id="editorDiagnostics" class="hidden space-y-1"></div>
+                    <div class="panel-body">
+                        <div id="editorStatus" class="small muted">Nothing checked yet.</div>
+                        <div id="editorDiagnostics" class="hidden col" style="gap:4px"></div>
                         <div id="editorParams" class="hidden">
-                            <h4 class="text-[10px] font-bold text-slate-400 uppercase mb-2">Parameters this strategy declares</h4>
-                            <div id="editorParamList" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+                            <h3 class="section-title">Parameters this strategy declares</h3>
+                            <div id="editorParamList" class="grid c2 g8"></div>
                             <!-- Declared, not yet wired to a run: the engine
                                  reads a strategy's parameters from the file
                                  itself, so changing one here would be a lie
                                  until there is a per-run override. -->
-                            <p class="text-[11px] text-slate-400 mt-2">Shown as declared in the file. Editing them from here is not wired up yet — change the defaults in the code.</p>
+                            <p class="hint">Shown as declared in the file. Editing them from here is not wired up yet; change the defaults in the code.</p>
                         </div>
                     </div>
                 </section>
             </div>
         </div>
 
-        <div id="section-audit" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200">
-                <h2 class="text-lg md:text-2xl font-bold">Audit</h2>
-                <p class="text-xs text-slate-500 mt-1">Runs started and stopped, orders placed, bulk cancels. Reads are not logged.</p>
-            </section>
-            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase border-b">
-                        <tr><th class="px-4 md:px-6 py-3">Timestamp</th><th class="px-4 md:px-6 py-3">Action</th><th class="px-4 md:px-6 py-3">Target</th><th class="hidden lg:table-cell px-4 md:px-6 py-3">Details</th></tr>
+        <!-- ─── Audit ─── -->
+        <div id="section-audit" class="page hidden">
+            <header class="page-head">
+                <div>
+                    <h1 class="page-title">Audit</h1>
+                    <p class="page-note">Runs started and stopped, orders placed, bulk cancels. Reads are not logged.</p>
+                </div>
+            </header>
+            <section class="panel scroll-x">
+                <table class="tbl">
+                    <thead>
+                        <tr><th>Timestamp</th><th>Action</th><th>Target</th><th class="hide-lg">Details</th></tr>
                     </thead>
-                    <tbody id="auditTable" class="divide-y divide-slate-100"></tbody>
+                    <tbody id="auditTable"></tbody>
                 </table>
             </section>
         </div>
@@ -499,157 +503,163 @@
         <!-- What this FinHub is connected to. Every fact comes from a tool that
              answers without FinHub (arenaxd's /api/v1/info, also shown by
              `cjshell info`; the engine's /status); this page lines them up. -->
-        <div id="section-environment" class="page hidden px-4 md:px-6 lg:px-8 py-6 md:py-8 space-y-6">
-            <section class="bg-white px-4 md:px-6 py-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div id="section-environment" class="page hidden">
+            <header class="page-head">
                 <div>
-                    <h2 class="text-lg md:text-2xl font-bold">Environment</h2>
-                    <p class="text-xs text-slate-500 mt-1">Which ArenaX server, backend and broker account this FinHub trades on, and the versions of each part. Shell equivalent: <code class="font-mono">cjshell info</code>.</p>
+                    <h1 class="page-title">Environment</h1>
+                    <p class="page-note">Which ArenaX server, backend and broker account this FinHub trades on, and the version of each part. Shell equivalent: <code>cjshell info</code></p>
                 </div>
-                <button onclick="loadEnvironment()" class="px-4 py-2.5 text-sm font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition inline-flex items-center gap-2"><i data-lucide="refresh-cw" class="btn-icon"></i>Refresh</button>
+                <div class="page-actions"><button onclick="loadEnvironment()" class="btn">Refresh</button></div>
+            </header>
+            <section id="envChecks" class="col" style="gap:8px"></section>
+            <section class="grid c3">
+                <div class="panel">
+                    <div class="panel-head"><h2 class="panel-title">ArenaX server</h2></div>
+                    <div class="panel-body"><dl id="envArenax" class="kv small"></dl></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-head"><h2 class="panel-title">Engine (run in flight)</h2></div>
+                    <div class="panel-body"><dl id="envEngine" class="kv small"></dl></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-head"><h2 class="panel-title">FinHub</h2></div>
+                    <div class="panel-body"><dl id="envFinhub" class="kv small"></dl></div>
+                </div>
             </section>
-            <section id="envChecks" class="space-y-2"></section>
-            <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">ArenaX server</h3>
-                    <dl id="envArenax" class="text-xs space-y-1.5"></dl>
-                </div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">Engine (run in flight)</h3>
-                    <dl id="envEngine" class="text-xs space-y-1.5"></dl>
-                </div>
-                <div class="bg-white p-4 md:p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 class="text-[10px] font-bold text-slate-400 uppercase mb-3">FinHub</h3>
-                    <dl id="envFinhub" class="text-xs space-y-1.5"></dl>
-                </div>
-            </section>
-            <section class="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-sm">
-                <h3 class="px-4 md:px-6 py-3 bg-slate-50 border-b text-[10px] font-bold text-slate-400 uppercase">ArenaX settings, and where each came from</h3>
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-white text-[10px] font-bold text-slate-400 uppercase border-b">
-                        <tr><th class="px-4 md:px-6 py-3">Setting</th><th class="px-4 md:px-6 py-3">Value</th><th class="px-4 md:px-6 py-3">From</th></tr>
-                    </thead>
-                    <tbody id="envSettings" class="divide-y divide-slate-100"></tbody>
+            <section class="panel scroll-x">
+                <div class="panel-head"><h2 class="panel-title">ArenaX settings, and where each came from</h2></div>
+                <table class="tbl tight">
+                    <thead><tr><th>Setting</th><th>Value</th><th>From</th></tr></thead>
+                    <tbody id="envSettings"></tbody>
                 </table>
             </section>
-            <section class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                <h3 class="px-4 md:px-6 py-3 bg-slate-50 border-b text-[10px] font-bold text-slate-400 uppercase">Processes FinHub started for the current run</h3>
-                <pre id="envProcesses" class="p-4 text-[11px] leading-relaxed font-mono text-slate-700 overflow-x-auto whitespace-pre-wrap">—</pre>
+            <section class="panel">
+                <div class="panel-head"><h2 class="panel-title">Processes FinHub started for the current run</h2></div>
+                <pre id="envProcesses" class="log" style="white-space:pre-wrap">—</pre>
             </section>
         </div>
     </main>
 </div>
 
-<!-- ══ New Run modal ══ -->
-<div id="runModal" class="modal opacity-0 pointer-events-none fixed w-full h-full top-0 left-0 flex items-center justify-center z-50">
-    <div class="modal-overlay absolute w-full h-full bg-slate-900 opacity-40" onclick="closeRunModal()"></div>
-    <div class="modal-container bg-white w-[95%] sm:w-[90%] md:max-w-lg mx-auto rounded-[32px] shadow-2xl z-50 overflow-hidden max-h-[90vh] overflow-y-auto">
-        <div class="py-6 md:py-8 px-6 md:px-10">
-            <h2 class="text-xl md:text-2xl font-black mb-1">New run</h2>
-            <p class="text-xs text-slate-500 mb-6" id="runIntro">FinHub will start the ArenaX server, wait for it, then start the engine.</p>
-            <form id="runForm" class="space-y-4">
-                <div>
-                    <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Watch list</label>
-                    <input type="text" id="runSymbols" value="2317" placeholder="2317,2330" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
+<!-- ══ New run modal ══ -->
+<div id="runModal" class="modal">
+    <div class="modal-overlay" onclick="closeRunModal()"></div>
+    <div class="modal-container">
+        <div class="modal-head">
+            <h2 class="modal-title">New run</h2>
+            <p class="small muted mt4" id="runIntro">FinHub will start the ArenaX server, wait for it, then start the engine.</p>
+        </div>
+        <div class="modal-body">
+            <form id="runForm" class="col" style="gap:16px">
+                <div class="field">
+                    <label for="runSymbols">Watch list</label>
+                    <input type="text" id="runSymbols" value="2317" placeholder="2317,2330" required>
                 </div>
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Mode</label>
-                        <select id="runMode" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none"><option value="backtest" selected>backtest</option><option value="demo">demo</option><option value="paper">paper</option><option value="real">real (real money)</option></select>
+                <div class="grid c2 g12">
+                    <div class="field">
+                        <label for="runMode">Mode</label>
+                        <select id="runMode"><option value="backtest" selected>backtest</option><option value="demo">demo</option><option value="paper">paper</option><option value="real">real (real money)</option></select>
                     </div>
-                    <div>
-                        <label class="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2">Bar interval</label>
-                        <select id="runInterval" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none"><option value="1m" selected>1m</option></select>
-                        <p class="mt-2 text-xs text-slate-400">What one bar is. The engine replays 1m bars; other intervals are not available yet.</p>
-                    </div>
-                    <div class="sim-only">
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Days</label>
-                        <input type="number" id="runDays" value="20" min="1" max="1825" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none">
+                    <div class="field">
+                        <label for="runInterval">Bar interval</label>
+                        <select id="runInterval"><option value="1m" selected>1m</option></select>
                     </div>
                 </div>
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1" id="runFundLabel">Fund</label>
-                        <input type="number" id="runFund" value="1000000" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none">
-                        <p class="real-only hidden text-[11px] text-slate-400 mt-2">The most of the account this run may use. The bots and the risk gate size against it, or against the cash if that is less.</p>
+                <p class="hint" style="margin-top:-8px">What one bar is. The engine replays 1m bars; other intervals are not available yet.</p>
+                <div class="grid c2 g12">
+                    <div class="field sim-only">
+                        <label for="runDays">Days</label>
+                        <input type="number" id="runDays" value="20" min="1" max="1825" class="num-input">
                     </div>
-                    <div class="sim-only">
-                        <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Speed</label>
-                        <input type="number" id="runSpeed" value="0" min="0" step="1" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none">
-                        <!-- Market seconds per real second. 0 keeps the old
-                             behaviour of a backtest, which ignored this field
-                             entirely and always ran flat out. -->
-                        <p class="text-[11px] text-slate-400 mt-2">Market seconds per real second. <b>0 = as fast as possible.</b> 1 replays at the speed the market moved, so a 20-day run takes about 66 hours. Ignored in paper mode.</p>
+                    <div class="field">
+                        <label for="runFund" id="runFundLabel">Fund</label>
+                        <input type="number" id="runFund" value="1000000" class="num-input">
+                        <p class="real-only hidden hint">The most of the account this run may use. The bots and the risk gate size against it, or against the cash if that is less.</p>
                     </div>
                 </div>
-                <div class="sim-only">
-                    <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Start date</label>
-                    <input type="date" id="runStart" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-semibold outline-none">
-                    <p class="text-[11px] text-slate-400 mt-2">Leave empty to use the server's own timeline origin, which the backtest backend may have picked at random.</p>
+                <div class="field sim-only">
+                    <label for="runSpeed">Speed</label>
+                    <input type="number" id="runSpeed" value="0" min="0" step="1" class="num-input">
+                    <!-- Market seconds per real second. 0 keeps the old
+                         behaviour of a backtest, which ignored this field
+                         entirely and always ran flat out. -->
+                    <p class="hint">Market seconds per real second. <b>0 means as fast as possible.</b> 1 replays at the speed the market moved, so a 20-day run takes about 66 hours. Ignored in paper mode.</p>
+                </div>
+                <div class="field sim-only">
+                    <label for="runStart">Start date</label>
+                    <input type="date" id="runStart">
+                    <p class="hint">Leave empty to use the server's own timeline origin, which the backtest backend may have picked at random.</p>
                 </div>
                 <!-- The broker's balance wins over this field, and the warning
                      is better here than as a surprise in the log. -->
-                <p class="sim-only text-[11px] text-slate-400">If the broker's account holds a different balance, the bots size against the broker's number, not this one.</p>
+                <p class="sim-only hint">If the broker's account holds a different balance, the bots size against the broker's number, not this one.</p>
                 <!-- Real money. Same acknowledgement as Manual Trade: a box to
                      tick here, then a browser confirm on submit. -->
-                <section class="real-only hidden bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2">
-                    <h3 class="text-sm font-black text-amber-900">This run trades the real Sinopac account</h3>
-                    <ul class="text-xs text-amber-800 space-y-1 list-disc list-inside">
-                        <li>FinHub does not start the server. Start it yourself first: <code class="font-mono">I_UNDERSTAND_REAL_TRADING_RISKS=y arenaxd --backend=real --port=8802</code></li>
-                        <li>Only users listed in <code class="font-mono">FINHUB_REAL_TRADING_USERS</code> may start one.</li>
+                <section class="real-only hidden notice warn">
+                    <div class="notice-title">This run trades the real Sinopac account</div>
+                    <ul>
+                        <li>FinHub does not start the server. Start it yourself first: <code>I_UNDERSTAND_REAL_TRADING_RISKS=y arenaxd --backend=real --port=8802</code></li>
+                        <li>Only users listed in <code>FINHUB_REAL_TRADING_USERS</code> may start one.</li>
                         <li>Only your enabled strategies that passed their check, for a symbol in the watch list, are run. With none, the run is refused.</li>
                         <li>Stopping the run cancels the bots' resting orders. It does not sell positions, and it leaves the server running.</li>
                     </ul>
-                    <label class="flex items-start gap-2 text-xs font-semibold text-slate-700 pt-1">
-                        <input type="checkbox" id="runConfirm" class="mt-0.5 accent-slate-900">
+                    <label class="check mt8">
+                        <input type="checkbox" id="runConfirm">
                         <span>I understand this run places real orders with real money.</span>
                     </label>
                 </section>
-                <button type="submit" id="runSubmit" class="w-full bg-slate-900 text-white font-bold py-3.5 rounded-2xl mt-2 hover:bg-slate-800 shadow-lg transition disabled:opacity-40">Start run</button>
-                <button type="button" onclick="closeRunModal()" class="w-full text-slate-400 text-xs font-bold mt-1 uppercase tracking-widest hover:text-slate-500 transition">Cancel</button>
+                <div class="modal-foot">
+                    <button type="button" onclick="closeRunModal()" class="btn">Cancel</button>
+                    <button type="submit" id="runSubmit" class="btn primary">Start run</button>
+                </div>
             </form>
-            <div id="runFormError" class="mt-3 text-xs text-red-600"></div>
+            <div id="runFormError" class="small bad-text"></div>
         </div>
     </div>
 </div>
 
-<!-- ══ New Strategy modal ══ -->
-<div id="strategyModal" class="modal opacity-0 pointer-events-none fixed w-full h-full top-0 left-0 flex items-center justify-center z-50">
-    <div class="modal-overlay absolute w-full h-full bg-slate-900 opacity-40" onclick="closeStrategyModal()"></div>
-    <div class="modal-container bg-white w-[95%] sm:w-[90%] md:max-w-lg mx-auto rounded-[32px] shadow-2xl z-50 overflow-hidden max-h-[90vh] overflow-y-auto">
-        <div class="py-6 md:py-8 px-6 md:px-10">
-            <h2 class="text-xl md:text-2xl font-black mb-1">New strategy</h2>
-            <p class="text-xs text-slate-500 mb-6">FinHub writes you a working Bollinger strategy with these filled in, so there is something to run before there is something to change.</p>
-            <form id="strategyForm" class="space-y-4">
-                <div>
-                    <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Name</label>
-                    <input type="text" id="strategyName" value="My strategy" maxlength="80" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
+<!-- ══ New strategy modal ══ -->
+<div id="strategyModal" class="modal">
+    <div class="modal-overlay" onclick="closeStrategyModal()"></div>
+    <div class="modal-container">
+        <div class="modal-head">
+            <h2 class="modal-title">New strategy</h2>
+            <p class="small muted mt4">FinHub writes you a working Bollinger strategy with these filled in, so there is something to run before there is something to change.</p>
+        </div>
+        <div class="modal-body">
+            <form id="strategyForm" class="col" style="gap:16px">
+                <div class="field">
+                    <label for="strategyName">Name</label>
+                    <input type="text" id="strategyName" value="My strategy" maxlength="80" required>
                 </div>
-                <div>
-                    <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Symbol</label>
-                    <input type="text" id="strategySymbol" value="2317" maxlength="12" required class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-slate-900">
+                <div class="field">
+                    <label for="strategySymbol">Symbol</label>
+                    <input type="text" id="strategySymbol" value="2317" maxlength="12" required>
                     <!-- The symbol belongs to the strategy, not to the run: a
                          band width calibrated on a 50-dollar ETF means nothing
                          on a 1,000-dollar semiconductor. -->
-                    <p class="text-[11px] text-slate-400 mt-2">One symbol per strategy. Thresholds calibrated on one stock rarely transfer to another, so the symbol is part of the strategy rather than an argument to it.</p>
+                    <p class="hint">One symbol per strategy. Thresholds calibrated on one stock rarely transfer to another, so the symbol is part of the strategy rather than an argument to it.</p>
                 </div>
-                <div>
-                    <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1 ml-1">Start from</label>
+                <div class="field">
+                    <label for="strategyTemplate">Start from</label>
                     <!-- Filled from CJTrade's own list of templates, so adding
                          one there changes this without an edit here. -->
-                    <select id="strategyTemplate" onchange="showTemplateNote()" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none">
+                    <select id="strategyTemplate" onchange="showTemplateNote()">
                         <option value="bb" selected>Bollinger mean reversion</option>
                     </select>
-                    <p class="text-[11px] text-slate-400 mt-2" id="strategyTemplateNote">&nbsp;</p>
+                    <p class="hint" id="strategyTemplateNote">&nbsp;</p>
                 </div>
-                <button type="submit" id="strategySubmit" class="w-full bg-slate-900 text-white font-bold py-3.5 rounded-2xl mt-2 hover:bg-slate-800 shadow-lg transition disabled:opacity-40">Create</button>
-                <button type="button" onclick="closeStrategyModal()" class="w-full text-slate-400 text-xs font-bold mt-1 uppercase tracking-widest hover:text-slate-500 transition">Cancel</button>
+                <div class="modal-foot">
+                    <button type="button" onclick="closeStrategyModal()" class="btn">Cancel</button>
+                    <button type="submit" id="strategySubmit" class="btn primary">Create</button>
+                </div>
             </form>
-            <div id="strategyFormError" class="mt-3 text-xs text-red-600"></div>
+            <div id="strategyFormError" class="small bad-text"></div>
         </div>
     </div>
 </div>
 
-<div id="toast" class="fixed bottom-6 right-6 z-[60] space-y-2"></div>
+<div id="toast" class="toast-host"></div>
 
 <script src="{{ static_url('vendor/codemirror.bundle.js') }}"></script>
 <script src="{{ static_url('app.js') }}"></script>
