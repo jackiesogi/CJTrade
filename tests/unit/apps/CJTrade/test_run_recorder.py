@@ -120,6 +120,54 @@ class TestBuildResult:
         assert res.equity_curve is not rec.equity_curve
 
 
+class Raises:
+    def get_backtest_state(self, session_id):
+        raise ConnectionError("arenaxd gone")
+def real_recorder(*executions):
+    """A real run's recorder, with the executions its ledger booked."""
+    basis = engine.RunBasis(10_000, scoped=True)
+    for action, symbol, qty, value in executions:
+        basis.record_execution(action, symbol, qty, value)
+    return engine.RunRecorder("s1", 10_000, basis=basis), basis
+class TestLedgerFallback:
+    """The report survives a server that cannot say what this run traded."""
+    def test_a_server_that_returns_nothing_falls_back_to_the_runs_ledger(self):
+        rec, basis = real_recorder(("BUY", "2317", 5, 1000.0))
+        res = rec.build_result(client(FakeControlPlane(None), 8_000.0))
+        assert res is not None
+        assert res.fill_history == basis.fills
+        assert res.final_balance == basis.cash(None)     # the ledger's own cash
+    def test_a_request_that_raises_falls_back_too(self):
+        rec, basis = real_recorder(("BUY", "2317", 5, 1000.0))
+        assert rec.build_result(client(Raises(), 8_000.0)).fill_history == basis.fills
+    def test_a_server_that_recorded_less_than_the_run_booked_is_not_trusted(self):
+        """An older arenaxd, or one whose backend restarted mid-run, answers
+        with an empty or partial history and still passes the identity check."""
+        rec, basis = real_recorder(("BUY", "2317", 5, 1000.0),
+                                   ("SELL", "2317", 5, 1010.0))
+        partial = [{"symbol": "2317", "action": "BUY", "quantity": 5, "price": 200.0}]
+        for served in ([], partial):
+            res = rec.build_result(client(FakeControlPlane({"fill_history": served})))
+            assert res.fill_history == basis.fills
+    def test_a_complete_server_history_wins_with_the_brokers_own_costs(self):
+        rec, _ = real_recorder(("BUY", "2317", 5, 1000.0))
+        served = [{"symbol": "2317", "action": "BUY", "quantity": 5, "price": 200.0,
+                   "commission": 20.0}]
+        res = rec.build_result(client(FakeControlPlane({"fill_history": served})))
+        assert res.fill_history == served
+    def test_the_same_shares_split_differently_is_not_a_loss(self):
+        rec, _ = real_recorder(("BUY", "2317", 5, 1000.0))
+        served = [{"symbol": "2317", "action": "BUY", "quantity": 2, "price": 200.0},
+                  {"symbol": "2317", "action": "BUY", "quantity": 3, "price": 200.0}]
+        res = rec.build_result(client(FakeControlPlane({"fill_history": served})))
+        assert res.fill_history == served
+    def test_a_run_that_booked_nothing_still_has_no_report_without_a_server(self):
+        """The ledger is the fallback only when it has something to report."""
+        rec, _ = real_recorder()
+        assert rec.build_result(client(FakeControlPlane(None))) is None
+    def test_a_simulated_run_has_no_ledger_to_fall_back_on(self):
+        rec = engine.RunRecorder("s1", 1000)       # not scoped: nothing booked
+        assert rec.build_result(client(Raises())) is None
 class FakeReport:
     made: list = []
 
