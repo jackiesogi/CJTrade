@@ -46,7 +46,7 @@ sequenceDiagram
 - bot 不直接和券商溝通，而是回應主程式；主程式讓每筆委託先通過**風控閘門**（每個 bot 的資金額度、每根 K 棒最多 3 筆委託、帳戶回撤 25% 即停止）才送出。
 - 引擎等所有 bot 回應後才推進，因此不論重播速度多快，每次產生的委託都相同。
 
-執行哪些 bot 由 [`src/cjtrade/apps/CJTrade/main.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/main.py) 中的 `BOT_ROSTER` 決定。預設只有一個 bot `Bot_B`，以 ADX 盤勢切換策略交易 `2357`（華碩）。要換成自己的策略檔，見[執行你自己的策略](#run-your-own-strategy)。
+執行哪些 bot 由 [`src/cjtrade/apps/CJTrade/config.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/config.py) 中的 `BOT_ROSTER` 決定。預設只有一個 bot `Bot_B`，以 ADX 盤勢切換策略交易 `2357`（華碩）。要換成自己的策略檔，見[執行你自己的策略](#run-your-own-strategy)。
 
 ## 第 1 步：下載價格
 

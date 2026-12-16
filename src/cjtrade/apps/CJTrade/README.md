@@ -31,7 +31,7 @@ ignoring it.
 | `--days` | Replay length; the window is `[start, start + days)` |
 | `--start-date` | First replayed day; blank keeps the server's own |
 | `--speed` | Market seconds per real second within a session; `0` is flat out |
-| `--roster FILE` | Which bots to run, instead of `BOT_ROSTER` in `main.py` |
+| `--roster FILE` | Which bots to run, instead of `BOT_ROSTER` in `config.py` |
 
 A roster file lists bots by script and symbol; `bot_custom.py` runs a
 strategy file written with `cjtrade.pkgs.strategy.authoring`:
