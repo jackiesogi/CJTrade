@@ -350,9 +350,7 @@ async def main(args: argparse.Namespace | None = None):
                   RISK_MAX_ORDERS_PER_BAR, f"{RISK_MAX_LOSS_PCT:.0%}",
                   RISK_DUPLICATE_WINDOW_BARS)
 
-    engine = ExecutionEngine(account_client=account_client,
-                             initial_balance=cfg.initial_balance,
-                             gate=gate, basis=basis)
+    engine = ExecutionEngine(account_client=account_client, gate=gate, basis=basis)
 
     async def stop_bot(bot_id: str, reason: str) -> dict:
         """Stop one bot without ending the run. The engine's only write path.

@@ -91,67 +91,15 @@ def run(coro):
     return asyncio.run(coro)
 
 
-class TestPaperExecution:
-    def test_a_buy_fills_at_its_price_and_opens_a_position(self):
-        eng = execution.ExecutionEngine(None, initial_balance=1000)
-        report = run(eng.execute(intent(qty=3, price=100)))
-        ev = report.event
-        assert (ev.new_status, ev.filled_quantity, ev.filled_price, ev.filled_value,
-                ev.message, ev.timestamp) == \
-            (OrderStatus.FILLED, 3, 100, 300, "signal", T0)
-        assert report.balance == 700
-        assert (report.position.quantity, report.position.avg_cost,
-                report.position.market_value) == (3, 100, 300)
-
-    def test_a_second_buy_averages_the_cost_and_marks_to_the_new_price(self):
-        eng = execution.ExecutionEngine(None, initial_balance=1000)
-        run(eng.execute(intent(qty=2, price=100)))
-        pos = run(eng.execute(intent(qty=2, price=110))).position
-        assert (pos.quantity, pos.avg_cost, pos.unrealized_pnl) == (4, 105, 20)
-
-    def test_each_bot_has_its_own_ledger(self):
-        eng = execution.ExecutionEngine(None, initial_balance=1000)
-        run(eng.execute(intent(qty=5, price=100, bot="Bot_A")))
-        assert run(eng.execute(intent(qty=1, price=100, bot="Bot_B"))).balance == 900
-
-    def test_a_buy_the_balance_cannot_cover_is_rejected_unfilled(self):
-        eng = execution.ExecutionEngine(None, initial_balance=100)
-        ev = run(eng.execute(intent(qty=2, price=100))).event
-        assert (ev.new_status, ev.filled_quantity, ev.filled_price, ev.message) == \
-            (OrderStatus.REJECTED, 0, None, "insufficient balance")
-
-    def test_a_buy_of_no_shares_is_rejected_as_invalid(self):
-        eng = execution.ExecutionEngine(None)
-        assert run(eng.execute(intent(qty=0))).event.message == "invalid qty"
-
-    def test_selling_what_is_not_held_is_rejected(self):
-        eng = execution.ExecutionEngine(None, initial_balance=1000)
-        run(eng.execute(intent(qty=1)))
-        ev = run(eng.execute(intent(OrderAction.SELL, qty=2))).event
-        assert (ev.new_status, ev.message) == (OrderStatus.REJECTED,
-                                               "no/insufficient position")
-
-    def test_selling_everything_returns_the_cash_and_clears_the_cost(self):
-        eng = execution.ExecutionEngine(None, initial_balance=1000)
-        run(eng.execute(intent(qty=2, price=100)))
-        report = run(eng.execute(intent(OrderAction.SELL, qty=2, price=120)))
-        assert report.balance == 1040
-        assert (report.position.quantity, report.position.avg_cost,
-                report.position.market_value) == (0, 0.0, 0)
-
-    def test_an_action_that_is_neither_buy_nor_sell_is_rejected(self):
-        eng = execution.ExecutionEngine(None)
-        ev = run(eng.execute(intent(OrderAction.CANCEL))).event
-        assert ev.new_status == OrderStatus.REJECTED
-        assert ev.message.startswith("unsupported action")
-
+class TestGateRefusal:
     def test_a_gate_refusal_is_a_rejection_from_the_bots_point_of_view(self):
         g = gate()
         g.halt("kill switch")
-        eng = execution.ExecutionEngine(None, initial_balance=1000, gate=g)
-        report = run(eng.execute(intent()))
+        broker = FakeBroker()
+        report = run(execution.ExecutionEngine(broker, gate=g).execute(intent()))
         assert (report.event.new_status, report.event.message, report.balance) == \
-            (OrderStatus.REJECTED, "trading halted: kill switch", 1000)
+            (OrderStatus.REJECTED, "trading halted: kill switch", 900.0)
+        assert broker.placed == []
 
 
 class TestBrokerExecution:
@@ -246,9 +194,6 @@ class TestPollOpenOrders:
         eng, broker = resting_engine()
         assert run(eng.poll_open_orders(T1)) == [] and broker.listings == 0
 
-    def test_the_paper_path_has_nothing_to_poll(self):
-        assert run(execution.ExecutionEngine(None).poll_open_orders(T1)) == []
-
     def test_a_resting_order_that_filled_is_reported_at_the_bar_it_was_seen(self):
         g = gate()
         eng, broker = resting_engine("o1", g=g)
@@ -303,9 +248,6 @@ class TestCancelOpenOrders:
         reports = run(eng.cancel_open_orders(T1, only_bot="Bot_B"))
         assert broker.cancelled == ["b1"] and list(eng._open) == ["a1"]
         assert [r.bot_id for r in reports] == ["Bot_B"]
-
-    def test_the_paper_path_has_nothing_to_cancel(self):
-        assert run(execution.ExecutionEngine(None).cancel_open_orders(T1)) == []
 
     def test_a_cancel_that_raises_leaves_the_order_tracked(self):
         eng, broker = resting_engine("o1")
@@ -685,7 +627,7 @@ class TestUnreadableAccount:
         from cjtrade.apps.CJTrade.protocol import OrderReport
         ledger = LocalLedgerMirror(800.0)
         ledger.positions["2330"] = Position("2330", 2, 100.0, 100.0, 200.0)
-        event = execution.ExecutionEngine(None)._event(intent().order, OrderStatus.PLACED, 0, "x")
+        event = execution.ExecutionEngine(FakeBroker())._event(intent().order, OrderStatus.PLACED, 0, "x")
         ledger.apply(OrderReport(bot_id="Bot_A", event=event, balance=None))
         assert ledger.balance == 800.0 and ledger.positions["2330"].quantity == 2
 

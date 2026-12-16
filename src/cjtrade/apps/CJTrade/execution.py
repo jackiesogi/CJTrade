@@ -8,8 +8,6 @@ Usage::
 import asyncio
 import math
 import time
-from dataclasses import dataclass
-from dataclasses import field
 from datetime import datetime
 
 from cjtrade.apps.CJTrade import protocol
@@ -153,20 +151,12 @@ class RunBasis:
         return self.cash(state) + sum(p.market_value for p in self.positions(state))
 
 
-@dataclass
-class _PaperAccount:
-    """Per-bot ledger for the no-broker path."""
-    balance: float
-    positions: dict[str, Position] = field(default_factory=dict)
-
-
 class ExecutionEngine:
-    def __init__(self, account_client: AccountClient | None,
+    def __init__(self, account_client: AccountClient,
                  initial_balance: float = 1_000_000.0,
                  gate: RiskGate | None = None,
                  basis: RunBasis | None = None):
         self.client = account_client
-        self.initial_balance = initial_balance
         # What the bots are told their cash and positions are. The account
         # itself except in a real run, where it is the run's share of it.
         self.basis = basis or RunBasis(initial_balance)
@@ -174,7 +164,6 @@ class ExecutionEngine:
         # broker decides whether the account can do this at all; the gate
         # decides whether this strategy should, right now.
         self.gate = gate
-        self._ledger: dict[str, _PaperAccount] = {}
         # Orders the broker accepted but has not resolved: id -> (bot, order).
         # The Order is kept because a status refresh only tells us the status;
         # symbol, action, quantity and price have to come from somewhere.
@@ -202,9 +191,6 @@ class ExecutionEngine:
         # Every order id this run has sent, so none is sent twice.
         self._seen_ids: set[str] = set()
 
-    def _account_for(self, bot_id: str) -> _PaperAccount:
-        return self._ledger.setdefault(bot_id, _PaperAccount(self.initial_balance))
-
     async def execute(self, intent: OrderIntent) -> OrderReport:
         if self._closed or intent.bot_id in self._fenced:
             # Refused without a broker call: cleanup decides what is open from
@@ -223,14 +209,12 @@ class ExecutionEngine:
         if refusal is not None:
             return refusal
         self._seen_ids.add(intent.order.id)
-        if self.client is not None:
-            bot = intent.bot_id
-            self._in_flight[bot] = self._in_flight.get(bot, 0) + 1
-            try:
-                return await self._execute_via_broker(intent)
-            finally:
-                self._in_flight[bot] -= 1
-        return self._execute_paper(intent)
+        bot = intent.bot_id
+        self._in_flight[bot] = self._in_flight.get(bot, 0) + 1
+        try:
+            return await self._execute_via_broker(intent)
+        finally:
+            self._in_flight[bot] -= 1
 
     def fence(self, bot_id: str | None = None) -> None:
         """Refuse new orders from `bot_id`, or from every bot with None."""
@@ -279,10 +263,7 @@ class ExecutionEngine:
                          _at(order.created_at), order.action.value,
                          order.product.symbol, order.quantity, order.price,
                          intent.bot_id, reason)
-        if self.client is not None:
-            return await self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
-        return self._paper_report(intent, self._account_for(intent.bot_id),
-                                  OrderStatus.REJECTED, 0, reason)
+        return await self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
 
     def _outside_run(self, order: Order) -> str | None:
         """Why a real run must not send this, or None.
@@ -497,7 +478,7 @@ class ExecutionEngine:
         clock, so the caller — which just finished publishing a bar — says what
         time it is.
         """
-        if self.client is None or not self._open:
+        if not self._open:
             return []       # nothing resting, so no HTTP call
 
         try:
@@ -586,7 +567,7 @@ class ExecutionEngine:
         orders at the session close, GTC's deliberately does not, so an
         explicit cancel is the only thing that ever ends one.
         """
-        if self.client is None or not self._open:
+        if not self._open:
             return []
 
         reports = []
@@ -724,54 +705,6 @@ class ExecutionEngine:
         position = next((p for p in self.basis.positions(state) if p.symbol == symbol), None)
         return OrderReport(bot_id=intent.bot_id, event=event,
                            balance=self.basis.cash(state), position=position)
-
-    # ── paper path (no broker session) ────────────────────────────────────────
-
-    def _execute_paper(self, intent: OrderIntent) -> OrderReport:
-        acct = self._account_for(intent.bot_id)
-        order = intent.order
-        symbol, qty, price = order.product.symbol, order.quantity, order.price
-
-        if order.action == OrderAction.BUY:
-            if qty <= 0 or price * qty > acct.balance:
-                return self._paper_report(intent, acct, OrderStatus.REJECTED, 0,
-                                          "insufficient balance" if qty > 0 else "invalid qty")
-            acct.balance -= price * qty
-            pos = acct.positions.setdefault(symbol, Position(
-                symbol=symbol, quantity=0, avg_cost=0.0,
-                current_price=price, market_value=0.0,
-            ))
-            total = pos.quantity + qty
-            pos.avg_cost = (pos.quantity * pos.avg_cost + qty * price) / total
-            pos.quantity = total
-        elif order.action == OrderAction.SELL:
-            pos = acct.positions.get(symbol)
-            if not pos or pos.quantity < qty or qty <= 0:
-                return self._paper_report(intent, acct, OrderStatus.REJECTED, 0,
-                                          "no/insufficient position")
-            acct.balance += price * qty
-            pos.quantity -= qty
-            if pos.quantity == 0:
-                pos.avg_cost = 0.0
-        else:
-            return self._paper_report(intent, acct, OrderStatus.REJECTED, 0,
-                                      f"unsupported action {order.action}")
-
-        pos = acct.positions[symbol]
-        pos.current_price = price
-        pos.market_value = price * pos.quantity
-        pos.unrealized_pnl = (price - pos.avg_cost) * pos.quantity
-        return self._paper_report(intent, acct, OrderStatus.FILLED, qty, intent.reason)
-
-    def _paper_report(self, intent: OrderIntent, acct: _PaperAccount,
-                      status: OrderStatus, filled_qty: int, message: str) -> OrderReport:
-        symbol = intent.order.product.symbol
-        return OrderReport(
-            bot_id=intent.bot_id,
-            event=self._event(intent.order, status, filled_qty, message),
-            balance=acct.balance,
-            position=acct.positions.get(symbol),
-        )
 
     # ── shared ────────────────────────────────────────────────────────────────
 
