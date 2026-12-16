@@ -12,6 +12,7 @@ ODD = OrderLot.IntraDayOdd
 
 # 2025-09-01 is a Monday, 2025-09-06/07 are Sat/Sun.
 MON = date(2025, 9, 1)
+TUE = date(2025, 9, 2)
 FRI = date(2025, 9, 5)
 SAT = date(2025, 9, 6)
 
@@ -60,21 +61,21 @@ class TestOddLotSessions:
         assert CAL.is_open(ODD, at(MON, 9, 5)) is False
         assert CAL.is_open(ODD, at(MON, 9, 10)) is True
 
-    def test_after_hours_odd_window(self):
-        assert CAL.is_open(ODD, at(MON, 13, 35)) is False
-        assert CAL.is_open(ODD, at(MON, 13, 40)) is True
-        assert CAL.is_open(ODD, at(MON, 14, 30)) is True
-        assert CAL.is_open(ODD, at(MON, 14, 31)) is False
+    def test_intraday_odd_ends_at_the_regular_close(self):
+        """盤後零股 (13:40-14:30) is another order, not an IntraDayOdd one."""
+        assert CAL.is_open(ODD, at(MON, 13, 30)) is True
+        assert CAL.is_open(ODD, at(MON, 13, 31)) is False
+        assert CAL.is_open(ODD, at(MON, 14, 0)) is False
 
     def test_regular_lot_is_closed_in_the_odd_window(self):
         assert CAL.is_open(COMMON, at(MON, 14, 0)) is False
 
-    def test_odd_lot_expires_at_the_later_close(self):
-        assert CAL.close_of(ODD, at(MON, 9, 30)) == at(MON, 14, 30)
+    def test_odd_lot_expires_at_the_regular_close(self):
+        assert CAL.close_of(ODD, at(MON, 9, 30)) == at(MON, 13, 30)
 
     def test_session_at_names_the_session(self):
         assert CAL.session_at(ODD, at(MON, 10, 0)).name == "intraday_odd"
-        assert CAL.session_at(ODD, at(MON, 14, 0)).name == "after_hours_odd"
+        assert CAL.session_at(ODD, at(MON, 14, 0)) is None
         assert CAL.session_at(ODD, at(MON, 9, 0)) is None
 
 
@@ -97,5 +98,5 @@ class TestNextOpen:
     def test_saturday_skips_to_monday(self):
         assert CAL.next_open(COMMON, at(SAT, 11, 0)) == at(date(2025, 9, 8), 9, 0)
 
-    def test_odd_lot_second_session_same_day(self):
-        assert CAL.next_open(ODD, at(MON, 13, 35)) == at(MON, 13, 40)
+    def test_odd_lot_after_the_close_opens_next_morning_at_0910(self):
+        assert CAL.next_open(ODD, at(MON, 13, 35)) == at(TUE, 9, 10)
