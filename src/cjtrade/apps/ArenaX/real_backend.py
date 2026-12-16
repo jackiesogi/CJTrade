@@ -3,11 +3,9 @@ from datetime import datetime
 from typing import List
 from typing import Optional
 
+from cjtrade.apps.ArenaX.base_backend import _rejected
 from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
 from cjtrade.apps.ArenaX.market_data import ArenaX_RealMarket
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NEGATIVE_PRICE
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NEGATIVE_QUANTITY
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NOT_FOUND_FOR_COMMIT
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import one_line
@@ -259,9 +257,9 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
     def place_order(self, order: Order) -> OrderResult:
         """Validate then forward order to real broker; track locally if accepted."""
         if not self._is_valid_price(order):
-            return REJECTED_ORDER_NEGATIVE_PRICE(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to invalid price (must be positive).", order.opt_field)
         if not self._is_valid_quantity(order):
-            return REJECTED_ORDER_NEGATIVE_QUANTITY(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to invalid quantity (must be positive).", order.opt_field)
 
         try:
             if not self.real_account.is_connected():
@@ -319,7 +317,7 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
         """
         order = next((o for o in self.account_state.orders_placed if o.id == order_id), None)
         if not order:
-            return REJECTED_ORDER_NOT_FOUND_FOR_COMMIT(order_id)
+            return _rejected(order_id, "Specified order id not found for commit.")
 
         self.account_state.orders_placed.remove(order)
         self.account_state.orders_committed.append(order)
