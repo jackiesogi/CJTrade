@@ -256,3 +256,33 @@ class TestRelogin:
         with pytest.raises(ValueError):
             live_broker.get_balance()
         assert len(_FakeShioaji.instances) == 1
+
+    def test_a_retry_that_fails_on_the_new_session_marks_it_lost(self, live_broker, monkeypatch):
+        def lost(self):
+            raise sj.ShioajiConnectionError(_LOST)
+        monkeypatch.setattr(_FakeShioaji, "account_balance", lost)
+
+        with pytest.raises(sj.ShioajiConnectionError):
+            live_broker.get_balance()
+
+        assert live_broker._session_lost is True
+
+    def test_a_login_onto_a_session_still_down_keeps_the_backoff(self, live_broker, monkeypatch):
+        def lost(self):
+            raise sj.ShioajiConnectionError(_LOST)
+        monkeypatch.setattr(_FakeShioaji, "account_balance", lost)
+
+        with pytest.raises(sj.ShioajiConnectionError):
+            live_broker.get_balance()
+        with pytest.raises(ConnectionError, match="next re-login in"):
+            live_broker.get_balance()
+
+        assert len(_FakeShioaji.instances) == 2      # one re-login, not one per call
+
+    def test_the_backoff_resets_once_a_call_goes_through(self, live_broker):
+        _lose_session(live_broker.api)
+
+        assert live_broker.get_balance() == 1234.0
+
+        assert live_broker._next_relogin == 0.0
+        assert live_broker._relogin_backoff == live_broker._RELOGIN_MIN_S

@@ -113,6 +113,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
     _RELOGIN_MIN_S = 30.0
     _RELOGIN_MAX_S = 600.0
     _session_lost = False
+    _next_relogin = 0.0
 
 
     def connect(self) -> bool:
@@ -200,10 +201,17 @@ class SinopacBrokerAPI(BrokerAPIBase):
             self.api = api
             if self._shioaji_callback_registered:
                 self._setup_shioaji_order_callback()
+            # The backoff stays until a broker call goes through
+            # (_session_healthy): a login that succeeds onto a session that
+            # still answers NotReady must not reset the login budget.
             self._session_lost = False
+            log.warning("re-logged in to Sinopac after session loss")
+
+    def _session_healthy(self) -> None:
+        """A broker call went through: the next loss starts from the shortest backoff."""
+        if self._next_relogin:
             self._next_relogin = 0.0
             self._relogin_backoff = self._RELOGIN_MIN_S
-            log.warning("re-logged in to Sinopac after session loss")
 
     def _call(self, fn, retry: bool = True):
         """Run ``fn(self.api)``, re-logging in first if the session is lost.
@@ -214,7 +222,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
         if self._session_lost:
             self._relogin()
         try:
-            return fn(self.api)
+            result = fn(self.api)
         except Exception as e:
             if not _is_session_lost(e):
                 raise
@@ -223,7 +231,14 @@ class SinopacBrokerAPI(BrokerAPIBase):
                 raise
             log.warning("session lost, re-login and retry: %s", e)
             self._relogin()
-            return fn(self.api)
+            try:
+                result = fn(self.api)
+            except Exception as again:
+                if _is_session_lost(again):
+                    self._session_lost = True    # the new session is down too
+                raise
+        self._session_healthy()
+        return result
 
 
     def disconnect(self) -> None:
