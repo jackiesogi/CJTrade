@@ -82,12 +82,12 @@ class TestLoadRoster:
 class TestArenaxPort:
     def test_each_mode_has_its_own_default_port(self, monkeypatch):
         monkeypatch.delenv("ARENAX_PORT", raising=False)
-        assert [engine.arenax_port(m) for m in ("demo", "backtest", "paper")] == \
-            [8801, 8802, 8803]
+        assert [engine.arenax_port(m) for m in ("demo", "backtest", "paper", "real")] == \
+            [8801, 8802, 8803, 8888]
 
     def test_an_unknown_mode_falls_back_to_the_backtest_port(self, monkeypatch):
         monkeypatch.delenv("ARENAX_PORT", raising=False)
-        assert engine.arenax_port("real") == 8802
+        assert engine.arenax_port("nosuchmode") == 8802
 
     def test_arenax_port_in_the_environment_wins(self, monkeypatch):
         monkeypatch.setenv("ARENAX_PORT", "19001")

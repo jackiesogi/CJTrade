@@ -393,7 +393,7 @@ function idleBotCard(b) {
     const control = off
         ? `<button onclick="enableBotStrategy(${b.strategy_id}, event)"
              class="btn sm">Enable</button>`
-        : `<button onclick="disableBotStrategy(${b.strategy_id}, ${JSON.stringify(b.name)}, event)"
+        : `<button onclick="disableBotStrategy(${b.strategy_id}, ${esc(JSON.stringify(b.name))}, event)"
              class="btn sm">Disable</button>`;
     return `<div onclick="openStrategyFromBots(${b.strategy_id})"
          class="bot draft ${off ? 'off' : ''}">
@@ -432,7 +432,7 @@ function liveBotCard(b) {
      * from here: the engine's built-in bots are not rows in this database, so
      * there is nothing to set a flag on. */
     const control = (b.strategy_id && !stopped)
-        ? `<button onclick="disableBotStrategy(${b.strategy_id}, ${JSON.stringify(b.name)}, event)"
+        ? `<button onclick="disableBotStrategy(${b.strategy_id}, ${esc(JSON.stringify(b.name))}, event)"
              class="btn sm danger"
              title="Stops this bot now and cancels its resting orders. Does not sell what it holds.">Stop</button>`
         : '';

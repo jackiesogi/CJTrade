@@ -222,16 +222,14 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
     # ─── Market data ───────────────────────────────────────────────────────────
 
     def snapshot(self, symbol: str) -> Snapshot:
-        """Fetch live snapshot from real broker."""
-        try:
-            if not self.real_account.is_connected():
-                self.real_account.connect()
-            snapshots = self.market_data.get_snapshots([symbol])
-            if snapshots:
-                return snapshots[0]
-        except Exception as exc:
-            log.warning("snapshot %s failed, using fallback: %s", symbol, exc)
-        return self._create_fallback_snapshot(symbol, datetime.now())
+        """Fetch live snapshot from real broker. Raises on failure, never invents a price."""
+        if not self.real_account.is_connected():
+            self.real_account.connect()
+        snapshots = self.market_data.get_snapshots([symbol])
+        if not snapshots:
+            raise ConnectionError(
+                f"the broker returned no snapshot for {symbol}; its session is probably down")
+        return snapshots[0]
 
     def kbars(self, symbol: str, start: str, end: str, interval: str = "1m") -> List[Kbar]:
         """Fetch kbars from real broker."""
