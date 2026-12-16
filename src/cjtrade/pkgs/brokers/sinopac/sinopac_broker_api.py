@@ -1,6 +1,8 @@
 import json
 import math
 import os
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,16 @@ from cjtrade.pkgs.models.rank_type import *
 from cjtrade.pkgs.models.trade import *
 
 log = get_logger("brokers.sinopac")
+
+
+def _is_session_lost(e: Exception) -> bool:
+    """True when shioaji failed because its session is gone, not the request."""
+    if isinstance(e, getattr(sj, "AuthError", ())):
+        return True
+    msg = str(e)
+    return (isinstance(e, getattr(sj, "ShioajiConnectionError", ()))
+            and ("SessionNotEstablished" in msg or "NotReady" in msg))
+
 
 class SinopacBrokerAPI(BrokerAPIBase):
     """Broker API for Sinopac, built on shioaji.
@@ -92,6 +104,16 @@ class SinopacBrokerAPI(BrokerAPIBase):
         self._order_callbacks = []
         self._order_status_cache = {}  # {order_id: OrderStatus}
 
+        # Re-login after a lost session; backoff keeps under login()'s 1000/day
+        self._session_lost = False
+        self._relogin_lock = threading.Lock()
+        self._next_relogin = 0.0           # time.monotonic() of the earliest retry
+        self._relogin_backoff = self._RELOGIN_MIN_S
+
+    _RELOGIN_MIN_S = 30.0
+    _RELOGIN_MAX_S = 600.0
+    _session_lost = False
+
 
     def connect(self) -> bool:
         """Log in, activate the CA certificate and open the local mirror database.
@@ -112,14 +134,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
         try:
             # self._load_trade_history()
 
-            self.api.login(
-                api_key=self.api_key,
-                secret_key=self.secret_key,
-            )
-            self.api.activate_ca(
-                ca_path=self.ca_path,
-                ca_passwd=self.ca_password,
-            )
+            self._login(self.api)
             self._connected = True
 
             self.db = connect_sqlite(database=self.db_path)
@@ -133,6 +148,82 @@ class SinopacBrokerAPI(BrokerAPIBase):
             log.error("conn failed: %s", e)
             self._connected = False
             return False
+
+
+    def _login(self, api) -> None:
+        """Log ``api`` in, activate the CA and watch for its session going down."""
+        api.login(api_key=self.api_key, secret_key=self.secret_key)
+        api.activate_ca(ca_path=self.ca_path, ca_passwd=self.ca_password)
+        if hasattr(api, "set_session_down_callback"):
+            api.set_session_down_callback(lambda: self._on_session_down(api))
+
+    def _on_session_down(self, api) -> None:
+        # Runs on shioaji's thread: only flag it, the next call re-logs in.
+        if api is self.api:
+            log.warning("shioaji session down, will re-login on next call")
+            self._session_lost = True
+
+    def _relogin(self) -> None:
+        """Replace the lost shioaji session with a freshly logged-in one.
+
+        Raises
+        ------
+        ConnectionError
+            Still inside the backoff window, or the new login failed.
+
+        Warnings
+        --------
+        Makes network calls. Re-registers the order callback on the new session.
+        """
+        with self._relogin_lock:
+            if not self._session_lost:
+                return  # another thread already did it
+            now = time.monotonic()
+            if now < self._next_relogin:
+                raise ConnectionError(
+                    f"Sinopac session lost; next re-login in {self._next_relogin - now:.0f}s")
+            self._next_relogin = now + self._relogin_backoff
+            self._relogin_backoff = min(self._relogin_backoff * 2, self._RELOGIN_MAX_S)
+
+            try:
+                self.api.logout()
+            except Exception as e:
+                log.debug("logout of lost session failed: %s", e)
+
+            try:
+                api = sj.Shioaji(simulation=self.simulation)
+                self._login(api)
+            except Exception as e:
+                log.error("re-login failed: %s", e)
+                raise ConnectionError(f"Sinopac re-login failed: {e}") from e
+
+            self.api = api
+            if self._shioaji_callback_registered:
+                self._setup_shioaji_order_callback()
+            self._session_lost = False
+            self._next_relogin = 0.0
+            self._relogin_backoff = self._RELOGIN_MIN_S
+            log.warning("re-logged in to Sinopac after session loss")
+
+    def _call(self, fn, retry: bool = True):
+        """Run ``fn(self.api)``, re-logging in first if the session is lost.
+
+        With ``retry`` a call that fails on a lost session runs once more on
+        the new one. Order placement passes ``retry=False``: never send twice.
+        """
+        if self._session_lost:
+            self._relogin()
+        try:
+            return fn(self.api)
+        except Exception as e:
+            if not _is_session_lost(e):
+                raise
+            self._session_lost = True
+            if not retry:
+                raise
+            log.warning("session lost, re-login and retry: %s", e)
+            self._relogin()
+            return fn(self.api)
 
 
     def disconnect(self) -> None:
@@ -209,7 +300,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
 
         try:
             # Get position (inventory) via shioaji api (in shares)
-            positions = self.api.list_positions(unit=sj.Unit.Share)
+            positions = self._call(lambda api: api.list_positions(unit=sj.Unit.Share))
             result = []
 
             for pos in positions:
@@ -249,7 +340,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
         if not self._connected:
             raise ConnectionError("Not connected to broker")
 
-        account_status = self.api.account_balance()
+        account_status = self._call(lambda api: api.account_balance())
         return account_status.acc_balance
 
 
@@ -283,13 +374,10 @@ class SinopacBrokerAPI(BrokerAPIBase):
         if not self._connected:
             raise ConnectionError("Not connected to broker")
 
-        sinopac_product = _to_sinopac_product(self.api, product)
         received_bidask = []
 
         def quote_callback(exchange, bidask):
             received_bidask.append(bidask)
-
-        self.api.quote.set_on_bidask_stk_v1_callback(quote_callback)
 
         subscribe_kwargs = {
             "quote_type": sj.QuoteType.BidAsk,
@@ -298,9 +386,14 @@ class SinopacBrokerAPI(BrokerAPIBase):
         if intraday_odd:
             subscribe_kwargs["intraday_odd"] = True
 
-        self.api.quote.subscribe(sinopac_product, **subscribe_kwargs)
+        def subscribe(api):
+            contract = _to_sinopac_product(api, product)
+            api.quote.set_on_bidask_stk_v1_callback(quote_callback)
+            api.quote.subscribe(contract, **subscribe_kwargs)
+            return contract
 
-        import time
+        sinopac_product = self._call(subscribe)
+
         timeout = 5
         start = time.time()
         while not received_bidask and (time.time() - start) < timeout:
@@ -378,7 +471,6 @@ class SinopacBrokerAPI(BrokerAPIBase):
         if end_dt <= start_dt:
             return []
 
-        sinopac_product = _to_sinopac_product(self.api, product)
         base_kbars: List[Kbar] = []
         window_start = start_dt
 
@@ -390,11 +482,10 @@ class SinopacBrokerAPI(BrokerAPIBase):
             # used to. Windows are half-open and advance by their own end, so
             # no bar is fetched twice and none is skipped.
             try:
-                kbars_1m = self.api.kbars(
-                    contract=sinopac_product,
-                    start=window_start.strftime("%Y-%m-%d"),
-                    end=(window_end - timedelta(days=1)).strftime("%Y-%m-%d"),
-                )
+                w_start = window_start.strftime("%Y-%m-%d")
+                w_end = (window_end - timedelta(days=1)).strftime("%Y-%m-%d")
+                kbars_1m = self._call(lambda api: api.kbars(
+                    contract=_to_sinopac_product(api, product), start=w_start, end=w_end))
                 base_kbars.extend(_from_sinopac_kbar(kbars_1m, product.symbol))
             except Exception as e:
                 # Still raised rather than returning what arrived so far.
@@ -452,8 +543,8 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise ConnectionError("Not connected to broker")
 
         def fetch():
-            sinopac_products = [_to_sinopac_product(self.api, p) for p in products]
-            sinopac_snapshots = self.api.snapshots(sinopac_products)
+            sinopac_snapshots = self._call(lambda api: api.snapshots(
+                [_to_sinopac_product(api, p) for p in products]))
             cj_snapshots = []
             for snapshot in sinopac_snapshots:
                 cj_snapshot = _from_sinopac_snapshot(snapshot)
@@ -539,11 +630,11 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise ConnectionError("Not connected to broker")
         try:
             sj_rank_type = _to_sinopac_ranktype(by)
-            movers = self.api.scanners(
+            movers = self._call(lambda api: api.scanners(
                 scanner_type=sj_rank_type,
                 ascending=ascending,
                 count=top_n
-            )  # Returns a List[shioaji.data.ChangePercentRank]
+            ))  # Returns a List[shioaji.data.ChangePercentRank]
             codes = [mover.code for mover in movers]
             names = [mover.name for mover in movers]
             cj_snapshots = self.get_snapshots([Product(symbol=code) for code in codes])
@@ -592,9 +683,9 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise NotImplementedError("GTC orders are not yet supported in Sinopac")
 
         try:
-            sinopac_product = _to_sinopac_product(self.api, order.product)
-            sinopac_order = _to_sinopac_order(self.api, order)
-            sinopac_trade = self.api.place_order(sinopac_product, sinopac_order)
+            sinopac_trade = self._call(lambda api: api.place_order(
+                _to_sinopac_product(api, order.product), _to_sinopac_order(api, order)),
+                retry=False)
             sj_order_id = getattr(getattr(sinopac_trade, "order", None), "id", None)
             if not sj_order_id:
                 raise ValueError("Sinopac returned no order id")
@@ -659,7 +750,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise ConnectionError("Not connected to broker")
         try:
             # Update status to refresh all trade information
-            self.api.update_status(self.api.stock_account)
+            self._call(lambda api: api.update_status(api.stock_account))
 
             res = []
             log.debug("order map: %s", cj_sj_order_map)
@@ -717,8 +808,10 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise ConnectionError("Not connected to broker")
 
         try:
-            self.api.update_status(self.api.stock_account)
-            trade_obj = _retrieve_sinopac_trade_by_cj_order_id(api=self.api, db_conn=self.db, cj_order_id=order_id)
+            def find(api):
+                api.update_status(api.stock_account)
+                return _retrieve_sinopac_trade_by_cj_order_id(api=api, db_conn=self.db, cj_order_id=order_id)
+            trade_obj = self._call(find)
 
             if trade_obj is None:
                 raise Exception(f"Order with ID {order_id} not found")
@@ -726,8 +819,8 @@ class SinopacBrokerAPI(BrokerAPIBase):
             if trade_obj.status.status in [sj.OrderStatus.Filled, sj.OrderStatus.Cancelled, sj.OrderStatus.Failed]:
                 raise Exception(f"Cannot be cancelled because it is already {trade_obj.status.status}")
 
-            self.api.cancel_order(trade_obj)
-            self.api.update_status(self.api.stock_account)
+            self._call(lambda api: api.cancel_order(trade_obj), retry=False)
+            self._call(lambda api: api.update_status(api.stock_account))
             update_order_status_to_db(conn=self.db, oid=order_id, status='CANCELLED')
 
             return _from_sinopac_result(trade_obj)
@@ -765,8 +858,10 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise ConnectionError("Not connected to broker")
 
         try:
-            self.api.update_status()  # Refresh status
-            trades = self.api.list_trades()
+            def fetch(api):
+                api.update_status()  # Refresh status
+                return api.list_trades()
+            trades = self._call(fetch)
 
             orders = []
 

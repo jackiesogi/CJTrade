@@ -133,3 +133,126 @@ class TestPlaceOrder:
         assert isinstance(result, OrderResult)
         assert result.status == OrderStatus.REJECTED
         assert "Order failed" in result.message
+
+
+# ── SinopacBrokerAPI: re-login after a lost session ──────────────────────────
+
+_LOST = "Session error SolClient send request, code: NotReady, SubCode(SessionNotEstablished)"
+
+
+class _FakeShioaji:
+    """Shioaji stand-in that counts logins and serves a fixed balance."""
+
+    instances = []
+
+    def __init__(self, **kw):
+        self.logins = 0
+        self.logged_out = False
+        self.on_down = None
+        self.balance_calls = 0
+        _FakeShioaji.instances.append(self)
+
+    def login(self, **kw):
+        self.logins += 1
+
+    def activate_ca(self, **kw):
+        pass
+
+    def logout(self):
+        self.logged_out = True
+
+    def set_session_down_callback(self, cb):
+        self.on_down = cb
+
+    def set_order_callback(self, cb):
+        self.order_cb = cb
+
+    def account_balance(self):
+        self.balance_calls += 1
+        return types.SimpleNamespace(acc_balance=1234.0)
+
+    def place_order(self, contract, order):
+        raise sj.ShioajiConnectionError(_LOST)
+
+
+@pytest.fixture
+def live_broker(tmp_db, monkeypatch):
+    """A broker connected through _FakeShioaji."""
+    _FakeShioaji.instances = []
+    monkeypatch.setattr(sj, "Shioaji", _FakeShioaji)
+    b = SinopacBrokerAPI(api_key="k", secret_key="s", ca_path="p", ca_passwd="pw")
+    assert b.connect()
+    return b
+
+
+def _lose_session(api):
+    def lost():
+        raise sj.ShioajiConnectionError(_LOST)
+    api.account_balance = lost
+
+
+class TestRelogin:
+    def test_a_call_on_a_lost_session_relogs_in_and_retries(self, live_broker):
+        first = live_broker.api
+        _lose_session(first)
+
+        assert live_broker.get_balance() == 1234.0
+        assert live_broker.api is not first
+        assert first.logged_out
+        assert live_broker.api.logins == 1
+
+    def test_session_down_event_relogs_in_before_the_next_call(self, live_broker):
+        first = live_broker.api
+        first.on_down()
+
+        assert live_broker.get_balance() == 1234.0
+        assert live_broker.api is not first
+        assert first.balance_calls == 0
+
+    def test_session_down_from_a_replaced_session_is_ignored(self, live_broker):
+        first = live_broker.api
+        first.on_down()
+        live_broker.get_balance()
+
+        first.on_down()
+
+        assert live_broker._session_lost is False
+
+    def test_relogin_is_not_retried_inside_the_backoff_window(self, live_broker, monkeypatch):
+        def refuse(self, **kw):
+            raise RuntimeError("login refused")
+        monkeypatch.setattr(_FakeShioaji, "login", refuse)
+        _lose_session(live_broker.api)
+
+        with pytest.raises(ConnectionError, match="re-login failed"):
+            live_broker.get_balance()
+        with pytest.raises(ConnectionError, match="next re-login in"):
+            live_broker.get_balance()
+        assert len(_FakeShioaji.instances) == 2
+
+    def test_an_order_on_a_lost_session_is_rejected_not_resent(self, live_broker, sample_order, monkeypatch):
+        monkeypatch.setattr(sinopac_broker_api, "_to_sinopac_product", lambda api, product: object())
+        monkeypatch.setattr(sinopac_broker_api, "_to_sinopac_order", lambda api, order: object())
+
+        result = live_broker.place_order(sample_order)
+
+        assert result.status == OrderStatus.REJECTED
+        assert len(_FakeShioaji.instances) == 1
+        assert live_broker._session_lost is True
+
+    def test_order_callback_is_registered_again_on_the_new_session(self, live_broker):
+        live_broker.register_order_callback(lambda event: None)
+        live_broker.api.on_down()
+
+        live_broker.get_balance()
+
+        assert hasattr(live_broker.api, "order_cb")
+
+    def test_other_errors_do_not_trigger_relogin(self, live_broker):
+        def broken():
+            raise ValueError("bad request")
+        live_broker.api.account_balance = broken
+
+        with pytest.raises(ValueError):
+            live_broker.get_balance()
+        assert len(_FakeShioaji.instances) == 1
