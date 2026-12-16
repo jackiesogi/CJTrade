@@ -103,16 +103,6 @@ class EngineClient:
             raise EngineUnavailable(f"{url}: HTTP {resp.status_code} {detail}")
         return resp.json()
 
-    async def is_up(self) -> bool:
-        try:
-            await self._get("/health")
-            return True
-        except EngineUnavailable:
-            return False
-
-    async def health(self) -> dict:
-        return await self._get("/health")
-
     async def status(self) -> dict:
         """Everything about the run in one read: config, progress, equity,
         risk, and each bot's last report."""

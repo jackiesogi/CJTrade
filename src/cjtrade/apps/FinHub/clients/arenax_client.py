@@ -105,26 +105,10 @@ class ArenaXClient:
         except BrokerError:
             return False
 
-    async def login(self) -> bool:
-        """Validate the API key.
-
-        Worth knowing what this does and does not buy: the server checks the
-        key here and then enforces nothing per route. So this confirms FinHub
-        is pointed at a server that expects this key; it is not what protects
-        the account. The loopback bind is.
-        """
-        body = await self._request("POST", "/api/v1/session",
-                                   json={"api_key": self.api_key})
-        return bool(body.get("ok"))
-
     async def info(self) -> dict:
         """Which server this is and what it trades on (GET /api/v1/info).
         Answered while warming up, like /health."""
         return await self._request("GET", "/api/v1/info")
-
-    async def config(self) -> dict:
-        """The server's resolved config, secrets withheld by the server."""
-        return await self._request("GET", "/api/v1/config")
 
     # ── account  (shell: balance, lspos, lsodr) ───────────────────────────────
 
@@ -228,11 +212,6 @@ class ArenaXClient:
         return {"order_id": order_id,
                 "status": result.get("status", "UNKNOWN"),
                 "message": result.get("message", "")}
-
-    async def refresh_order(self, order_id: str) -> dict:
-        """Re-check one order against the market. A read, despite the effect."""
-        body = await self._request("GET", f"/api/v1/orders/{segment(order_id, ORDER_ID, 'order id')}")
-        return body.get("result") or {}
 
     async def cancel_all(self) -> list:
         """Cancel every order the broker will still accept a cancel for.
