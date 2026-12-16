@@ -412,11 +412,22 @@ function idleBotCard(b) {
     </div>`;
 }
 
-/* A bot the engine is reporting on. Same shape as the dashboard's card, with
- * the strategy's name when we know it and the bot id underneath — the id is
+/* A bot the engine is reporting on, on the dashboard and the bots page alike.
+ * The strategy's name when we know it, and the bot id underneath — the id is
  * what the engine's log and the detail panel are keyed by. */
 function liveBotCard(b) {
-    const s = b.status || {};
+    if (!b.status) {
+        /* Null, not absent: the engine spawned this bot and it has never
+         * reported. Showing it as silent beats it vanishing from the grid. */
+        return `<div class="bot warn" style="cursor:default">
+            <div class="bot-head" style="margin-bottom:8px">
+                <span class="bot-name">${esc(b.name || b.bot_id)}</span>
+                <span class="status warn small">Silent</span>
+            </div>
+            <p class="small muted">Spawned but has not reported a bar yet.</p>
+        </div>`;
+    }
+    const s = b.status;
     const mon = s.monitors || {};
     const inflight = Object.entries(s.inflight || {});
     const tiles = HEADLINE_MONITORS.filter(k => k in mon).map(k =>
@@ -436,7 +447,7 @@ function liveBotCard(b) {
              class="btn sm danger"
              title="Stops this bot now and cancels its resting orders. Does not sell what it holds.">Stop</button>`
         : '';
-    const subtitle = b.kind === 'engine'
+    const subtitle = b.name === b.bot_id
         ? `bar ${int(s.bar_index)}`
         : `${esc(b.bot_id)} · bar ${int(s.bar_index)}`;
     return `<div onclick="openBotDetail('${esc(b.bot_id)}')" class="bot">
@@ -556,6 +567,7 @@ async function restoreExamples() {
     }
 }
 
+/* The dashboard's live bots: the engine's report, keyed by bot id. */
 function renderBotCards(bots, containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
@@ -564,41 +576,8 @@ function renderBotCards(bots, containerId) {
         container.innerHTML = '<p class="muted">No bots reported.</p>';
         return;
     }
-    container.innerHTML = ids.map(id => {
-        const s = bots[id];
-        if (!s) {
-            /* Null, not absent: the engine spawned this bot and it has never
-             * reported. Showing it as silent beats it vanishing from the grid. */
-            return `<div class="bot warn" style="cursor:default">
-                <div class="bot-head" style="margin-bottom:8px">
-                    <span class="bot-name">${esc(id)}</span>
-                    <span class="status warn small">Silent</span>
-                </div>
-                <p class="small muted">Spawned but has not reported a bar yet.</p>
-            </div>`;
-        }
-        const mon = s.monitors || {};
-        const inflight = Object.entries(s.inflight || {});
-        const tiles = HEADLINE_MONITORS.filter(k => k in mon).map(k =>
-            `<div><div class="tile-label">${esc(k.replace(/_/g, ' '))}</div>
-                  <div class="tile-value">${esc(mon[k])}</div></div>`).join('');
-        return `<div onclick="openBotDetail('${esc(id)}')" class="bot">
-            <div class="bot-head">
-                <div class="grow">
-                    <div class="bot-name">${esc(id)}</div>
-                    <div class="bot-meta mono">bar ${int(s.bar_index)}</div>
-                </div>
-                <div class="bot-side">
-                    <div class="bot-cash">${num(s.balance, 0)}</div>
-                    <div class="bot-meta">cash</div>
-                </div>
-            </div>
-            <div class="tiles">${tiles}</div>
-            ${s.bars_dropped ? `<p class="bot-warn">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
-            ${inflight.length ? `<p class="bot-meta mt8">In flight: ${inflight.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ')}</p>` : ''}
-            ${mon.last_decision ? `<p class="bot-note">${esc(mon.last_decision)}</p>` : ''}
-        </div>`;
-    }).join('');
+    container.innerHTML = ids.map(id =>
+        liveBotCard({bot_id: id, name: id, kind: 'live', status: bots[id]})).join('');
 }
 
 function openBotDetail(botId) {
