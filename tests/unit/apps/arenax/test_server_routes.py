@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 from cjtrade.apps.ArenaX import brokerside_server as bss
+from cjtrade.apps.ArenaX import server_config
 from cjtrade.apps.ArenaX.backtest_backend import ArenaX_Backend_Historical
 from cjtrade.apps.ArenaX.brokerside_server import ArenaX_BrokerSideServer
 from cjtrade.apps.ArenaX.brokerside_server import DataReadiness
@@ -223,7 +224,7 @@ class TestSession:
 
 class TestConfigRoute:
     def test_secrets_in_the_config_are_withheld(self, client, monkeypatch):
-        monkeypatch.setitem(bss.external_config, "api_key", "live-key")
+        monkeypatch.setitem(server_config.external_config, "api_key", "live-key")
         body = client.get("/api/v1/config").get_json()
         assert body["credentials"]["api_key"] == "<redacted>"
         assert "live-key" not in str(body)
@@ -616,18 +617,18 @@ class TestDescribeAccount:
         return NS(broker_api=api, get_broker_name=lambda: "sinopac")
 
     def test_production_or_simulation_and_only_the_last_four_digits(self):
-        from cjtrade.apps.ArenaX.brokerside_server import _describe_account
+        from cjtrade.apps.ArenaX.server_config import _describe_account
         assert _describe_account(self.account(False)) == {
             "broker": "sinopac", "simulation": False, "connected": True,
             "account": "****6789"}
         assert _describe_account(self.account(True))["simulation"] is True
 
     def test_no_account_read_yet_is_none_not_a_guess(self):
-        from cjtrade.apps.ArenaX.brokerside_server import _describe_account
+        from cjtrade.apps.ArenaX.server_config import _describe_account
         assert _describe_account(self.account(False, account_id=None))["account"] is None
 
     def test_a_backend_without_a_broker_session_has_no_account(self):
-        from cjtrade.apps.ArenaX.brokerside_server import _describe_account
+        from cjtrade.apps.ArenaX.server_config import _describe_account
         assert _describe_account(None) is None
 
 

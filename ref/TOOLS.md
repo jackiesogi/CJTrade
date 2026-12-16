@@ -185,7 +185,7 @@ arenaxd cannot start:
 
 證交稅寫死：股票 0.3%、ETF（代號 0 開頭）0.1%，只在賣出時收。
 
-### HTTP 路由（`brokerside_server.py`）
+### HTTP 路由（`server_routes.py`）
 
 時間一律是 naive Asia/Taipei ISO 8601。backend 還沒啟動時，除了 `/health`、`/api/v1/backend`、`/docs`、`/openapi.json` 之外都回 503。
 
