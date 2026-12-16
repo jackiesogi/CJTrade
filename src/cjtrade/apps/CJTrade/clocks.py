@@ -39,6 +39,9 @@ class RealtimeClock:
     async def sleep(self, market_seconds: float) -> None:
         await asyncio.sleep(market_seconds)
 
+    def release(self) -> None:
+        """Nothing to give back: this clock never held the server's."""
+
 
 class ScaledClock:
     """
@@ -81,6 +84,9 @@ class ScaledClock:
                 -slack * 1000, skipped, wall * 1000, self.speed)
             self._deadline = time.monotonic()      # re-baseline, don't accrue debt
 
+    def release(self) -> None:
+        """Nothing to give back: the server drove its own clock throughout."""
+
 
 class ReplayClock:
     """
@@ -118,6 +124,15 @@ class ReplayClock:
     @property
     def finished(self) -> bool:
         return self.i >= len(self.timestamps) - 1
+
+    def release(self) -> None:
+        """Hand the server its clock back, running again from where the run left it.
+
+        The run held it frozen and stepped it bar by bar; without this a reused
+        server stays frozen, so nothing placed on it afterwards fills or expires.
+        """
+        self.mw.resume_time_progress()
+        log_clock.info("replay: clock handed back to the server @%s", f"{self.now:%Y-%m-%d %H:%M}")
 
     @property
     def now(self) -> datetime:

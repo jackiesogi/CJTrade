@@ -34,6 +34,9 @@ class FakeMiddleware:
     def set_timeline_origin(self, **kw):
         self.origin = kw
 
+    def resume_time_progress(self):
+        self.resumed = True
+
     def get_config(self):
         return {"settings": {"preload_days": {"value": self.days, "from": "--preload-days"}}}
 
@@ -227,3 +230,14 @@ class TestRealtimeClock:
         clock = clocks.RealtimeClock()
         asyncio.run(clock.sleep(60))
         assert waits == [60] and clock.finished is False
+
+
+class TestRelease:
+    def test_a_replay_clock_resumes_the_server_clock(self):
+        mw = FakeMiddleware()
+        clocks.ReplayClock(mw, minutes(0, 1)).release()
+        assert mw.resumed is True
+
+    @pytest.mark.parametrize("clock", [clocks.RealtimeClock(), clocks.ScaledClock(60.0)])
+    def test_a_clock_that_never_held_the_server_has_nothing_to_give_back(self, clock):
+        clock.release()
