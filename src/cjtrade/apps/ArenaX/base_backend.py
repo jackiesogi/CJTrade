@@ -461,8 +461,10 @@ class ArenaX_BackendBase:
         market.create_historical_market(symbol, self.num_days_preload)
 
     def snapshot(self, symbol: str) -> Snapshot:
+        """The day so far for `symbol` at the market clock. Raises LookupError
+        when there are no bars to build it from; never invents a price."""
         if not hasattr(self, "market"):
-            return self._create_fallback_snapshot(symbol, datetime.now())
+            raise LookupError(f"no market data on this backend for {symbol}")
         self._check_if_any_order_filled()
         self._ensure_market(symbol)
 
@@ -489,8 +491,7 @@ class ArenaX_BackendBase:
                 # of a session (the data starts at 09:01, not 09:00) this
                 # reports the previous session's figures, which is what a
                 # pre-open snapshot should say. Keying on the requested day
-                # would slice to nothing and fall through to the random
-                # fallback snapshot below.
+                # would slice to nothing and raise below.
                 day_start = int(data.index.searchsorted(
                     data.index[data_idx].normalize()
                 ))
@@ -526,7 +527,7 @@ class ArenaX_BackendBase:
                     )
                     return snap
 
-        return self._create_fallback_snapshot(symbol, adjusted_mock_time)
+        raise LookupError(f"no bars for {symbol} at or before {adjusted_mock_time:%Y-%m-%d %H:%M}")
 
     # corresponding command in cjtrade shell: lsodr
     def list_trades(self) -> List[Trade]:
@@ -1306,27 +1307,4 @@ class ArenaX_BackendBase:
                 updated_positions.append(pos)
 
         self.account_state.positions = updated_positions
-
-    def _create_fallback_snapshot(self, symbol: str, timestamp: datetime) -> Snapshot:
-        import random
-
-        base_price = 100.0 + random.uniform(-10, 10)
-        price_change = random.uniform(-2, 2)
-
-        return Snapshot(
-            symbol=symbol,
-            exchange="TSE",
-            timestamp=timestamp,
-            open=base_price,
-            close=base_price + price_change,
-            high=base_price + abs(price_change) + random.uniform(0, 1),
-            low=base_price - abs(price_change) - random.uniform(0, 1),
-            volume=random.randint(1000, 100000),
-            average_price=base_price + price_change / 2,
-            action=OrderAction.BUY if price_change >= 0 else OrderAction.SELL,
-            buy_price=base_price + price_change,
-            buy_volume=random.randint(500, 50000),
-            sell_price=base_price + price_change + 0.5,
-            sell_volume=random.randint(500, 50000),
-        )
 #############################  Internal Function (end)  #############################

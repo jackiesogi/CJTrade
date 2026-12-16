@@ -89,10 +89,8 @@ class ArenaX_Backend_PaperTrade(ArenaX_BackendBase):
 				# "could not open transport for tcp_TxRx", then every snapshot
 				# timed out for the rest of the session.
 				#
-				# Deliberately not a fallback price. _create_fallback_snapshot
-				# invents a random value around 100, and that number would go
-				# straight into position marks, account equity and the engine's
-				# kill switch.
+				# Deliberately not a made-up price: it would go straight into
+				# position marks, account equity and the engine's kill switch.
 				raise ConnectionError(
 					f"the broker returned no snapshot for {symbol} — its "
 					f"session is probably down")
