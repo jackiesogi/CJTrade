@@ -139,16 +139,82 @@ function currentPage() {
     return PAGES.includes(first) ? first : 'dashboard';
 }
 
+/* ── sidebar ──────────────────────────────────────────────────────────────
+ * Desktop: the one toggle collapses the sidebar to an icon rail, remembered
+ * per browser. Below 1024px it opens and closes a drawer instead. */
+const SIDEBAR_KEY = 'finhub_sidebar';
+const narrow = () => window.matchMedia('(max-width: 1023px)').matches;
+const collapsed = () => document.documentElement.classList.contains('nav-collapsed');
+
 function toggleSidebar() {
-    const bar = document.getElementById('sidebar');
-    const overlay = document.getElementById('sidebarOverlay');
-    const open = bar.classList.toggle('active');
-    overlay.classList.toggle('hidden', !open);
+    if (narrow()) {
+        setDrawer(!document.getElementById('sidebar').classList.contains('active'));
+        return;
+    }
+    const now = document.documentElement.classList.toggle('nav-collapsed');
+    try { localStorage.setItem(SIDEBAR_KEY, now ? 'collapsed' : 'expanded'); } catch (e) {}
+    hideNavTip();
+    syncNavToggle();
+}
+function setDrawer(open) {
+    document.getElementById('sidebar').classList.toggle('active', open);
+    document.getElementById('sidebarOverlay').classList.toggle('hidden', !open);
+    syncNavToggle();
+    if (open) document.querySelector('#sidebar .nav-link.nav-active, #sidebar .nav-link').focus();
 }
 function closeSidebar() {
-    const bar = document.getElementById('sidebar');
-    if (!bar.classList.contains('active')) return;
-    toggleSidebar();
+    if (document.getElementById('sidebar').classList.contains('active')) setDrawer(false);
+}
+function syncNavToggle() {
+    const btn = document.getElementById('navToggle');
+    if (!btn) return;
+    const open = narrow() ? document.getElementById('sidebar').classList.contains('active')
+                          : !collapsed();
+    const label = narrow() ? (open ? 'Close menu' : 'Open menu')
+                           : (open ? 'Collapse sidebar' : 'Expand sidebar');
+    btn.setAttribute('aria-expanded', String(open));
+    btn.setAttribute('aria-label', label);
+    btn.title = narrow() ? label : `${label} ([)`;
+}
+
+/* One floating label for the rail. The sidebar scrolls, so a CSS tooltip
+ * inside it would be clipped at its edge. */
+function showNavTip(el) {
+    if (narrow() || !collapsed() || !el.dataset.tip) return;
+    const tip = document.getElementById('navTip');
+    const box = el.getBoundingClientRect();
+    tip.textContent = el.dataset.tip;
+    tip.hidden = false;
+    tip.style.left = `${box.right + 8}px`;
+    tip.style.top = `${box.top + box.height / 2 - tip.offsetHeight / 2}px`;
+}
+function hideNavTip() {
+    const tip = document.getElementById('navTip');
+    if (tip) tip.hidden = true;
+}
+function bindSidebar() {
+    document.querySelectorAll('#sidebar [data-tip]').forEach(el => {
+        el.addEventListener('mouseenter', () => showNavTip(el));
+        el.addEventListener('focus', () => showNavTip(el));
+        el.addEventListener('mouseleave', hideNavTip);
+        el.addEventListener('blur', hideNavTip);
+    });
+    document.getElementById('sidebar').addEventListener('scroll', hideNavTip);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { closeSidebar(); return; }
+        const typing = e.target.closest('input, textarea, select, [contenteditable], .cm-editor');
+        if (e.key === '[' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            toggleSidebar();
+        }
+    });
+    // Crossing into desktop width with the drawer open would leave its scrim behind.
+    window.matchMedia('(max-width: 1023px)').addEventListener('change', () => {
+        closeSidebar();
+        hideNavTip();
+        syncNavToggle();
+    });
+    syncNavToggle();
 }
 
 /* ── dashboard ────────────────────────────────────────────────────────────── */
@@ -199,6 +265,8 @@ function renderNoRun() {
         if (el) el.textContent = '—';
     });
     document.getElementById('sidebarRun').textContent = 'None';
+    document.getElementById('sidebarRunLamp').className = 'lamp';
+    document.getElementById('sidebarRunBlock').dataset.tip = 'No run in flight';
     document.getElementById('sidebarProgress').style.width = '0%';
     document.getElementById('sidebarStopBtn').classList.add('hidden');
     document.getElementById('dashBotCards').innerHTML =
@@ -261,6 +329,9 @@ function renderStatus(s, sup) {
     document.getElementById('sidebarRun').innerHTML =
         `<b>${esc((cfg.symbols || []).join(','))}</b> · ${esc(cfg.backend_mode)}<br>` +
         `<span class="faint">${int(prog.bars_served)} bars</span>`;
+    document.getElementById('sidebarRunLamp').className = `lamp ${halted ? 'warn' : 'up'}`;
+    document.getElementById('sidebarRunBlock').dataset.tip =
+        `${(cfg.symbols || []).join(',')} · ${cfg.backend_mode} · ${int(prog.bars_served)} bars`;
     const stop = document.getElementById('sidebarStopBtn');
     stop.classList.toggle('hidden', !(sup && sup.busy));
 
@@ -1710,10 +1781,13 @@ function styleCharts() {
 document.addEventListener('DOMContentLoaded', async () => {
     styleCharts();
     if (!token()) { window.location.href = '/login'; return; }
+    bindSidebar();
 
     try {
         const me = await api('/api/v1/auth/me');
         document.getElementById('currentUserDisplay').textContent = me.username;
+        document.getElementById('userAvatar').textContent = (me.username || '?').slice(0, 2);
+        document.getElementById('userAvatar').dataset.tip = me.username;
     } catch (e) { return; }   // api() already redirected on a 401
 
     document.getElementById('runForm').addEventListener('submit', submitRun);
