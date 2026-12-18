@@ -494,8 +494,7 @@ class TestClockFallback:
         before = datetime.now()
         assert before <= bare._clock() <= datetime.now()
 
-    def test_a_snapshot_without_a_market_is_a_fallback_quote(self):
+    def test_a_snapshot_without_a_market_is_an_error_not_an_invented_quote(self):
         bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
-        snap = bare.snapshot("2330")
-        assert snap.symbol == "2330"
-        assert snap.low <= snap.close <= snap.high
+        with pytest.raises(LookupError, match="2330"):
+            bare.snapshot("2330")
