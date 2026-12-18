@@ -11,7 +11,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from cjtrade.apps.CJTrade import main as engine
+from cjtrade.apps.CJTrade import clocks
 
 T0 = datetime(2026, 3, 2, 9, 1)
 
@@ -51,7 +51,7 @@ class FakeTime:
 @pytest.fixture
 def fake_time(monkeypatch):
     t = FakeTime()
-    monkeypatch.setattr(engine, "time", SimpleNamespace(monotonic=t.monotonic))
+    monkeypatch.setattr(clocks, "time", SimpleNamespace(monotonic=t.monotonic))
     return t
 
 
@@ -60,21 +60,21 @@ class TestHumanDuration:
         (30, "30s"), (89, "89s"), (120, "2.0 min"), (2 * 3600, "2.0 hours"),
         (47 * 3600, "47.0 hours"), (3 * 86400, "3.0 days")])
     def test_a_duration_is_said_in_the_unit_a_person_would_use(self, seconds, text):
-        assert engine._human_duration(seconds) == text
+        assert clocks._human_duration(seconds) == text
 
 
 class TestPaceSummary:
     def test_no_speed_is_flat_out(self):
-        assert engine._pace_summary(minutes(0, 1), None) == "flat out (no pacing)"
-        assert engine._pace_summary(minutes(0, 1), 0) == "flat out (no pacing)"
+        assert clocks._pace_summary(minutes(0, 1), None) == "flat out (no pacing)"
+        assert clocks._pace_summary(minutes(0, 1), 0) == "flat out (no pacing)"
 
     def test_a_timeline_inside_one_session_reports_only_the_requested_rate(self):
-        text = engine._pace_summary(minutes(0, 1, 2), 60)
+        text = clocks._pace_summary(minutes(0, 1, 2), 60)
         assert text == "60x within a session → about 3s of wall clock"
 
     def test_a_timeline_across_a_closed_market_also_reports_the_end_to_end_rate(self):
         stamps = [T0, T0 + timedelta(hours=19, minutes=30)]
-        text = engine._pace_summary(stamps, 60)
+        text = clocks._pace_summary(stamps, 60)
         # 2 bars at 60x cost 2s of wall clock for 19.5h of market time.
         assert "spans 20h of market time, so ~35,100x end to end" in text
 
@@ -83,16 +83,16 @@ class TestAssertServerDataCovers:
     def test_a_server_that_does_not_say_how_many_days_it_holds_is_not_fatal(self):
         mw = FakeMiddleware()
         mw.get_config = lambda: None
-        engine._assert_server_data_covers(mw, minutes(0, 1))
+        clocks._assert_server_data_covers(mw, minutes(0, 1))
 
     def test_a_replay_ending_on_the_servers_last_bar_is_covered(self):
         stamps = [T0, datetime(2026, 3, 3, 9, 0)]
-        engine._assert_server_data_covers(FakeMiddleware(days=1), stamps)
+        clocks._assert_server_data_covers(FakeMiddleware(days=1), stamps)
 
     def test_a_replay_running_past_the_servers_data_is_refused_with_both_fixes(self):
         stamps = [T0, datetime(2026, 3, 3, 13, 30)]
         with pytest.raises(RuntimeError) as err:
-            engine._assert_server_data_covers(FakeMiddleware(days=1), stamps)
+            clocks._assert_server_data_covers(FakeMiddleware(days=1), stamps)
         assert "--days=1 or lower" in str(err.value)
         assert "--preload-days=2" in str(err.value)
 
@@ -101,21 +101,21 @@ class TestReplayClockForServer:
     def test_a_middleware_that_cannot_set_the_clock_is_refused(self):
         mw = SimpleNamespace(get_timeline=lambda *a: minutes(0))
         with pytest.raises(RuntimeError, match="set_market_time"):
-            engine.ReplayClock.for_server(mw, ["2330"], "2026-03-02", "2026-03-03")
+            clocks.ReplayClock.for_server(mw, ["2330"], "2026-03-02", "2026-03-03")
 
     def test_a_middleware_without_a_timeline_is_refused(self):
         mw = SimpleNamespace(set_market_time=lambda ts: None)
         with pytest.raises(RuntimeError, match="get_timeline"):
-            engine.ReplayClock.for_server(mw, ["2330"], "2026-03-02", "2026-03-03")
+            clocks.ReplayClock.for_server(mw, ["2330"], "2026-03-02", "2026-03-03")
 
     def test_a_window_with_no_bars_is_refused(self):
         with pytest.raises(ValueError, match="no bars"):
-            engine.ReplayClock.for_server(FakeMiddleware(), ["2330"],
+            clocks.ReplayClock.for_server(FakeMiddleware(), ["2330"],
                                           "2026-03-02", "2026-03-03")
 
     def test_the_server_is_parked_on_the_first_bar_without_preloading(self):
         mw = FakeMiddleware(timeline=minutes(0, 1, 2))
-        clock = engine.ReplayClock.for_server(mw, ["2330"], "2026-03-02",
+        clock = clocks.ReplayClock.for_server(mw, ["2330"], "2026-03-02",
                                               "2026-03-03", speed=600)
         assert mw.origin == {"mock_init_time": T0.isoformat(),
                              "auto_start_progress": False,
@@ -126,13 +126,13 @@ class TestReplayClockForServer:
     def test_a_window_the_server_does_not_cover_is_refused(self):
         mw = FakeMiddleware(timeline=[T0, T0 + timedelta(days=3)], days=1)
         with pytest.raises(RuntimeError, match="past it"):
-            engine.ReplayClock.for_server(mw, ["2330"], "2026-03-02", "2026-03-06")
+            clocks.ReplayClock.for_server(mw, ["2330"], "2026-03-02", "2026-03-06")
 
 
 class TestReplayClockSleep:
     def test_each_sleep_steps_to_the_next_bar_and_moves_the_server_there(self):
         mw = FakeMiddleware()
-        clock = engine.ReplayClock(mw, minutes(0, 1, 2))
+        clock = clocks.ReplayClock(mw, minutes(0, 1, 2))
         asyncio.run(clock.sleep(60))
         assert clock.now == minutes(1)[0] and not clock.finished
         asyncio.run(clock.sleep(60))
@@ -140,18 +140,18 @@ class TestReplayClockSleep:
         assert mw.set_to == minutes(0, 1, 2)
 
     def test_a_gap_in_the_bars_is_crossed_in_one_sleep(self):
-        clock = engine.ReplayClock(FakeMiddleware(), minutes(0, 1, 90, 91))
+        clock = clocks.ReplayClock(FakeMiddleware(), minutes(0, 1, 90, 91))
         asyncio.run(clock.sleep(120))
         assert clock.now == minutes(90)[0]
 
     def test_a_sleep_shorter_than_a_bar_still_moves_to_the_next_bar(self):
-        clock = engine.ReplayClock(FakeMiddleware(), minutes(0, 5))
+        clock = clocks.ReplayClock(FakeMiddleware(), minutes(0, 5))
         asyncio.run(clock.sleep(1))
         assert clock.now == minutes(5)[0]
 
     def test_sleeping_on_the_last_bar_stays_there(self):
         mw = FakeMiddleware()
-        clock = engine.ReplayClock(mw, minutes(0))
+        clock = clocks.ReplayClock(mw, minutes(0))
         asyncio.run(clock.sleep(60))
         assert clock.finished and clock.now == T0 and mw.set_to == [T0, T0]
 
@@ -160,8 +160,8 @@ class TestReplayClockSleep:
 
         async def fake_sleep(s):
             waits.append(s)
-        clock = engine.ReplayClock(FakeMiddleware(), minutes(0, 1, 2), speed=60)
-        monkeypatch.setattr(engine.asyncio, "sleep", fake_sleep)
+        clock = clocks.ReplayClock(FakeMiddleware(), minutes(0, 1, 2), speed=60)
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
         asyncio.run(clock.sleep(60))
         # Half the budget already spent on this bar's work: only the rest is slept.
         fake_time.now += 0.5
@@ -171,8 +171,8 @@ class TestReplayClockSleep:
     def test_a_replay_that_falls_behind_says_so_and_rebaselines(self, fake_time, monkeypatch):
         async def fake_sleep(_s):
             pass
-        monkeypatch.setattr(engine.asyncio, "sleep", fake_sleep)
-        clock = engine.ReplayClock(FakeMiddleware(), minutes(*range(5)), speed=60)
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        clock = clocks.ReplayClock(FakeMiddleware(), minutes(*range(5)), speed=60)
         asyncio.run(clock.sleep(60))          # sets the deadline at now + 1s
         fake_time.now += 10
         asyncio.run(clock.sleep(60))          # 9s late: logged, counters reset
@@ -188,18 +188,18 @@ class TestScaledClock:
     def test_a_server_that_reports_no_time_is_refused(self):
         mw = SimpleNamespace(get_market_time=lambda: None)
         with pytest.raises(RuntimeError, match="returned nothing"):
-            engine.ScaledClock.for_server(mw)
+            clocks.ScaledClock.for_server(mw)
 
     def test_it_never_finishes(self):
-        assert engine.ScaledClock(10).finished is False
+        assert clocks.ScaledClock(10).finished is False
 
     def test_it_sleeps_market_seconds_divided_by_the_servers_speed(self, fake_time, monkeypatch):
         waits = []
 
         async def fake_sleep(s):
             waits.append(s)
-        monkeypatch.setattr(engine.asyncio, "sleep", fake_sleep)
-        clock = engine.ScaledClock(30.0)
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        clock = clocks.ScaledClock(30.0)
         asyncio.run(clock.sleep(60))
         asyncio.run(clock.sleep(60))
         assert waits == [2.0, 4.0]
@@ -209,8 +209,8 @@ class TestScaledClock:
 
         async def fake_sleep(s):
             waits.append(s)
-        monkeypatch.setattr(engine.asyncio, "sleep", fake_sleep)
-        clock = engine.ScaledClock(60.0)
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        clock = clocks.ScaledClock(60.0)
         asyncio.run(clock.sleep(60))
         fake_time.now += 30
         asyncio.run(clock.sleep(60))
@@ -223,7 +223,7 @@ class TestRealtimeClock:
 
         async def fake_sleep(s):
             waits.append(s)
-        monkeypatch.setattr(engine.asyncio, "sleep", fake_sleep)
-        clock = engine.RealtimeClock()
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        clock = clocks.RealtimeClock()
         asyncio.run(clock.sleep(60))
         assert waits == [60] and clock.finished is False

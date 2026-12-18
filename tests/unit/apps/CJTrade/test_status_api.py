@@ -15,7 +15,9 @@ from types import SimpleNamespace
 import pytest
 from aiohttp.test_utils import TestClient
 from aiohttp.test_utils import TestServer
-from cjtrade.apps.CJTrade import main as engine
+from cjtrade.apps.CJTrade import clocks
+from cjtrade.apps.CJTrade import config
+from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import protocol
 from cjtrade.apps.CJTrade import status_api
 from cjtrade.pkgs.risk import RiskGate
@@ -52,14 +54,14 @@ FILLS = [
 
 
 def make_view(curve=None, ctrl=None, stop_bot=None, clock=None, initial=1000.0):
-    registry = engine.BotRegistry(history=10)
+    registry = fleet.BotRegistry(history=10)
     for seq in range(3):
         registry.record(bot_status("Bot_A", seq), seq)
     gate = RiskGate(RiskLimits(max_notional_per_bot=500.0, max_orders_per_bar=3,
                                max_loss_pct=0.25, duplicate_window_bars=3),
                     initial_equity=initial)
     gate.record_submitted("Bot_A", "2330", "BUY", 2, 100.123, order_id="o1")
-    cfg = engine.EngineConfig(broker="arenax", backend_mode="backtest",
+    cfg = config.EngineConfig(broker="arenax", backend_mode="backtest",
                               symbols=["2330"], initial_balance=initial,
                               duration_days=30, playback_speed=60.0,
                               start_date="2026-03-02")
@@ -126,7 +128,7 @@ class TestViews:
             "market_time": T0.isoformat(), "finished": False}
 
     def test_a_live_clock_has_no_total_and_no_fraction(self):
-        view = make_view(clock=engine.RealtimeClock())
+        view = make_view(clock=clocks.RealtimeClock())
         progress = status_api._progress(view)
         assert (progress["bars_total"], progress["fraction"], progress["finished"]) == \
             (None, None, False)

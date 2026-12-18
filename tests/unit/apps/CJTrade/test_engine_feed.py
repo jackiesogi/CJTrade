@@ -10,7 +10,8 @@ from datetime import datetime
 from datetime import timedelta
 
 import pytest
-from cjtrade.apps.CJTrade import main as engine
+from cjtrade.apps.CJTrade import feed
+from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import protocol
 from cjtrade.pkgs.models.kbar import Kbar
 
@@ -71,7 +72,7 @@ class FakeSocket:
 def run_hub(bars, stamps, symbols):
     client = FakeClient(bars)
     clock = SteppingClock(stamps, client.market)
-    hub = engine.EventHub(account_client=client, clock=clock)
+    hub = feed.EventHub(account_client=client, clock=clock)
     for s in symbols:
         hub.subscribe_price_feed(s)
     sock = FakeSocket()
@@ -112,7 +113,7 @@ def test_a_symbol_with_no_trade_this_minute_gets_a_feed_status_not_a_repeat():
 
 
 def test_a_bar_that_arrives_late_is_published_next_round_not_lost():
-    hub = engine.EventHub(account_client=FakeClient([]), clock=None)
+    hub = feed.EventHub(account_client=FakeClient([]), clock=None)
     market = hub.client.market
     market.bars = [bar("2330", 0)]
     market.now = T0
@@ -127,7 +128,7 @@ def test_a_bar_that_arrives_late_is_published_next_round_not_lost():
 
 
 def test_the_first_round_starts_at_now_not_with_the_days_history():
-    hub = engine.EventHub(account_client=FakeClient([]), clock=None)
+    hub = feed.EventHub(account_client=FakeClient([]), clock=None)
     market = hub.client.market
     market.bars = [bar("2330", m) for m in range(5)]
     market.now = T0 + timedelta(minutes=4)
@@ -136,7 +137,7 @@ def test_the_first_round_starts_at_now_not_with_the_days_history():
 
 
 def test_a_bot_waiting_on_a_quiet_symbol_is_not_reported_silent():
-    reg = engine.BotRegistry()
+    reg = fleet.BotRegistry()
     reg.expect(["Bot_A", "Bot_B"], 0)
     for bot_id in ("Bot_A",):
         reg.record(protocol.BotStatus(

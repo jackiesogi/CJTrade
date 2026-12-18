@@ -53,7 +53,7 @@ sequenceDiagram
   same orders on every run, at any speed.
 
 The set of bots is `BOT_ROSTER` in
-[`src/cjtrade/apps/CJTrade/main.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/main.py).
+[`src/cjtrade/apps/CJTrade/config.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/config.py).
 The default is one bot, `Bot_B`, trading `2357` (ASUS) with an ADX regime
 strategy. To replace it with your own file, see
 [Run your own strategy](#run-your-own-strategy).
