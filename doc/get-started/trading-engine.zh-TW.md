@@ -191,6 +191,6 @@ Run be329ab8 — 13 fill(s), 9 round trip(s), net -76,768.08
 
 [FinHub 網頁介面](shell-and-finhub.md#finhub)會啟動 ArenaX 和引擎，並在瀏覽器中顯示同一次執行：
 
-![在 FinHub Dashboard 上的一次執行](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_dashboard.png)
+![在 FinHub Dashboard 上的一次執行](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/dashboard.png)
 
 下一步：[CJShell 和 FinHub](shell-and-finhub.md)。
