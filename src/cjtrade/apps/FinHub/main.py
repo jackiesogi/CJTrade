@@ -983,15 +983,23 @@ async def stop_run(run_id: int, db: Session = Depends(get_db),
     run = db.get(models.Run, run_id)
     if run is None or run.owner_id != current_user.id:
         raise HTTPException(status_code=404, detail="Run not found.")
+    if supervisor.run_id != run_id:
+        raise HTTPException(status_code=409,
+                            detail="That run is not the one in flight.")
+    # Marked before the stop, which can take a minute: the watcher may close
+    # the row meanwhile, and it keeps "stopped" rather than calling it failed.
+    run.status = "stopped"
+    db.commit()
     try:
-        # The check and the stop happen under the supervisor's lock, so a run
-        # started between them cannot be the one stopped.
+        # Checked again under the supervisor's lock, so a run started since
+        # cannot be the one stopped.
         result = await supervisor.stop(run_id=run_id)
     except SupervisorError:
         raise HTTPException(status_code=409,
                             detail="That run is not the one in flight.")
-    run.status = "stopped"
-    run.ended_at = datetime.utcnow()
+    db.refresh(run)
+    if run.ended_at is None:
+        run.ended_at = datetime.utcnow()
     _audit(db, current_user, "STOP_RUN", str(run_id), str(result))
     db.commit()
     return result

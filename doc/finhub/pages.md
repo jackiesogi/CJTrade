@@ -74,7 +74,7 @@ Every run you started, newest first, with its result.
 Pick a row to read its **log**: the ArenaX server's and the engine's output,
 interleaved, exactly as they printed it. Tick **Follow** to keep the bottom in
 view while a run is going. When a run fails at start, the reason is here, for
-example `argument --speed: must be one of ...`.
+example `no bots started, aborting` when no bot trades a watched symbol.
 
 ## Bots
 

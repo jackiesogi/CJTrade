@@ -1590,3 +1590,48 @@ class TestEnvironment:
 
     def test_no_secrets_in_the_database_url(self):
         assert main._redact_url("postgresql://u:hunter2@db/x") == "postgresql://u:<redacted>@db/x"
+
+
+# ── stopping a run ───────────────────────────────────────────────────────────
+
+def _running_run(client, authed):
+    me = client.get("/api/v1/auth/me", headers=authed).json()
+    with _Session() as db:
+        run = main.models.Run(owner_id=me["id"], status="running",
+                              symbols="2330", mode="backtest")
+        db.add(run)
+        db.commit()
+        return run.id
+
+
+def test_a_run_is_marked_stopped_before_its_processes_are_stopped(client, authed, monkeypatch):
+    """The stop can take a minute; the watcher closing the row meanwhile must
+    see "stopped", not take the run for one that failed."""
+    run_id = _running_run(client, authed)
+    seen = {}
+
+    async def stop(run_id=None):
+        with _Session() as db:
+            seen["status"] = db.get(main.models.Run, run_id).status
+        return {"stopped": []}
+    monkeypatch.setattr(type(main.supervisor), "run_id", property(lambda self: run_id))
+    monkeypatch.setattr(main.supervisor, "stop", stop)
+
+    res = client.delete(f"/api/v1/runs/{run_id}", headers=authed)
+
+    assert res.status_code == 200
+    assert seen["status"] == "stopped"
+    with _Session() as db:
+        run = db.get(main.models.Run, run_id)
+        assert run.status == "stopped" and run.ended_at is not None
+
+
+def test_stopping_a_run_that_is_not_in_flight_changes_nothing(client, authed, monkeypatch):
+    run_id = _running_run(client, authed)
+    monkeypatch.setattr(type(main.supervisor), "run_id", property(lambda self: None))
+
+    res = client.delete(f"/api/v1/runs/{run_id}", headers=authed)
+
+    assert res.status_code == 409
+    with _Session() as db:
+        assert db.get(main.models.Run, run_id).status == "running"

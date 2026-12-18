@@ -67,7 +67,7 @@ watch list 裡沒有 2357 的話，沒有任何 bot 會啟動，run 就會失敗
 
 點選一列可以看它的 **log**：ArenaX server 和引擎的輸出，依它們印出的原樣交錯排列。
 勾選 **Follow** 可以在 run 進行時一直停在最底部。run 一啟動就失敗時，原因會在這裡，
-例如 `argument --speed: must be one of ...`。
+例如沒有任何 bot 交易 watch list 裡的股票時的 `no bots started, aborting`。
 
 ## Bots
 

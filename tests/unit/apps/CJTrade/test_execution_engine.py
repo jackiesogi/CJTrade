@@ -736,3 +736,60 @@ class TestAsStatus:
                                             ("", OrderStatus.UNKNOWN)])
     def test_a_wire_status_is_widened_to_unknown_rather_than_guessed(self, raw, status):
         assert engine._as_status(raw) is status
+
+
+class TestThreads:
+    """Broker calls run in worker threads; the ledger changes on the event loop."""
+
+    class _ThreadRecordingBroker(FakeBroker):
+        def __init__(self, status=OrderStatus.FILLED):
+            super().__init__(status)
+            self.threads = {}
+
+        def _note(self, name):
+            import threading
+            self.threads.setdefault(name, set()).add(threading.get_ident())
+
+        def place_order(self, order):
+            self._note("place_order")
+            return super().place_order(order)
+
+        def get_account_state(self):
+            self._note("get_account_state")
+            return super().get_account_state()
+
+        def list_orders(self):
+            self._note("list_orders")
+            return super().list_orders()
+
+    def test_broker_calls_never_block_the_event_loop(self):
+        import threading
+        broker = self._ThreadRecordingBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = engine.ExecutionEngine(broker)
+
+        async def scenario():
+            loop_thread = threading.get_ident()
+            await eng.execute(intent(order_id="r1"))
+            broker.trades = [trade("r1", "FILLED")]
+            await eng.poll_open_orders(T1)
+            return loop_thread
+        loop_thread = run(scenario())
+
+        assert set(broker.threads) == {"place_order", "get_account_state", "list_orders"}
+        assert all(loop_thread not in ids for ids in broker.threads.values())
+
+    def test_an_order_is_tracked_on_the_event_loop_thread(self, monkeypatch):
+        import threading
+        eng = engine.ExecutionEngine(FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING))
+        seen = []
+        real_book = eng._book
+        monkeypatch.setattr(eng, "_book", lambda *a: (seen.append(threading.get_ident()),
+                                                     real_book(*a)))
+
+        async def scenario():
+            await eng.execute(intent(order_id="r1"))
+            return threading.get_ident()
+        loop_thread = run(scenario())
+
+        assert "r1" in eng._open
+        assert seen == [loop_thread]

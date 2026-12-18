@@ -1,3 +1,4 @@
+import math
 import os
 import random
 from datetime import datetime
@@ -118,11 +119,8 @@ class ArenaX_Market:
         4. Update playback_speed
         """
         # 1 second in real world corresponds to `speed` seconds in mock world
-        supported_speeds = [0.5, 1.0, 2.0, 5.0, 10.0,
-                            30.0, 60.0, 120.0, 600.0,
-                            1200.0, 3000.0, 6000.0, 12000.0, 30000.0]
-        if speed not in supported_speeds:
-            raise ValueError(f"Unsupported playback speed: {speed}. Supported speeds: {supported_speeds}")
+        if not (isinstance(speed, (int, float)) and math.isfinite(speed) and speed > 0):
+            raise ValueError(f"playback speed must be a positive finite number, got {speed!r}")
 
         # Recalibrate time baseline to prevent time jumps when changing speed
         if hasattr(self, 'real_init_time') and self.real_init_time != 0:

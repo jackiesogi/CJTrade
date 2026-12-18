@@ -19,6 +19,7 @@ and ``ARENAX_PORT``, which are not read here.
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from dataclasses import field
@@ -67,6 +68,8 @@ class SettingsError(ValueError):
 def _float(lo: float, *, inclusive: bool = False) -> Callable[[str], float]:
     def parse(text: str) -> float:
         value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("must be a finite number")
         if value < lo or (value == lo and not inclusive):
             raise ValueError(f"must be {'>=' if inclusive else '>'} {lo:g}")
         return value

@@ -799,12 +799,6 @@ class ArenaX_BackendBase:
                 except Exception:
                     self.account_state.all_order_status[order_id] = OrderStatus.UNKNOWN
 
-            now = datetime.now()
-            self.account_state.orders_cancelled = [
-                order for order in self.account_state.orders_cancelled
-                if (now - order.created_at).total_seconds() < 1800
-            ]
-
         if self.account_state.positions and not self.skip_data_preload:
             self._update_position_prices()
 

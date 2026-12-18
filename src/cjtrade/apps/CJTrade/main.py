@@ -207,7 +207,7 @@ def load_roster(path: str | None) -> list[tuple] | None:
 
 # The port each ArenaX backend listens on by default (its configs/*.cjsys).
 # ARENAX_PORT overrides it, which is how FinHub points a run at its broker.
-ARENAX_PORTS = {"demo": 8801, "backtest": 8802, "paper": 8803}
+ARENAX_PORTS = {"demo": 8801, "backtest": 8802, "paper": 8803, "real": 8888}
 
 
 def arenax_port(mode: str) -> int:
@@ -980,7 +980,7 @@ class ExecutionEngine:
             return OrderReport(bot_id=intent.bot_id, balance=None, event=self._event(
                 intent.order, OrderStatus.REJECTED, 0,
                 f"order id {intent.order.id[:8]} was already used in this run"))
-        refusal = self._refuse(intent)
+        refusal = await self._refuse(intent)
         if refusal is not None:
             return refusal
         self._seen_ids.add(intent.order.id)
@@ -988,7 +988,7 @@ class ExecutionEngine:
             bot = intent.bot_id
             self._in_flight[bot] = self._in_flight.get(bot, 0) + 1
             try:
-                return await asyncio.to_thread(self._execute_via_broker, intent)
+                return await self._execute_via_broker(intent)
             finally:
                 self._in_flight[bot] -= 1
         return self._execute_paper(intent)
@@ -1020,7 +1020,7 @@ class ExecutionEngine:
                 if (bot_id is None or bid == bot_id) and oid not in ids]
         return ids
 
-    def _refuse(self, intent: OrderIntent) -> OrderReport | None:
+    async def _refuse(self, intent: OrderIntent) -> OrderReport | None:
         """Ask the gate first, so a refused order costs no broker round-trip.
 
         Refusing here and refusing at the broker look identical to the bot --
@@ -1041,7 +1041,7 @@ class ExecutionEngine:
                          order.product.symbol, order.quantity, order.price,
                          intent.bot_id, reason)
         if self.client is not None:
-            return self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
+            return await self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
         return self._paper_report(intent, self._account_for(intent.bot_id),
                                   OrderStatus.REJECTED, 0, reason)
 
@@ -1125,7 +1125,7 @@ class ExecutionEngine:
             return order.quantity, order.quantity * order.price
         return 0, 0.0
 
-    def _track_uncertain(self, intent: OrderIntent, order_id: str, why: str) -> OrderReport:
+    async def _track_uncertain(self, intent: OrderIntent, order_id: str, why: str) -> OrderReport:
         """Keep an order whose outcome is unknown tracked, budget reserved."""
         order = intent.order
         log.error("%sorder %s outcome unknown, keeping it tracked: %s",
@@ -1139,8 +1139,8 @@ class ExecutionEngine:
         # PLACED, a resting status, so the bot holds the symbol as it does
         # for any order still at the broker. UNKNOWN would end the order in
         # the bot's eyes and let it send another while this one may be live.
-        return self._broker_report(intent, OrderStatus.PLACED, 0,
-                                   f"outcome unknown, still tracked: {why}")
+        return await self._broker_report(intent, OrderStatus.PLACED, 0,
+                                         f"outcome unknown, still tracked: {why}")
 
     def _note_outcome(self, order_id: str, status: OrderStatus) -> None:
         """An order reached a terminal state: tell the gate so it can release
@@ -1157,12 +1157,14 @@ class ExecutionEngine:
                                      executed=self._booked.get(order_id, (0, 0.0))[0])
 
     # ── broker path ───────────────────────────────────────────────────────────
+    # Only broker calls run in a worker thread; every ledger change happens on
+    # the event loop, which also iterates _open.
 
-    def _execute_via_broker(self, intent: OrderIntent) -> OrderReport:
+    async def _execute_via_broker(self, intent: OrderIntent) -> OrderReport:
         order = intent.order
         self._placing[order.id] = intent.bot_id
         try:
-            report = self._place(intent)
+            report = await self._place(intent)
         finally:
             self._placing.pop(order.id, None)
         if self._closed or intent.bot_id in self._fenced:
@@ -1170,12 +1172,12 @@ class ExecutionEngine:
             # way -- longer than cleanup waited. Nothing will cancel it later,
             # so cancel it now.
             for order_id in [oid for oid, (_, o) in list(self._open.items()) if o is order]:
-                self._cancel_late(order_id, order)
+                await self._cancel_late(order_id, order)
         return report
 
-    def _cancel_late(self, order_id: str, order: Order) -> None:
+    async def _cancel_late(self, order_id: str, order: Order) -> None:
         try:
-            result = self.client.cancel_order(order_id)
+            result = await asyncio.to_thread(self.client.cancel_order, order_id)
         except Exception as e:
             log.error("order %s came back after its bot stopped and could not be "
                       "cancelled; it is live at the broker: %s", order_id[:8], e)
@@ -1187,7 +1189,8 @@ class ExecutionEngine:
             return
         if self.basis.scoped:
             try:
-                trade = next((t for t in self.client.list_orders() or [] if t.id == order_id), None)
+                trades = await asyncio.to_thread(self.client.list_orders)
+                trade = next((t for t in trades or [] if t.id == order_id), None)
             except Exception as e:
                 log.error("order %s: executions not readable after a late cancel; "
                           "kept tracked: %s", order_id[:8], e)
@@ -1207,23 +1210,23 @@ class ExecutionEngine:
         log.warning("order %s came back after its bot stopped; cancelled (%s)",
                     order_id[:8], status.value)
 
-    def _place(self, intent: OrderIntent) -> OrderReport:
+    async def _place(self, intent: OrderIntent) -> OrderReport:
         order = intent.order
         try:
             # place_order, not buy_stock/sell_stock: those build their own Order
             # and hand back a different id, which would make the bot's order id
             # and the broker's unrelatable. This keeps one id end to end.
-            result = self.client.place_order(order)
+            result = await asyncio.to_thread(self.client.place_order, order)
         except ValueError as e:
             # The server answered and said no (ArenaXMiddleWare.place_order).
-            return self._broker_report(intent, OrderStatus.REJECTED, 0, str(e))
+            return await self._broker_report(intent, OrderStatus.REJECTED, 0, str(e))
         except Exception as e:
             # No answer, or an answer lost after the server acted on it: the
             # order may be live. Calling that REJECTED released its budget and
             # dropped it from the orders a refresh reconciles and a stop
             # cancels. Keep it tracked under our own id, which is the id ArenaX
             # uses, until a refresh or a cancel settles it.
-            return self._track_uncertain(intent, order.id, str(e))
+            return await self._track_uncertain(intent, order.id, str(e))
 
         # The id the broker answers with, which for ArenaX is the id we sent
         # (OrderResult.linked_order), but do not assume that.
@@ -1232,7 +1235,7 @@ class ExecutionEngine:
             # The broker answered but could not say: Sinopac returns UNKNOWN
             # for an order it accepted and could not record. As live as a
             # lost answer, and kept the same way.
-            return self._track_uncertain(intent, order_id, result.message or "UNKNOWN")
+            return await self._track_uncertain(intent, order_id, result.message or "UNKNOWN")
         self._book(order_id, order, self._executed_in_result(order, result),
                    order.created_at)
         if protocol.is_resting(result.status):
@@ -1244,9 +1247,9 @@ class ExecutionEngine:
                                        order.price, order_id=order_id)
         self._note_outcome(order_id, result.status)
 
-        return self._broker_report(intent, result.status,
-                                   self._filled_qty(order, result.status),
-                                   result.message)
+        return await self._broker_report(intent, result.status,
+                                         self._filled_qty(order, result.status),
+                                         result.message)
 
     async def poll_open_orders(self, as_of: datetime | None) -> list[OrderReport]:
         """Reports for any resting order that has since resolved.
@@ -1283,7 +1286,7 @@ class ExecutionEngine:
             if self._open.pop(trade.id, None) is None:
                 continue            # settled meanwhile on the worker thread
             self._note_outcome(trade.id, status)
-            reports.append(self._broker_report(
+            reports.append(await self._broker_report(
                 OrderIntent(bot_id=bot_id, order=order), status,
                 self._filled_qty(order, status),
                 "resolved on refresh", timestamp=as_of,
@@ -1302,7 +1305,7 @@ class ExecutionEngine:
         identified = trades and all(t.id and t.id != "N/A" for t in trades)
         if identified:
             listed = {t.id for t in trades}
-            for order_id in [oid for oid in self._open if oid not in listed]:
+            for order_id in [oid for oid in list(self._open) if oid not in listed]:
                 if order_id in self._uncertain:
                     # It may never have reached the broker, or the listing
                     # may lag. Released only after several refreshes agree.
@@ -1319,7 +1322,7 @@ class ExecutionEngine:
                     self._note_outcome(order_id, OrderStatus.UNKNOWN)
                 log.warning("%sorder %s no longer listed by broker, "
                             "reporting UNKNOWN", _at(as_of), order_id[:8])
-                reports.append(self._broker_report(
+                reports.append(await self._broker_report(
                     OrderIntent(bot_id=bot_id, order=order),
                     OrderStatus.UNKNOWN, 0,
                     "broker no longer lists this order", timestamp=as_of,
@@ -1377,7 +1380,7 @@ class ExecutionEngine:
             else:
                 log.warning("%scancel %s answered %s; capital stays reserved",
                             _at(as_of), order_id[:8], status.value)
-                reports.append(self._broker_report(
+                reports.append(await self._broker_report(
                     OrderIntent(bot_id=bot_id, order=order), status, 0, message,
                     timestamp=as_of,
                 ))
@@ -1395,7 +1398,7 @@ class ExecutionEngine:
             self._note_outcome(order_id, status)
             # After booking, so the cash and position it carries are the
             # ledger's as this pass leaves it.
-            reports.append(self._broker_report(
+            reports.append(await self._broker_report(
                 OrderIntent(bot_id=bot_id, order=order), status, 0, message,
                 timestamp=as_of,
             ))
@@ -1456,9 +1459,9 @@ class ExecutionEngine:
                         order.id[:8])
         return 0
 
-    def _broker_report(self, intent: OrderIntent, status: OrderStatus,
-                       filled_qty: int, message: str,
-                       timestamp: datetime | None = None) -> OrderReport:
+    async def _broker_report(self, intent: OrderIntent, status: OrderStatus,
+                             filled_qty: int, message: str,
+                             timestamp: datetime | None = None) -> OrderReport:
         """The report for an order outcome, with the run's cash and position.
 
         Never raises for an unreadable account. The outcome is the part that
@@ -1473,7 +1476,7 @@ class ExecutionEngine:
         # each run a full account sync and give two reads taken a round-trip
         # apart, which is not a state the account was ever actually in.
         try:
-            state = self.client.get_account_state()
+            state = await asyncio.to_thread(self.client.get_account_state)
         except Exception as e:
             log.warning("%saccount unreadable for the %s report on %s: %s",
                         _at(timestamp or order.created_at), status.value,

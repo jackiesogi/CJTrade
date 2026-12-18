@@ -342,7 +342,7 @@ uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 \
 |---|---|---|---|
 | `--broker` | broker（arenax、sinopac） | arenax | 只接受 `arenax`；其他值印錯誤後結束 |
 | `--backend` | backend（backtest、paper、demo），同 `arenaxd --backend` | backtest | 決定預設 port；paper 改用 realtime 時鐘 |
-| `--speed` | playback_speed（0、0.5 … 30000） | 1200 | 每真實秒走幾個市場秒；`0` = 全速；paper 忽略 |
+| `--speed` | playback_speed（任何 ≥ 0 的數字） | 1200 | 每真實秒走幾個市場秒；`0` = 全速，`60` = 每秒一分鐘；paper 忽略 |
 | `--watch-list` | watch_list | 記住的值 | 逗號分隔；空的話引擎直接結束 |
 | `--fund` | fund | 500000 | 不設定餘額；和券商餘額不同時印警告，提示用 `--initial-balance` 啟動 `arenaxd`。bot 依券商實際餘額下單 |
 | `--days` | days | 365 | 回放天數，區間 `[start, start+days)` |
