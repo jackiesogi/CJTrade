@@ -582,8 +582,9 @@ def create_app(server) -> APIFlask:
         try:
             result = server.backend.sync_state(order_id)
             return jsonify({"ok": True, "result": result.to_dict() if result else None}), 200
-        except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 500
+        except Exception:
+            log.exception("failed to sync order state for order_id=%s", order_id)
+            return jsonify({"ok": False, "error": "Internal server error"}), 500
 
     @app.get("/api/v1/market/<string:symbol>/snapshot")
     @app.doc(tags=["Market"])
