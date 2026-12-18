@@ -19,14 +19,15 @@ Errors are a darker red and always come with the word or the reason.
 | Mode | `backtest`, `demo`, `paper` or `real`; see [Environments and time](environments.md). |
 | Bar interval | what one bar is. Only `1m` today. |
 | Days | how many calendar days a replay covers, from Start date. Ignored by paper and real. |
-| Fund | the simulated account's starting cash; for real, the most the run may use. |
+| Fund | the simulated account's starting cash; for real, the most the run may use. A server FinHub reuses keeps the cash it already has, and the bots size against that (the run log warns when it differs). |
 | Speed | market seconds per real second within a session; `0` is as fast as possible. Ignored by paper and real. |
 | Start date | first day of a replay. Empty lets the server pick (backtest picks a random day it has bars for). |
 
 Which bots take part: every strategy of yours that is **Enabled**, has passed
 **Check**, and trades a symbol in the watch list. With none, a demo,
-backtest or paper run uses the engine's built-in bot instead; a real run is
-refused. Strategies left out are listed in the FinHub log and counted as
+backtest or paper run uses the engine's built-in bot instead, which trades
+2357 only: if 2357 is not in the watch list, no bot starts and the run
+fails. A real run with none is refused. Strategies left out are listed in the FinHub log and counted as
 `skipped` in the audit line.
 
 ## Dashboard
@@ -90,7 +91,9 @@ Every bot you have, running or not.
   `watch()`), any orders still in flight, and the bot's last decision, which
   is the reason it gave `hold()` or the order it sent. *Built in* marks the
   engine's own bots; your strategies show *Live*, and **Stop** stops that bot
-  now and cancels its resting orders without selling what it holds.
+  now and asks the broker to cancel its resting orders, without selling what
+  it holds. A cancel the broker refuses or never answers leaves that order
+  live, and the card does not say so: check the Orders page after Stop.
 
 Click a live card for its history:
 
@@ -134,8 +137,8 @@ hold. In a real run it also includes holdings from before the run.
 - **Snapshot**: the latest price of each symbol at ArenaX's market time. The
   close and timestamp are this moment's; open, high and low are the trading
   day's so far.
-- **Historical bars**: closed bars of one symbol in a date range (the end
-  date is excluded), at 1m, 5m, 1h or 1d. Only bars that have closed on the
+- **Historical bars**: closed bars of one symbol from the first date
+  through the last, both included, at 1m, 5m, 1h or 1d. Only bars that have closed on the
   market clock are returned, so during a replay you cannot see ahead.
 - **Simulated clock**: ArenaX's market time, the timeline origin, the real
   time, the playback speed, whether the clock is paused, and whether the
@@ -151,7 +154,9 @@ An order of your own, sent straight to ArenaX.
 The order is always a limit ROD order on TSE, odd lot (shares) or common lot
 (1 lot = 1,000 shares); no tick-size rounding is applied. **Fetch price**
 shows the latest price and whether the market is open. A closed market does
-not refuse the order: the broker commits it and it waits for the open.
+not refuse the order. Placed before the open, it waits for the open. Placed
+after the 13:30 close, a ROD order is past its expiry: it is cancelled that
+day and never fills at the next open.
 
 The yellow box is the point of the page: a manual order **bypasses the
 engine's risk gate**, and a running bot is not told about it. Tick the
@@ -175,4 +180,4 @@ broker's answer), `CANCEL_ORDER` and `CANCEL_ALL`. Reads are not logged.
 Which ArenaX server, backend and broker account this FinHub trades on, and
 the version of every part. It is explained in
 [Environments and time](environments.md#reading-the-environment-from-the-console).
-The shell equivalent is `cjshell info`.
+The shell equivalent is `uv run cjshell -B arenax info`.

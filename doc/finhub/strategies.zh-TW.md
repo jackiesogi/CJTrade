@@ -28,7 +28,11 @@
   要通過檢查之後，才會加入 run。
 - **Delete** 刪除策略。過去的 run 仍保留它當時執行的名稱。
 
-檢查不會實際執行策略。一個檔案可能通過檢查，卻在第 1 根 K 棒就出錯；這時 bot 的最後決策
+檢查不會呼叫 `on_bar`，但為了收集 `param` 宣告，會執行檔案的最外層程式碼；而且你打字
+停頓一下，編輯器就會自動檢查。所以檔案最外層（任何函式之外）的程式碼，在你編輯時就會
+執行；最外層請只放 import 和 `param` 宣告。
+
+一個檔案可能通過檢查，卻在第 1 根 K 棒就出錯；這時 bot 的最後決策
 會顯示 `on_bar raised — ...` 和出錯的行號。連續 5 根 K 棒都出錯的話，這個策略會在本次
 run 剩下的時間裡自行停用。
 
@@ -87,12 +91,16 @@ import 那一行可以省略（不寫這些名稱也都在），寫了可以避�
 | `bar.volume` | int | 這根 K 棒的成交量，單位是張 |
 | `bar.closes` | float 的 list | run 開始以來每一根的收盤價，**由舊到新**，包含這一根：`bar.closes[-1] == bar.close` |
 | `bar.highs`、`bar.lows` | float 的 list | 最高價與最低價的同樣歷史；長度永遠和 `closes` 一樣 |
-| `bar.day_high`、`bar.day_low` | float | 當天到目前為止的最高與最低，不是這根 K 棒的 |
+| `bar.day_high`、`bar.day_low` | float | 當天到目前為止的最高與最低，只依據這個 bot 收到的 K 棒；不是這根 K 棒的 |
 | `bar.bars_seen` | int | `len(bar.closes)` |
 | `bar.ago(n)` | float 或 None | `n` 根之前的收盤價；`ago(0)` 是這一根，歷史還不夠長時是 `None` |
 
 一根 K 棒是一分鐘：引擎重播的是 1 分 K。窗口 20 就是 20 分鐘，而且歷史從 run 的第一根
 K 棒開始累積。
+
+重播一律從 09:00 開始，所以 `day_high` 和 `day_low` 涵蓋整天。在盤中途啟動的 paper 或
+real run 則不然：第一天的高低點從它收到的第一根 K 棒開始算，所以拿 `day_high` 判斷突破時，
+比較的門檻會比當天真正的高點低。
 
 ## `account`：這個 bot 有什麼
 
@@ -109,6 +117,10 @@ K 棒開始累積。
 bot 買的股票，也賣不掉你持有的股票。`cash` 和 `equity` 是引擎回報給 bot 的數字：在 demo、
 backtest 和 paper 是模擬帳戶的現金，所有 bot 和你的手動交易共用；在 real run 是這個 run
 自己的預算。
+
+`cash` 和 `equity` 只在這個 bot 收到自己委託的回報時才會更新。別的 bot 交易、或你手動
+交易之後，這個 bot 的 `cash` 和 `equity` 會維持上一次的數字，直到它自己的下一份委託回報，
+所以請把它們當成最近的數字，而不是帳戶當下的數字。
 
 `account` 是一份快照。對它賦值不會改變任何東西；要記住某個值，請用 `state`。
 
@@ -141,8 +153,15 @@ backtest 和 paper 是模擬帳戶的現金，所有 bot 和你的手動交易�
 
 ## 技術指標：`ta`
 
-每個指標只回傳**最新**的值，K 棒數量還不夠時回傳 `None`。使用結果之前先檢查是不是
-`None`。
+每個指標只回傳**最新**的值。K 棒數量還不夠時，單一數值的指標回傳 `None`；`ta.bb`、
+`ta.macd` 和 `ta.stoch` 則回傳全是 `None` 的 tuple，例如 `(None, None, None)`。這個 tuple
+本身不是 `None`，所以要先拆開再檢查其中一個值：
+
+```python
+upper, middle, lower = ta.bb(bar.closes, 20)
+if upper is None:                     # 不要寫成 if ta.bb(...) is None
+    return hold("warming up")
+```
 
 | 呼叫 | 回傳 |
 |---|---|
@@ -155,6 +174,9 @@ backtest 和 paper 是模擬帳戶的現金，所有 bot 和你的手動交易�
 | `ta.adx(bar.highs, bar.lows, bar.closes, 14)` | ADX，0-100 |
 | `ta.atr(bar.highs, bar.lows, bar.closes, 14)` | 平均真實區間，單位是價格 |
 | `ta.stoch(bar.highs, bar.lows, bar.closes, 5, 3, 3)` | `(slow %K, slow %D)` |
+
+`ta.highest` 和 `ta.lowest` 是例外：只要有一根 K 棒就不會回傳 `None`，K 棒少於 `n` 根時
+就用現有的根數計算。規則需要完整窗口時，請先檢查 `bar.bars_seen >= n`。
 
 `ta.adx`、`ta.atr` 和 `ta.stoch` 要傳入每根 K 棒的最高與最低（`bar.highs, bar.lows`），
 不能傳 `bar.day_high` / `bar.day_low`。另外也可以使用 `math` 和 `datetime`。

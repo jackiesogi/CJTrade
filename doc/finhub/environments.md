@@ -44,9 +44,10 @@ FinHub passes its environment to the server it starts, so set `AX_DATA` where
 you start FinHub:
 
 ```sh
-# once: copy the bars you need into a file (yfinance has ~30 days of 1m bars;
-# older windows need a Sinopac source or a cache that already holds them)
-uv run preload-prices --data=cache:~/cjtrade-exp.db,yfinance --symbols 2357 --start 2026-11-20
+# once: copy the bars you need into a file. yfinance keeps only the last ~30
+# days of 1m bars, so replace YYYY-MM-DD with a date inside that window; older
+# windows need a Sinopac source or a cache that already holds them
+uv run preload-prices --data=cache:~/cjtrade-exp.db,yfinance --symbols 2357 --start YYYY-MM-DD
 
 # every time: FinHub, whose ArenaX reads only that file
 AX_DATA=cache:~/cjtrade-exp.db CJTRADE_OFFLINE=1 uv run finhub

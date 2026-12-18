@@ -37,9 +37,10 @@ yfinance。永豐的報價來源會登入你的永豐真實帳戶：它不會在
 自己的環境變數傳給它啟動的 server，所以在啟動 FinHub 的地方設定 `AX_DATA` 即可：
 
 ```sh
-# 一次就好：把需要的 K 棒複製進檔案（yfinance 約有 30 天的 1 分 K；
-# 更早的區間需要永豐來源，或一個已經有這些 K 棒的快取）
-uv run preload-prices --data=cache:~/cjtrade-exp.db,yfinance --symbols 2357 --start 2026-11-20
+# 一次就好：把需要的 K 棒複製進檔案。yfinance 只保留最近約 30 天的 1 分 K，
+# 請把 YYYY-MM-DD 換成這段期間內的日期；更早的區間需要永豐來源，
+# 或一個已經有這些 K 棒的快取
+uv run preload-prices --data=cache:~/cjtrade-exp.db,yfinance --symbols 2357 --start YYYY-MM-DD
 
 # 每次：啟動 FinHub，讓它的 ArenaX 只讀這個檔案
 AX_DATA=cache:~/cjtrade-exp.db CJTRADE_OFFLINE=1 uv run finhub

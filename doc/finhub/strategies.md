@@ -30,7 +30,12 @@ runs as its own bot in every run that watches its symbol.
   it in one step. A strategy joins a run only after a check has passed.
 - **Delete** removes the strategy. Past runs keep the name they ran under.
 
-The check does not run the strategy. A file can pass and still fail on bar 1;
+The check does not call `on_bar`, but it does run the file's top level, to
+collect the `param` declarations, and the editor checks on its own after a
+pause in typing. Code at the top level of the file (outside any function)
+therefore runs while you edit; keep it to imports and `param` lines.
+
+A file can pass the check and still fail on bar 1;
 the bot's last decision then reads `on_bar raised — ...` with the line, and
 after 5 bars in a row that raise, the strategy switches itself off for the
 rest of the run.
@@ -92,12 +97,17 @@ of arguments.
 | `bar.volume` | int | this bar's volume, in lots (張) |
 | `bar.closes` | list of float | every close since the run began, **oldest first**, including this one: `bar.closes[-1] == bar.close` |
 | `bar.highs`, `bar.lows` | list of float | the same for highs and lows; always as long as `closes` |
-| `bar.day_high`, `bar.day_low` | float | the trading day's high and low so far, not this bar's |
+| `bar.day_high`, `bar.day_low` | float | the trading day's high and low so far, from the bars this bot has received; not this bar's |
 | `bar.bars_seen` | int | `len(bar.closes)` |
 | `bar.ago(n)` | float or None | the close `n` bars ago; `ago(0)` is this bar, `None` while history is shorter |
 
 One bar is one minute: the engine replays 1m bars. A window of 20 is 20
 minutes, and the history starts empty at the first bar of the run.
+
+A replay starts at 09:00, so `day_high` and `day_low` cover the whole day. A
+paper or real run started mid-session does not: on its first day they start
+from the first bar it received, so a breakout against `day_high` compares
+with a level lower than the day's real high.
 
 ## `account`: what this bot has
 
@@ -115,6 +125,11 @@ account's: a bot cannot sell shares another bot bought, or that you hold.
 `cash` and `equity` are what the engine reports to the bot: in demo, backtest
 and paper, the simulated account's cash, which every bot and your manual
 trades share; in a real run, the run's own budget.
+
+`cash` and `equity` change when this bot hears about one of its own
+orders. When another bot trades, or you trade by hand, this bot's `cash` and
+`equity` stay at their last value until its own next order report, so treat
+them as a recent figure, not the account's current one.
 
 `account` is a snapshot. Assigning to it changes nothing; to remember a
 value, use `state`.
@@ -148,8 +163,16 @@ rejected order, and the run log line from `engine.risk` says why.
 
 ## Indicators: `ta`
 
-Each returns the **latest** value only, or `None` until there are enough bars.
-Check for `None` before using the result.
+Each returns the **latest** value only. Until there are enough bars, a
+single-value indicator returns `None`, and `ta.bb`, `ta.macd` and `ta.stoch`
+return a tuple of `None`s, such as `(None, None, None)`. That tuple is not
+`None` itself, so unpack it and check an element:
+
+```python
+upper, middle, lower = ta.bb(bar.closes, 20)
+if upper is None:                     # not: if ta.bb(...) is None
+    return hold("warming up")
+```
 
 | Call | Returns |
 |---|---|
@@ -162,6 +185,10 @@ Check for `None` before using the result.
 | `ta.adx(bar.highs, bar.lows, bar.closes, 14)` | ADX, 0-100 |
 | `ta.atr(bar.highs, bar.lows, bar.closes, 14)` | average true range, in price units |
 | `ta.stoch(bar.highs, bar.lows, bar.closes, 5, 3, 3)` | `(slow %K, slow %D)` |
+
+`ta.highest` and `ta.lowest` are the exception: they never return `None`
+once there is one bar, and use however many bars there are when fewer than
+`n`. When a rule needs the full window, check `bar.bars_seen >= n` first.
 
 `ta.adx`, `ta.atr` and `ta.stoch` take this bar's highs and lows
 (`bar.highs, bar.lows`), never `bar.day_high` / `bar.day_low`. `math` and

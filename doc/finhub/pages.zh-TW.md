@@ -17,13 +17,14 @@ FinHub 每一頁顯示什麼，以及每個數字的意思。截圖來自一次�
 | Mode | `backtest`、`demo`、`paper` 或 `real`；見[環境與時間](environments.md)。 |
 | Bar interval | 一根 K 棒是多長。目前只有 `1m`。 |
 | Days | 重播從 Start date 起涵蓋幾個日曆天。paper 和 real 不使用。 |
-| Fund | 模擬帳戶的起始現金；real 模式下是這個 run 最多能用的錢。 |
+| Fund | 模擬帳戶的起始現金；real 模式下是這個 run 最多能用的錢。FinHub 沿用既有 server 時，帳戶維持它原本的現金，bot 也以那個數字計算（不一致時 run 的 log 會警告）。 |
 | Speed | 交易時段內每秒真實時間對應的市場秒數；`0` 代表盡可能快。paper 和 real 不使用。 |
 | Start date | 重播的第一天。留空由 server 決定（backtest 會隨機挑一天它有 K 棒的日子）。 |
 
 哪些 bot 會參加：你每一個 **Enabled**、已通過 **Check**、而且交易的股票在 watch list
-裡的策略。一個都沒有時，demo、backtest、paper run 會改用引擎內建的 bot；real run 會被
-拒絕。被排除的策略會列在 FinHub 的 log，並在 audit 紀錄中算成 `skipped`。
+裡的策略。一個都沒有時，demo、backtest、paper run 會改用引擎內建的 bot，它只交易 2357：
+watch list 裡沒有 2357 的話，沒有任何 bot 會啟動，run 就會失敗。一個都沒有的 real run 會
+被拒絕。被排除的策略會列在 FinHub 的 log，並在 audit 紀錄中算成 `skipped`。
 
 ## Dashboard
 
@@ -82,8 +83,9 @@ FinHub 每一頁顯示什麼，以及每個數字的意思。截圖來自一次�
   - 策略的重點數值（來自 `watch()`），以及還在處理中的委託。
   - bot 最後的決策：它給 `hold()` 的理由，或它送出的委託。
 
-  *Built in* 表示引擎內建的 bot；你的策略顯示 *Live*。按 **Stop** 會立刻停止那個 bot
-  並取消它掛著的委託，但不會賣掉它的持股。
+  *Built in* 表示引擎內建的 bot；你的策略顯示 *Live*。按 **Stop** 會立刻停止那個 bot，
+  並請券商取消它掛著的委託，但不會賣掉它的持股。券商拒絕或沒有回應的取消，委託會繼續
+  掛著，卡片上也不會顯示：按 Stop 之後請到 Orders 頁確認。
 
 點選即時卡片可以看它的歷程：
 
@@ -119,8 +121,8 @@ ArenaX 的帳戶，和 CJShell 的 `balance`、`lspos` 是同一組數字。
 
 - **Snapshot**：每檔股票在 ArenaX 市場時間的最新價格。收盤價和時間是這一刻的；開、高、
   低是當天到目前為止的。
-- **Historical bars**：一檔股票在一段日期內已收完的 K 棒（不含結束日），可選 1m、5m、
-  1h 或 1d。只會回傳在市場時鐘上已經收完的 K 棒，所以重播時看不到未來。
+- **Historical bars**：一檔股票從起始日到結束日（兩天都包含）已收完的 K 棒，可選 1m、
+  5m、1h 或 1d。只會回傳在市場時鐘上已經收完的 K 棒，所以重播時看不到未來。
 - **Simulated clock**：ArenaX 的市場時間、時間軸起點、真實時間、播放速度、時鐘是否暫停，
   以及是否開盤。怎麼解讀請見
   [環境與時間](environments.md#who-moves-the-clock)。
@@ -132,8 +134,9 @@ ArenaX 的帳戶，和 CJShell 的 `balance`、`lspos` 是同一組數字。
 ![Manual trade 頁](../assets/img/finhub/trade.png)
 
 委託一律是上市股票的限價 ROD 單，可選零股（股數）或整股（1 張 = 1,000 股），不會做
-跳動點捨入。**Fetch price** 顯示最新價格以及是否開盤。收盤時下單不會被拒絕：券商會接下
-委託，等到開盤。
+跳動點捨入。**Fetch price** 顯示最新價格以及是否開盤。收盤時下單不會被拒絕。開盤前下的
+單會等到開盤；13:30 收盤之後下的 ROD 單已經超過期限，當天就會被取消，不會在下一次開盤
+成交。
 
 黃色框是這一頁的重點：手動委託**會繞過引擎的風控閘門**，正在執行的 bot 也不會被告知。
 勾選確認之後 **Place order** 才能按。每一筆手動委託都會寫進 audit 紀錄。
@@ -158,4 +161,4 @@ ArenaX 的帳戶，和 CJShell 的 `balance`、`lspos` 是同一組數字。
 
 這個 FinHub 交易的是哪一個 ArenaX server、backend 和券商帳戶，以及每個部分的版本。
 說明在[環境與時間](environments.md#reading-the-environment-from-the-console)。
-對應的 shell 指令是 `cjshell info`。
+對應的 shell 指令是 `uv run cjshell -B arenax info`。
