@@ -91,11 +91,6 @@ class StrategyTool:
             self._api_cache = self._run(["api"]).get("entries", [])
         return self._api_cache
 
-    def forget_api(self) -> None:
-        """Drop the cached answers, for when the checkout has changed."""
-        self._api_cache = None
-        self._templates_cache = None
-
     # -- plumbing ---------------------------------------------------------
 
     def _run(self, args: List[str], stdin: bytes = b"") -> Dict[str, Any]:

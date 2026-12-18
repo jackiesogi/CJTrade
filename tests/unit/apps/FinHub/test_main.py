@@ -1635,3 +1635,24 @@ def test_stopping_a_run_that_is_not_in_flight_changes_nothing(client, authed, mo
     assert res.status_code == 409
     with _Session() as db:
         assert db.get(main.models.Run, run_id).status == "running"
+
+
+# ── one row shape for every bot ──────────────────────────────────────────────
+
+def test_strategy_and_engine_bots_are_rows_of_the_same_shape():
+    from types import SimpleNamespace as NS
+    strategy = NS(id=7, name="mine", symbol="2330", enabled=1, seeded_from=None,
+                  last_check_ok=1, last_check_error=None, updated_at=None)
+    mine = main._bot_row("Bot_U1", None, strategy=strategy)
+    builtin = main._bot_row("Bot_B", {"bar_index": 3},
+                            slot=NS(strategy="ADX", symbol="2357"))
+
+    assert mine.keys() == builtin.keys()
+    assert (mine["kind"], mine["live"], mine["enabled"]) == ("strategy", False, True)
+    assert (builtin["kind"], builtin["live"], builtin["name"], builtin["enabled"]) == \
+        ("engine", True, "ADX", None)
+
+
+def test_an_engine_bot_with_no_slot_is_named_by_its_id():
+    row = main._bot_row("Bot_Z", None)
+    assert (row["name"], row["symbol"]) == ("Bot_Z", "")

@@ -491,6 +491,37 @@ async def engine_bots(current_user: models.User = Depends(get_current_user)):
     return {"available": True, "bots": bots}
 
 
+def _bot_row(bot_id: Optional[str], status: Optional[dict], *,
+             strategy: Optional[models.Strategy] = None,
+             slot: Optional[models.BotSlot] = None) -> dict:
+    """One entry of /api/v1/bots: a strategy of yours, running or not, or an
+    engine bot that matches none of them."""
+    row = {
+        "kind": "engine",
+        "strategy_id": None,
+        "bot_id": bot_id,
+        # The name recorded when the run started, which survives the
+        # strategy being renamed or deleted.
+        "name": (slot.strategy if slot and slot.strategy else bot_id),
+        "symbol": (slot.symbol if slot else ""),
+        "live": True,
+        # Not a strategy of ours: no flag to report, nothing here switches it off.
+        "enabled": None,
+        "seeded_from": None,
+        "check_ok": None,
+        "check_error": None,
+        "updated_at": None,
+        "status": status,
+    }
+    if strategy is not None:
+        row.update(kind="strategy", strategy_id=strategy.id, name=strategy.name,
+                   symbol=strategy.symbol, live=status is not None,
+                   enabled=bool(strategy.enabled), seeded_from=strategy.seeded_from,
+                   check_ok=strategy.last_check_ok, check_error=strategy.last_check_error,
+                   updated_at=strategy.updated_at)
+    return row
+
+
 @app.get("/api/v1/bots", tags=["Engine"])
 async def bots_overview(db: Session = Depends(get_db),
                         current_user: models.User = Depends(get_current_user)):
@@ -541,43 +572,12 @@ async def bots_overview(db: Session = Depends(get_db),
         status = live.get(bot_id) if bot_id else None
         if bot_id is not None and bot_id in live:
             claimed.add(bot_id)
-        out.append({
-            "kind": "strategy",
-            "strategy_id": strategy.id,
-            "bot_id": bot_id,
-            "name": strategy.name,
-            "symbol": strategy.symbol,
-            "live": status is not None,
-            "enabled": bool(strategy.enabled),
-            "seeded_from": strategy.seeded_from,
-            "check_ok": strategy.last_check_ok,
-            "check_error": strategy.last_check_error,
-            "updated_at": strategy.updated_at,
-            "status": status,
-        })
+        out.append(_bot_row(bot_id, status, strategy=strategy))
 
     for bot_id, status in live.items():
         if bot_id in claimed:
             continue
-        slot = slots.get(bot_id)
-        out.append({
-            "kind": "engine",
-            "strategy_id": None,
-            "bot_id": bot_id,
-            # The name recorded when the run started, which survives the
-            # strategy being renamed or deleted.
-            "name": (slot.strategy if slot and slot.strategy else bot_id),
-            "symbol": (slot.symbol if slot else ""),
-            "live": True,
-            # Not a strategy of ours, so there is no flag to report and
-            # nothing here can switch it off.
-            "enabled": None,
-            "seeded_from": None,
-            "check_ok": None,
-            "check_error": None,
-            "updated_at": None,
-            "status": status,
-        })
+        out.append(_bot_row(bot_id, status, slot=slots.get(bot_id)))
 
     return {"engine_available": engine_available, "reason": engine_reason,
             "bots": out}
