@@ -251,10 +251,10 @@ class TestOrderRoutes:
         assert body["ok"] is True
         assert body["result"]["status"] == "REJECTED"
 
-    def test_an_unknown_enum_value_is_a_500_with_the_reason(self, client):
+    def test_an_unknown_enum_value_is_a_500_that_keeps_the_details_in_the_log(self, client):
         r = client.post("/api/v1/orders", json=_order_body(action="HOLD"))
         assert r.status_code == 500
-        assert "HOLD" in r.get_json()["error"]
+        assert r.get_json()["error"] == "Internal server error"
 
     @pytest.mark.parametrize("lot, expected", [("IntraDayOdd", "IntraDayOdd"),
                                                ("true", "IntraDayOdd"),
@@ -294,7 +294,8 @@ class TestOrderRoutes:
         srv.backend.cancel_order = boom
         srv.backend.sync_state = boom
         assert client.delete("/api/v1/orders/x").status_code == 500
-        assert client.get("/api/v1/orders/x").get_json()["error"] == "broken"
+        r = client.get("/api/v1/orders/x")
+        assert r.status_code == 500 and "broken" not in r.get_json()["error"]
 
     def test_open_only_lists_just_the_resting_orders(self, client, srv):
         _fill_one(client, srv)
@@ -446,7 +447,7 @@ class TestMarketRoutes:
         srv.backend.snapshot = boom
         r = client.get("/api/v1/market/2330/snapshot")
         assert r.status_code == 503
-        assert r.get_json()["error"] == "broker gone"
+        assert r.get_json()["error"] == "market snapshot unavailable"
 
     def test_kbars_are_served_up_to_the_clock(self, client):
         body = client.get("/api/v1/market/2330/kbars?start=2025-09-01&end=2025-09-01").get_json()
