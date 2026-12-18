@@ -292,7 +292,8 @@ class TestCommandLine:
         (["--days=abc"], "is not a valid number"),
         (["--days=0"], "must be at least 1"),
         (["--fund=500"], "must be at least 1000"),
-        (["--speed=7"], "must be one of 0, 0.5, 1.0"),
+        (["--speed=-1"], "must be at least 0"),
+        (["--speed=nan"], "is not a valid number"),
         (["--start-date=2025-9-1"], "must be a date written YYYY-MM-DD"),
         (["--start-date=2025-13-40"], "must be a date written YYYY-MM-DD"),
         (["--days="], "is not a valid number"),
@@ -302,10 +303,10 @@ class TestCommandLine:
             engine.build_parser().parse_args(argv)
         assert says in capsys.readouterr().err
 
-    def test_a_speed_the_form_lists_comes_back_as_the_listed_option(self):
-        assert self.parse("--speed=60").playback_speed == 60.0
-        assert self.parse("--speed=0").playback_speed == 0
-        assert self.parse("--speed", "1200").playback_speed == 1200.0
+    @pytest.mark.parametrize("text, speed", [("60", 60), ("0", 0), ("1200", 1200),
+                                              ("300", 300), ("7.5", 7.5)])
+    def test_any_speed_from_zero_up_is_taken(self, text, speed):
+        assert self.parse("--speed", text).playback_speed == speed
 
     def test_the_form_has_no_environment_variables(self):
         from cjtrade.pkgs.ui.schema import FormSchema
