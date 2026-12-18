@@ -277,9 +277,10 @@ def create_app(server) -> APIFlask:
                                     "error": "steppable clock not supported"}), 400
                 try:
                     parsed = datetime.fromisoformat(payload["mock_current_time"])
-                except (TypeError, ValueError) as exc:
+                except (TypeError, ValueError):
+                    log.warning("Invalid mock_current_time in patch_clock payload")
                     return jsonify({"ok": False,
-                                    "error": f"bad mock_current_time: {exc}"}), 400
+                                    "error": "bad mock_current_time format"}), 400
                 resp["mock_current_time"] = market.set_market_time(parsed).isoformat()
 
             if "paused" in payload:
@@ -292,8 +293,9 @@ def create_app(server) -> APIFlask:
                 resp["paused"] = want_paused
                 resp["mock_current_time"] = moment.isoformat()
             return jsonify(resp), 200
-        except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 500
+        except Exception:
+            log.exception("Unexpected error while patching clock")
+            return jsonify({"ok": False, "error": "internal error"}), 500
 
     @app.get("/api/v1/clock")
     @app.doc(tags=["Clock"])
