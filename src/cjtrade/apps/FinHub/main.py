@@ -691,7 +691,7 @@ async def broker_snapshot(symbols: str,
 @app.get("/api/v1/broker/kbars", tags=["Broker"])
 async def broker_kbars(symbol: str, start: str, end: str, interval: str = "1m",
                        current_user: models.User = Depends(get_current_user)):
-    """kbars / replay. Range is [start, end) — end is exclusive."""
+    """kbars / replay. Whole dates include `end`; ISO datetimes are [start, end)."""
     return {"symbol": symbol,
             "kbars": await _broker_call(
                 broker_client.kbars(symbol.strip().upper(), start, end, interval))}

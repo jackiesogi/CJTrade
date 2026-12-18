@@ -1100,7 +1100,7 @@ async function loadKbars() {
         const body = await api(`/api/v1/broker/kbars?symbol=${encodeURIComponent(symbol)}` +
             `&start=${start}&end=${end}&interval=${interval}`);
         const bars = body.kbars || [];
-        note.textContent = `${int(bars.length)} bar(s) · range is [${start}, ${end}) — the end date is excluded.`;
+        note.textContent = `${int(bars.length)} bar(s) · ${start} to ${end}, both dates included.`;
         const ctx = document.getElementById('kbarsChart');
         if (kbarsChart) kbarsChart.destroy();
         kbarsChart = new Chart(ctx, {
@@ -1188,8 +1188,9 @@ async function loadMarketStatus() {
         el.innerHTML = `<span class="status ${open ? 'ok' : 'idle'}">` +
             `${open ? 'Open' : 'Closed'}</span> · market time ` +
             `<b class="mono">${shortTime((body.clock || {}).mock_current_time)}</b>` +
-            `<p class="hint">A closed market does not refuse the order: the ` +
-            `broker commits it and waits for the open.</p>`;
+            `<p class="hint">A closed market does not refuse the order. Placed ` +
+            `before the open, it waits for the open; placed after the ` +
+            `13:30 close, a ROD order expires that day without filling.</p>`;
     } catch (e) { el.textContent = e.message; }
 }
 

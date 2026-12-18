@@ -27,7 +27,7 @@
 | 路徑 | 1d | 卡在哪裡 |
 |---|---|---|
 | `backtest`（oneshot） | 可以，`--interval` 預設就是 1d | 收盤價決策、收盤價成交，和 live 不同 |
-| `cjtrade --backend=backtest/demo` | 不行 | `CJTrade/main.py`：`BAR_INTERVAL_SEC = 60`、`_new_bars` 寫死 `"1m"`、`build_clock` 傳 `interval="1m"` 給 `ReplayClock.for_server` |
+| `cjtrade --backend=backtest/demo` | 不行 | `CJTrade/clocks.py`：`BAR_INTERVAL_SEC = 60`、`build_clock` 傳 `interval="1m"` 給 `ReplayClock.for_server`；`CJTrade/feed.py`：`_new_bars` 寫死 `"1m"` |
 | `cjtrade --backend=paper/real` | 不行 | `RealtimeClock` 每 60 秒推一根 1m bar |
 | FinHub | 不行 | `clients/supervisor.py`：`BAR_INTERVALS = ("1m",)` |
 | ArenaX / marketdata | **可以** | `kbars()` 收 1m/5m/1h/1d；`pkgs/marketdata/aggregate.py` 的 `aggregate(minute_bars, "1d")` 從 1m 聚合，日線時間戳標在 09:00 |

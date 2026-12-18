@@ -53,7 +53,7 @@ sequenceDiagram
   same orders on every run, at any speed.
 
 The set of bots is `BOT_ROSTER` in
-[`src/cjtrade/apps/CJTrade/main.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/main.py).
+[`src/cjtrade/apps/CJTrade/config.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/config.py).
 The default is one bot, `Bot_B`, trading `2357` (ASUS) with an ADX regime
 strategy. To replace it with your own file, see
 [Run your own strategy](#run-your-own-strategy).
@@ -214,6 +214,6 @@ Then add `--roster=roster.json` to the command in step 3.
 The [FinHub web UI](shell-and-finhub.md#finhub) starts ArenaX and the engine
 and shows the same run in a browser:
 
-![A run in FinHub's dashboard](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_dashboard.png)
+![A run in FinHub's dashboard](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/dashboard.png)
 
 Next: [CJShell and FinHub](shell-and-finhub.md).

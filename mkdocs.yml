@@ -84,6 +84,9 @@ plugins:
             Run the trading engine: 執行交易引擎
             CJShell and FinHub: CJShell 與 FinHub
             Troubleshooting: 疑難排解
+            Environments and time: 環境與時間
+            Page by page: 逐頁說明
+            Writing strategies: 撰寫策略
             Commands and settings: 指令與設定
             Commands: 指令
             Overview: 總覽
@@ -147,6 +150,11 @@ nav:
       - Run the trading engine: get-started/trading-engine.md
       - CJShell and FinHub: get-started/shell-and-finhub.md
       - Troubleshooting: get-started/troubleshooting.md
+  - FinHub:
+      - Overview: finhub/index.md
+      - Environments and time: finhub/environments.md
+      - Page by page: finhub/pages.md
+      - Writing strategies: finhub/strategies.md
   - Commands and settings:
       - Commands: reference/commands.md
       - Configuration and paths: reference/config.md

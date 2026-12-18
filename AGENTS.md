@@ -271,7 +271,7 @@ belongs in an init/bootstrap step, not in the loop. No clock stepping, no
 `set_market_time`, no `if broker == "arenax"` inside engine logic. The one
 allowed `if` is where the clock or broker is *constructed*.
 
-**The engine feeds bars, not snapshots.** `src/cjtrade/apps/CJTrade/main.py`
+**The engine feeds bars, not snapshots.** `src/cjtrade/apps/CJTrade/feed.py`
 publishes each symbol's closed 1m bars from `client.market.get_kbars` as a
 `Kbar` (`protocol.PriceUpdate.bar`); a minute with no trade publishes nothing
 and a `FeedStatus` says so. A replay's timeline comes from
@@ -651,7 +651,7 @@ class BalanceCommand(CommandBase):
 - `sync_state()` only refreshes orders still in a `COMMITTED_*` status. An
   order that already filled is skipped, so **polling with `sync_state()`
   misses fills** — use `list_orders()`.
-- `brokerside_server.py` passes dataclasses straight to `jsonify`, which
+- `server_routes.py` (ArenaX) passes dataclasses straight to `jsonify`, which
   works (Flask ≥2.2 handles dataclasses) but renders `datetime` as an HTTP
   date. Prefer `.to_dict()` in new endpoints.
 
