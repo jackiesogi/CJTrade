@@ -555,7 +555,8 @@ def create_app(server) -> APIFlask:
                       if result else None))
             return jsonify({"ok":True, "result": result.to_dict() if result else None}), 200
         except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 500
+            log.exception("place_order failed: %s", e)
+            return jsonify({"ok": False, "error": "Internal server error"}), 500
 
     @app.delete("/api/v1/orders/<string:order_id>")
     @app.doc(tags=["Orders"])
@@ -566,7 +567,8 @@ def create_app(server) -> APIFlask:
             log.info("cancel order %s -> %s", order_id, result.__dict__ if result else None)
             return jsonify({"ok": True, "result": result.to_dict() if result else None}), 200
         except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 500
+            log.exception("cancel_order failed for order_id=%s: %s", order_id, e)
+            return jsonify({"ok": False, "error": "Internal server error"}), 500
 
     @app.get("/api/v1/orders/<string:order_id>")
     @app.doc(tags=["Orders"])
