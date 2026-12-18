@@ -295,8 +295,7 @@ class ArenaXClient:
 
         Computed here rather than asked, because the server has no endpoint
         for it — the same local test `ArenaXMiddleWare.is_market_open` does.
-        Note it answers for a common-lot session; the odd-lot session runs to
-        14:30 and nothing in CJTrade consults it yet.
+        Note it answers for a common-lot session; 盤中零股 opens at 09:10.
         """
         raw = (await self.clock()).get("mock_current_time")
         if not raw:

@@ -48,8 +48,8 @@ out = get_console("preload_prices")
 
 def _sinopac_broker():
     """A connected Sinopac client, configured the way arenaxd configures it."""
-    from cjtrade.apps.ArenaX.brokerside_server import external_config
-    from cjtrade.apps.ArenaX.brokerside_server import load_cjconf
+    from cjtrade.apps.ArenaX.server_config import external_config
+    from cjtrade.apps.ArenaX.server_config import load_cjconf
     from cjtrade.pkgs.brokers.account_client import AccountClient
     from cjtrade.pkgs.brokers.account_client import BrokerType
     load_cjconf()

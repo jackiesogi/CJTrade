@@ -60,9 +60,9 @@ class ArenaX_Market:
 
     2. timeline origin -- where the simulated timeline BEGINS.
        Held in start_date, reported as mock_init_time.
-       Written with set_historical_time_abs() / set_historical_time(), both of
-       which snap to 09:00 and may trigger a data preload. Do NOT use either to
-       step the clock; see set_market_time().
+       Written with set_historical_time_abs(), which snaps to 09:00 and may
+       trigger a data preload. Do NOT use it to step the clock; see
+       set_market_time().
 
     3. playback rate and frozen state -- HOW time advances.
        playback_speed (market seconds per real second) plus
@@ -168,24 +168,6 @@ class ArenaX_Market:
         while self.start_date.weekday() >= 5:  # 5=Saturday, 6=Sunday
             adjustment += 1
             self.start_date = mock_init_time - timedelta(days=adjustment)
-            self.start_date = self.start_date.replace(hour=9, minute=0, second=0, microsecond=0)
-
-    # Alias
-    def set_historical_time_rel(self, real_init_time: datetime, days_back: int = 10):
-        self.set_historical_time(real_init_time, days_back)
-
-    def set_historical_time(self, real_init_time: datetime, days_back: int = 10):
-        # yfinance api only keeps minute data within the last 30 days
-        self.real_init_time = real_init_time
-
-        real_current_time = self.real_init_time
-        self.start_date = real_current_time - timedelta(days=days_back)
-        self.start_date = self.start_date.replace(hour=9, minute=0, second=0, microsecond=0)
-
-        # Skip weekends - make sure to keep hour=9 after recalculation
-        while self.start_date.weekday() >= 5:  # 5=Saturday, 6=Sunday
-            days_back += 1
-            self.start_date = real_current_time - timedelta(days=days_back)
             self.start_date = self.start_date.replace(hour=9, minute=0, second=0, microsecond=0)
 
     def adjust_time(self, hours: float):

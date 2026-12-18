@@ -27,7 +27,7 @@ The apps below are built on the same SDK.
     <th align="center">CJNews</th>
   </tr>
   <tr>
-    <td><a href="https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/FinHub/README.md"><img src="https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/showcase/finhub.png" alt="FinHub, the web console" width="320"></a></td>
+    <td><a href="https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/FinHub/README.md"><img src="https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/dashboard.png" alt="FinHub, the web console" width="320"></a></td>
     <td><a href="https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJShell/README.md"><img src="https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/showcase/cjshell.png" alt="CJShell, the interactive shell" width="320"></a></td>
     <td><a href="https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJNews/README.md"><img src="https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/showcase/cjnews.png" alt="CJNews, the news search" width="320"></a></td>
   </tr>

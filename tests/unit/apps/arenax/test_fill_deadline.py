@@ -99,10 +99,10 @@ class TestExpiresAt:
         got = policy_for(OrderType.ROD).expires_at(self._order(), TradingCalendar())
         assert got == D1.replace(hour=13, minute=30)
 
-    def test_rod_odd_lot_expires_at_the_after_hours_odd_close(self):
+    def test_rod_odd_lot_expires_at_the_regular_close(self):
         got = policy_for(OrderType.ROD).expires_at(
             self._order(lot=OrderLot.IntraDayOdd), TradingCalendar())
-        assert got == D1.replace(hour=14, minute=30)
+        assert got == D1.replace(hour=13, minute=30)
 
     def test_gtc_has_no_deadline(self):
         assert policy_for(OrderType.GTC).expires_at(

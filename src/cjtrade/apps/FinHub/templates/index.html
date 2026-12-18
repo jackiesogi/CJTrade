@@ -345,13 +345,13 @@
                     <div class="grid c5 g12 end">
                         <div class="field"><label for="kbSymbol">Symbol</label><input type="text" id="kbSymbol" value="2317"></div>
                         <div class="field"><label for="kbStart">From</label><input type="date" id="kbStart"></div>
-                        <div class="field"><label for="kbEnd">To (exclusive)</label><input type="date" id="kbEnd"></div>
+                        <div class="field"><label for="kbEnd">To (inclusive)</label><input type="date" id="kbEnd"></div>
                         <div class="field"><label for="kbInterval">Interval</label>
                             <select id="kbInterval"><option>1m</option><option>5m</option><option>1h</option><option selected>1d</option></select>
                         </div>
                         <button onclick="loadKbars()" class="btn primary">Load</button>
                     </div>
-                    <p class="hint" id="kbarsNote">Range is [from, to). The end date is excluded.</p>
+                    <p class="hint" id="kbarsNote">Both dates are included.</p>
                     <div class="chart short"><canvas id="kbarsChart"></canvas></div>
                 </div>
             </section>

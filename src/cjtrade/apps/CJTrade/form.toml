@@ -31,13 +31,15 @@ name        = "playback_speed"
 # it used to be discarded there, so every backtest ran flat out whatever you
 # picked. 0 asks for flat out explicitly. Ignored in paper mode, which tracks
 # the wall clock and has no speed to set.
-label       = "Playback Speed (0 = as fast as possible; ignored in paper mode)"
-type        = "select"
-default     = 1200.0
+# Any number >= 0, as arenaxd takes. Round ones read easily: 60 is one market
+# minute per real second, 600 ten, 30000 a year in about three minutes.
+label       = "Playback Speed (0 = as fast as possible, 60 = 1 min per second; ignored in paper mode)"
+type        = "number"
+default     = 1200
 persist_key = "playback_speed"
 cli_arg     = "--speed"
 [field.config]
-options = [0, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 600.0, 1200.0, 3000.0, 6000.0, 12000.0, 30000.0]
+min = 0
 
 [[field]]
 name = "watch_list"
