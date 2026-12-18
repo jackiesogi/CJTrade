@@ -10,7 +10,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from cjtrade.apps.CJTrade import main as engine
+from cjtrade.apps.CJTrade import execution
+from cjtrade.apps.CJTrade import recorder
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
@@ -92,7 +93,7 @@ def run(coro):
 
 class TestPaperExecution:
     def test_a_buy_fills_at_its_price_and_opens_a_position(self):
-        eng = engine.ExecutionEngine(None, initial_balance=1000)
+        eng = execution.ExecutionEngine(None, initial_balance=1000)
         report = run(eng.execute(intent(qty=3, price=100)))
         ev = report.event
         assert (ev.new_status, ev.filled_quantity, ev.filled_price, ev.filled_value,
@@ -103,35 +104,35 @@ class TestPaperExecution:
                 report.position.market_value) == (3, 100, 300)
 
     def test_a_second_buy_averages_the_cost_and_marks_to_the_new_price(self):
-        eng = engine.ExecutionEngine(None, initial_balance=1000)
+        eng = execution.ExecutionEngine(None, initial_balance=1000)
         run(eng.execute(intent(qty=2, price=100)))
         pos = run(eng.execute(intent(qty=2, price=110))).position
         assert (pos.quantity, pos.avg_cost, pos.unrealized_pnl) == (4, 105, 20)
 
     def test_each_bot_has_its_own_ledger(self):
-        eng = engine.ExecutionEngine(None, initial_balance=1000)
+        eng = execution.ExecutionEngine(None, initial_balance=1000)
         run(eng.execute(intent(qty=5, price=100, bot="Bot_A")))
         assert run(eng.execute(intent(qty=1, price=100, bot="Bot_B"))).balance == 900
 
     def test_a_buy_the_balance_cannot_cover_is_rejected_unfilled(self):
-        eng = engine.ExecutionEngine(None, initial_balance=100)
+        eng = execution.ExecutionEngine(None, initial_balance=100)
         ev = run(eng.execute(intent(qty=2, price=100))).event
         assert (ev.new_status, ev.filled_quantity, ev.filled_price, ev.message) == \
             (OrderStatus.REJECTED, 0, None, "insufficient balance")
 
     def test_a_buy_of_no_shares_is_rejected_as_invalid(self):
-        eng = engine.ExecutionEngine(None)
+        eng = execution.ExecutionEngine(None)
         assert run(eng.execute(intent(qty=0))).event.message == "invalid qty"
 
     def test_selling_what_is_not_held_is_rejected(self):
-        eng = engine.ExecutionEngine(None, initial_balance=1000)
+        eng = execution.ExecutionEngine(None, initial_balance=1000)
         run(eng.execute(intent(qty=1)))
         ev = run(eng.execute(intent(OrderAction.SELL, qty=2))).event
         assert (ev.new_status, ev.message) == (OrderStatus.REJECTED,
                                                "no/insufficient position")
 
     def test_selling_everything_returns_the_cash_and_clears_the_cost(self):
-        eng = engine.ExecutionEngine(None, initial_balance=1000)
+        eng = execution.ExecutionEngine(None, initial_balance=1000)
         run(eng.execute(intent(qty=2, price=100)))
         report = run(eng.execute(intent(OrderAction.SELL, qty=2, price=120)))
         assert report.balance == 1040
@@ -139,7 +140,7 @@ class TestPaperExecution:
                 report.position.market_value) == (0, 0.0, 0)
 
     def test_an_action_that_is_neither_buy_nor_sell_is_rejected(self):
-        eng = engine.ExecutionEngine(None)
+        eng = execution.ExecutionEngine(None)
         ev = run(eng.execute(intent(OrderAction.CANCEL))).event
         assert ev.new_status == OrderStatus.REJECTED
         assert ev.message.startswith("unsupported action")
@@ -147,7 +148,7 @@ class TestPaperExecution:
     def test_a_gate_refusal_is_a_rejection_from_the_bots_point_of_view(self):
         g = gate()
         g.halt("kill switch")
-        eng = engine.ExecutionEngine(None, initial_balance=1000, gate=g)
+        eng = execution.ExecutionEngine(None, initial_balance=1000, gate=g)
         report = run(eng.execute(intent()))
         assert (report.event.new_status, report.event.message, report.balance) == \
             (OrderStatus.REJECTED, "trading halted: kill switch", 1000)
@@ -156,7 +157,7 @@ class TestPaperExecution:
 class TestBrokerExecution:
     def test_a_filled_order_reports_the_whole_quantity_and_the_brokers_account(self):
         broker = FakeBroker(OrderStatus.FILLED)
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
         report = run(eng.execute(intent(qty=2)))
         assert (report.event.new_status, report.event.filled_quantity) == \
             (OrderStatus.FILLED, 2)
@@ -166,28 +167,28 @@ class TestBrokerExecution:
     def test_the_bots_order_id_is_the_one_placed(self):
         broker = FakeBroker()
         it = intent(order_id="bot-order-1")
-        run(engine.ExecutionEngine(broker).execute(it))
+        run(execution.ExecutionEngine(broker).execute(it))
         assert broker.placed[0].id == "bot-order-1"
 
     def test_a_resting_order_is_remembered_and_reported_unfilled(self):
         broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
         it = intent(order_id="o1")
         report = run(eng.execute(it))
         assert report.event.filled_quantity == 0 and report.event.filled_price is None
         assert eng._open == {"o1": ("Bot_A", it.order)}
 
     def test_a_partial_fill_is_reported_as_nothing_filled_yet(self):
-        report = run(engine.ExecutionEngine(FakeBroker(OrderStatus.PARTIAL))
+        report = run(execution.ExecutionEngine(FakeBroker(OrderStatus.PARTIAL))
                      .execute(intent(qty=5)))
         assert report.event.filled_quantity == 0
 
     def test_a_position_in_a_symbol_the_account_does_not_hold_is_none(self):
-        report = run(engine.ExecutionEngine(FakeBroker()).execute(intent(symbol="0050")))
+        report = run(execution.ExecutionEngine(FakeBroker()).execute(intent(symbol="0050")))
         assert report.position is None
 
     def test_a_server_refusal_on_placement_is_a_rejection_carrying_the_error(self):
-        eng = engine.ExecutionEngine(FakeBroker(ValueError("Place order failed: no")))
+        eng = execution.ExecutionEngine(FakeBroker(ValueError("Place order failed: no")))
         ev = run(eng.execute(intent())).event
         assert (ev.new_status, ev.message) == (OrderStatus.REJECTED, "Place order failed: no")
         assert eng._open == {}
@@ -197,7 +198,7 @@ class TestBrokerExecution:
         the orders a refresh reconciles and a stop cancels, and released its
         budget while it could still fill."""
         g = gate()
-        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
+        eng = execution.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
         order_intent = intent()
         ev = run(eng.execute(order_intent)).event
         assert ev.new_status == OrderStatus.PLACED and "still tracked" in ev.message
@@ -206,7 +207,7 @@ class TestBrokerExecution:
 
     def test_a_gate_refusal_never_reaches_the_broker(self):
         broker = FakeBroker()
-        eng = engine.ExecutionEngine(broker, gate=gate(max_orders_per_bar=0))
+        eng = execution.ExecutionEngine(broker, gate=gate(max_orders_per_bar=0))
         report = run(eng.execute(intent()))
         assert broker.placed == []
         assert report.event.new_status == OrderStatus.REJECTED
@@ -214,26 +215,26 @@ class TestBrokerExecution:
 
     def test_a_resting_buy_counts_against_the_bots_allocation(self):
         g = gate()
-        eng = engine.ExecutionEngine(FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING), gate=g)
+        eng = execution.ExecutionEngine(FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING), gate=g)
         run(eng.execute(intent(qty=2, price=100)))
         assert g.exposures == {"Bot_A": 200}
 
     def test_a_filled_buy_moves_into_the_bots_held_cost(self):
         g = gate()
-        run(engine.ExecutionEngine(FakeBroker(OrderStatus.FILLED), gate=g)
+        run(execution.ExecutionEngine(FakeBroker(OrderStatus.FILLED), gate=g)
             .execute(intent(qty=2, price=100, order_id="o1")))
         assert g.exposures == {"Bot_A": 200} and g._resting == {}
 
     def test_an_order_the_broker_rejected_is_not_recorded_by_the_gate(self):
         g = gate()
-        run(engine.ExecutionEngine(FakeBroker(OrderStatus.REJECTED), gate=g)
+        run(execution.ExecutionEngine(FakeBroker(OrderStatus.REJECTED), gate=g)
             .execute(intent()))
         assert g.exposures == {}
 
 
 def resting_engine(*order_ids, bot="Bot_A", g=None):
     broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
-    eng = engine.ExecutionEngine(broker, gate=g)
+    eng = execution.ExecutionEngine(broker, gate=g)
     for oid in order_ids:
         b, _, rest = oid.partition(":")
         run(eng.execute(intent(order_id=rest or b, bot=b if rest else bot)))
@@ -246,7 +247,7 @@ class TestPollOpenOrders:
         assert run(eng.poll_open_orders(T1)) == [] and broker.listings == 0
 
     def test_the_paper_path_has_nothing_to_poll(self):
-        assert run(engine.ExecutionEngine(None).poll_open_orders(T1)) == []
+        assert run(execution.ExecutionEngine(None).poll_open_orders(T1)) == []
 
     def test_a_resting_order_that_filled_is_reported_at_the_bar_it_was_seen(self):
         g = gate()
@@ -304,7 +305,7 @@ class TestCancelOpenOrders:
         assert [r.bot_id for r in reports] == ["Bot_B"]
 
     def test_the_paper_path_has_nothing_to_cancel(self):
-        assert run(engine.ExecutionEngine(None).cancel_open_orders(T1)) == []
+        assert run(execution.ExecutionEngine(None).cancel_open_orders(T1)) == []
 
     def test_a_cancel_that_raises_leaves_the_order_tracked(self):
         eng, broker = resting_engine("o1")
@@ -352,14 +353,14 @@ class TestRunBasis:
     one only what its own executions did to its budget."""
 
     def test_without_scoping_the_account_is_the_run(self):
-        basis = engine.RunBasis(1000)
+        basis = execution.RunBasis(1000)
         state = account(900.0, Position("2330", 2, 100.0, 100.0, 200.0))
         assert basis.cash(state) == 900.0
         assert basis.positions(state) == state.positions
         assert basis.equity(state) == 1100.0
 
     def test_a_real_run_starts_at_its_budget_whatever_the_account_holds(self):
-        basis = engine.RunBasis(1000, scoped=True)
+        basis = execution.RunBasis(1000, scoped=True)
         state = account(50_000.0, Position("2330", 100, 90.0, 100.0, 10_000.0))
         assert (basis.cash(state), basis.positions(state), basis.equity(state)) == \
             (1000, [], 1000)
@@ -367,7 +368,7 @@ class TestRunBasis:
     def test_only_the_runs_executions_move_it(self):
         """The account's cash lags its trades by two days (T+2) and moves with
         anything else done on it; neither is the run's."""
-        basis = engine.RunBasis(10_000, scoped=True)
+        basis = execution.RunBasis(10_000, scoped=True)
         basis.record_execution("BUY", "2330", 10, 1000.0)
         state = account(50_000.0, Position("2330", 110, 95.0, 105.0, 11_550.0))
         [mine] = basis.positions(state)
@@ -376,7 +377,7 @@ class TestRunBasis:
         assert basis.equity(state) == pytest.approx(10_000 - 1000 - 20 + 1050)
 
     def test_a_sell_books_its_proceeds_less_fees_and_tax(self):
-        basis = engine.RunBasis(10_000, scoped=True)
+        basis = execution.RunBasis(10_000, scoped=True)
         basis.record_execution("BUY", "2330", 10, 1000.0)
         basis.record_execution("SELL", "2330", 10, 1100.0)
         state = account(50_000.0)
@@ -385,7 +386,7 @@ class TestRunBasis:
         assert [f["quantity"] for f in basis.fills] == [10, -10]
 
     def test_a_loss_on_the_runs_shares_shows_in_its_equity(self):
-        basis = engine.RunBasis(10_000, scoped=True)
+        basis = execution.RunBasis(10_000, scoped=True)
         basis.record_execution("BUY", "2330", 10, 1000.0)
         assert basis.equity(account(0.0, Position("2330", 10, 100.0, 70.0, 700.0))) == \
             pytest.approx(10_000 - 1020 + 700)
@@ -393,8 +394,8 @@ class TestRunBasis:
     def test_the_bots_are_told_the_runs_cash_and_shares(self):
         broker = FakeBroker()
         broker.state = account(50_000.0, Position("2330", 102, 90.2, 100.0, 10_200.0))
-        basis = engine.RunBasis(1000, scoped=True)
-        eng = engine.ExecutionEngine(broker, initial_balance=1000, basis=basis)
+        basis = execution.RunBasis(1000, scoped=True)
+        eng = execution.ExecutionEngine(broker, initial_balance=1000, basis=basis)
         report = run(eng.execute(intent(qty=2, price=100)))
         assert report.balance == pytest.approx(1000 - 200 - 20)
         assert report.position.quantity == 2
@@ -402,8 +403,8 @@ class TestRunBasis:
     def test_the_saved_result_is_on_the_same_basis(self):
         """No trades on a 5,000 account with 1,000 for the run is a flat run,
         not a 4,000 profit. Its fills are the server's, for this session."""
-        basis = engine.RunBasis(1000, scoped=True)
-        rec = engine.RunRecorder("s1", initial_balance=1000, basis=basis)
+        basis = execution.RunBasis(1000, scoped=True)
+        rec = recorder.RunRecorder("s1", initial_balance=1000, basis=basis)
         asked = []
         client = SimpleNamespace(
             control_plane=SimpleNamespace(get_backtest_state=lambda session_id:
@@ -418,8 +419,8 @@ class TestRunBasis:
 def real_engine(broker=None, budget=10_000.0):
     broker = broker or FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
     broker.state = account(1_000_000.0)
-    return engine.ExecutionEngine(broker, initial_balance=budget,
-                                  basis=engine.RunBasis(budget, scoped=True)), broker
+    return execution.ExecutionEngine(broker, initial_balance=budget,
+                                  basis=execution.RunBasis(budget, scoped=True)), broker
 
 
 class TestRealExecutions:
@@ -525,7 +526,7 @@ class TestRealPreTradeChecks:
         assert eng._open == {}
 
     def test_simulated_runs_are_not_checked_here(self):
-        eng = engine.ExecutionEngine(FakeBroker(), initial_balance=100)
+        eng = execution.ExecutionEngine(FakeBroker(), initial_balance=100)
         report = run(eng.execute(intent(action=OrderAction.SELL, qty=10)))
         assert report.event.new_status == OrderStatus.FILLED
 
@@ -594,7 +595,7 @@ class TestLatePlacement:
             release.wait(2)
             return slow(order)
         broker.place_order = place
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
 
         async def scenario():
             task = asyncio.ensure_future(eng.execute(intent(order_id="late")))
@@ -612,7 +613,7 @@ class TestOrderIds:
     def test_an_order_id_is_placed_once(self):
         """Tracking, bookings and reservations are keyed by it."""
         broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
         run(eng.execute(intent(order_id="dup")))
         again = run(eng.execute(intent(order_id="dup", reason="x")))
         assert again.event.new_status == OrderStatus.REJECTED
@@ -620,7 +621,7 @@ class TestOrderIds:
 
     def test_an_id_refused_by_the_gate_can_be_sent_again(self):
         broker = FakeBroker()
-        eng = engine.ExecutionEngine(broker, gate=gate(max_orders_per_bar=0))
+        eng = execution.ExecutionEngine(broker, gate=gate(max_orders_per_bar=0))
         run(eng.execute(intent(order_id="r1")))
         eng.gate = gate()
         assert run(eng.execute(intent(order_id="r1"))).event.new_status == OrderStatus.FILLED
@@ -629,14 +630,14 @@ class TestOrderIds:
 class TestFencing:
     def test_a_fenced_bot_is_refused_without_a_broker_call(self):
         broker = FakeBroker()
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
         eng.fence("Bot_A")
         report = run(eng.execute(intent()))
         assert report.event.new_status == OrderStatus.REJECTED and broker.placed == []
         assert run(eng.execute(intent(bot="Bot_B"))).event.new_status == OrderStatus.FILLED
 
     def test_a_closed_engine_refuses_everyone(self):
-        eng = engine.ExecutionEngine(FakeBroker())
+        eng = execution.ExecutionEngine(FakeBroker())
         eng.fence()
         assert "stopping" in run(eng.execute(intent(bot="Bot_B"))).event.message
 
@@ -650,7 +651,7 @@ class TestFencing:
             release.wait(2)
             return slow(order)
         broker.place_order = place
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
 
         async def scenario():
             task = asyncio.ensure_future(eng.execute(intent()))
@@ -667,7 +668,7 @@ class TestUnreadableAccount:
     def test_a_report_without_an_account_read_carries_no_account_data(self):
         broker = FakeBroker()
         broker.get_account_state = lambda: (_ for _ in ()).throw(ConnectionError("down"))
-        report = run(engine.ExecutionEngine(broker).execute(intent()))
+        report = run(execution.ExecutionEngine(broker).execute(intent()))
         assert report.event.new_status == OrderStatus.FILLED
         assert report.balance is None and report.position is None
 
@@ -684,14 +685,14 @@ class TestUnreadableAccount:
         from cjtrade.apps.CJTrade.protocol import OrderReport
         ledger = LocalLedgerMirror(800.0)
         ledger.positions["2330"] = Position("2330", 2, 100.0, 100.0, 200.0)
-        event = engine.ExecutionEngine(None)._event(intent().order, OrderStatus.PLACED, 0, "x")
+        event = execution.ExecutionEngine(None)._event(intent().order, OrderStatus.PLACED, 0, "x")
         ledger.apply(OrderReport(bot_id="Bot_A", event=event, balance=None))
         assert ledger.balance == 800.0 and ledger.positions["2330"].quantity == 2
 
 
 class TestUncertainPlacement:
     def lost(self, g=None):
-        eng = engine.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
+        eng = execution.ExecutionEngine(FakeBroker(ConnectionError("broker down")), gate=g)
         order_intent = intent(order_id="u1")
         report = run(eng.execute(order_intent))
         eng.client.status = OrderStatus.FILLED
@@ -708,7 +709,7 @@ class TestUncertainPlacement:
     def test_an_unidentified_listing_does_not_release_it(self):
         eng, broker, _ = self.lost()
         broker.trades = [trade("N/A", "COMMITTED_WAIT_MATCHING")]
-        for _ in range(engine.UNLISTED_POLLS + 1):
+        for _ in range(execution.UNLISTED_POLLS + 1):
             run(eng.poll_open_orders(T1))
         assert "u1" in eng._open
 
@@ -716,7 +717,7 @@ class TestUncertainPlacement:
         g = gate()
         eng, broker, _ = self.lost(g)
         broker.trades = [trade("other", "COMMITTED_WAIT_MATCHING")]
-        for _ in range(engine.UNLISTED_POLLS - 1):
+        for _ in range(execution.UNLISTED_POLLS - 1):
             assert run(eng.poll_open_orders(T1)) == []
         [report] = run(eng.poll_open_orders(T1))
         assert report.event.new_status == OrderStatus.UNKNOWN and eng._open == {}
@@ -735,7 +736,7 @@ class TestAsStatus:
                                             ("Filled", OrderStatus.UNKNOWN),
                                             ("", OrderStatus.UNKNOWN)])
     def test_a_wire_status_is_widened_to_unknown_rather_than_guessed(self, raw, status):
-        assert engine._as_status(raw) is status
+        assert execution._as_status(raw) is status
 
 
 class TestThreads:
@@ -765,7 +766,7 @@ class TestThreads:
     def test_broker_calls_never_block_the_event_loop(self):
         import threading
         broker = self._ThreadRecordingBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
-        eng = engine.ExecutionEngine(broker)
+        eng = execution.ExecutionEngine(broker)
 
         async def scenario():
             loop_thread = threading.get_ident()
@@ -780,7 +781,7 @@ class TestThreads:
 
     def test_an_order_is_tracked_on_the_event_loop_thread(self, monkeypatch):
         import threading
-        eng = engine.ExecutionEngine(FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING))
+        eng = execution.ExecutionEngine(FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING))
         seen = []
         real_book = eng._book
         monkeypatch.setattr(eng, "_book", lambda *a: (seen.append(threading.get_ident()),

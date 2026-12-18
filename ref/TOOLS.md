@@ -359,7 +359,7 @@ JSON 陣列，每個元素：
   "extra": ["/path/to/strategy.py"]}]
 ```
 
-`bot_id` 不可重複；`script` 必須是 `src/cjtrade/apps/CJTrade/` 下的 `bot_*.py`；`symbol` 不在 watch list 的 bot 不會啟動；檔案有問題時整個 run 直接中止，不會改用預設名單。沒給 `--roster` 時用 `main.py` 內的 `BOT_ROSTER`（只啟用 `Bot_B`，2357）。
+`bot_id` 不可重複；`script` 必須是 `src/cjtrade/apps/CJTrade/` 下的 `bot_*.py`；`symbol` 不在 watch list 的 bot 不會啟動；檔案有問題時整個 run 直接中止，不會改用預設名單。沒給 `--roster` 時用 `config.py` 內的 `BOT_ROSTER`（只啟用 `Bot_B`，2357）。
 
 ### CLOCK 模式
 

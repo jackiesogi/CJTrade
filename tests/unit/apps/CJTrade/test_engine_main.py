@@ -14,8 +14,14 @@ from types import SimpleNamespace
 
 import pytest
 import zmq
+from cjtrade.apps.CJTrade import clocks
+from cjtrade.apps.CJTrade import config
+from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import main as engine
 from cjtrade.apps.CJTrade import protocol
+from cjtrade.apps.CJTrade import recorder
+from cjtrade.apps.CJTrade import status_api
+from cjtrade.pkgs import paths
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
@@ -212,7 +218,7 @@ class Run:
     def __init__(self, monkeypatch, tmp_path, *, symbols=("2330",), broker="arenax",
                  mode="backtest", fund=1000.0, roster=None, wire=None,
                  account=None, bars=3, clock=None, argv=("cjtrade",)):
-        self.cfg = engine.EngineConfig(
+        self.cfg = config.EngineConfig(
             broker=broker, backend_mode=mode, symbols=list(symbols),
             initial_balance=fund, duration_days=1, playback_speed=0,
             start_date="2026-03-02")
@@ -246,12 +252,12 @@ class Run:
             self.clocks.append(name)
             if isinstance(clock, Exception):
                 raise clock
-            return clock or engine.ReplayClock(FakeMiddleware(), stamps(bars))
+            return clock or clocks.ReplayClock(FakeMiddleware(), stamps(bars))
 
         monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
         if mode == "real":
             # A real run serves its status API only behind a token.
-            monkeypatch.setenv(engine.status_api.CONTROL_TOKEN_ENV, "test-token")
+            monkeypatch.setenv(status_api.CONTROL_TOKEN_ENV, "test-token")
         self.argv = list(argv)
         monkeypatch.setattr(engine, "setup_logging", lambda level: None)
         monkeypatch.setattr(engine, "load_config", lambda *a, **k: self.cfg)
@@ -260,15 +266,15 @@ class Run:
         monkeypatch.setattr(engine, "build_clock", build_clock)
         monkeypatch.setattr(engine, "BOT_ROSTER", self.roster)
         monkeypatch.setattr(engine, "print_run_report", self.reports.append)
-        monkeypatch.setattr(engine.status_api, "start", start_status)
-        monkeypatch.setattr(engine.asyncio, "create_subprocess_exec", spawn)
+        monkeypatch.setattr(status_api, "start", start_status)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
         monkeypatch.setattr(engine, "BOT_HANDSHAKE_TIMEOUT_S", 0.05)
         monkeypatch.setattr(engine, "BAR_BARRIER_TIMEOUT_S", 0.05)
 
     def __call__(self):
         # As cli() does: the command line is parsed once and main() is handed
         # the result. sys.argv is not touched, so a stray read of it would fail here.
-        asyncio.run(engine.main(engine.build_parser().parse_args(self.argv[1:])))
+        asyncio.run(engine.main(config.build_parser().parse_args(self.argv[1:])))
         return self
 
     @property
@@ -383,8 +389,8 @@ class TestReplayRun:
         [result] = r.reports
         assert (result.session_id, result.fill_history, result.final_balance) == \
             (r.view.session_id, fills, 1000.0)
-        journal = engine.paths.reports_dir() / f"engine_{r.view.session_id[:8]}.equity.jsonl"
-        assert len(engine.RunRecorder.read_journal(journal)) == 3
+        journal = paths.reports_dir() / f"engine_{r.view.session_id[:8]}.equity.jsonl"
+        assert len(recorder.RunRecorder.read_journal(journal)) == 3
 
     def test_every_bot_is_terminated_and_the_broker_disconnected_at_the_end(self, run):
         r = run()()
@@ -638,7 +644,7 @@ class TestIntentAuthentication:
         ("not-spawned", "a" * 43, False),
     ])
     def test_only_a_spawned_bot_with_its_own_token(self, bot_id, token, ok):
-        assert engine._intent_is_authentic(self.intent(bot_id, token), self.TOKENS) is ok
+        assert fleet._intent_is_authentic(self.intent(bot_id, token), self.TOKENS) is ok
 
     def test_an_unknown_bot_with_an_empty_token_trades_nothing(self, run):
         wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
@@ -662,7 +668,7 @@ class TestRealStatusApi:
                         '"symbol": "2330", "extra": ["s.py"]}]')
         r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
                 argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))
-        monkeypatch.delenv(engine.status_api.CONTROL_TOKEN_ENV, raising=False)
+        monkeypatch.delenv(status_api.CONTROL_TOKEN_ENV, raising=False)
         r()
         assert r.views == [] and len(r.procs) == 1      # ran, without the listener
 
@@ -673,6 +679,6 @@ class TestRealStatusApi:
                         '"symbol": "2330", "extra": ["s.py"]}]')
         r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
                 argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))
-        monkeypatch.setenv(engine.status_api.CONTROL_TOKEN_ENV, "   ")
+        monkeypatch.setenv(status_api.CONTROL_TOKEN_ENV, "   ")
         r()
         assert r.views == []
