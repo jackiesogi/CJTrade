@@ -217,6 +217,29 @@ function bindSidebar() {
     syncNavToggle();
 }
 
+/* ── theme ────────────────────────────────────────────────────────────────
+ * Light or dark, set on <html data-theme> by the head script before first
+ * paint. The system setting decides until the toggle is used once. */
+const THEME_KEY = 'finhub_theme';
+const theme = () => document.documentElement.dataset.theme || 'light';
+function toggleTheme() {
+    const next = theme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+    syncThemeToggle();
+    restyleCharts();
+}
+function syncThemeToggle() {
+    const btn = document.getElementById('themeToggle');
+    if (!btn) return;
+    const dark = theme() === 'dark';
+    const label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+    btn.setAttribute('aria-pressed', String(dark));
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+    btn.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+}
+
 /* ── dashboard ────────────────────────────────────────────────────────────── */
 
 async function refreshAll() {
@@ -366,8 +389,8 @@ function drawEquity(curve) {
     equityChart = new Chart(ctx, {
         type: 'line',
         data: { labels, datasets: [{
-            label: 'Equity', data: values, borderColor: '#0f172a',
-            backgroundColor: 'rgba(15,23,42,0.05)', borderWidth: 1.5,
+            label: 'Equity', data: values, borderColor: () => chartTheme.line,
+            backgroundColor: () => chartTheme.fill, borderWidth: 1.5,
             pointRadius: 0, fill: true, tension: 0,
         }]},
         options: {
@@ -379,7 +402,7 @@ function drawEquity(curve) {
             },
             scales: {
                 x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } },
-                y: { ticks: { callback: v => nf.format(v) }, grid: { color: '#e8eaed' }, border: { display: false } },
+                y: { ticks: { callback: v => nf.format(v) }, grid: { color: () => chartTheme.grid }, border: { display: false } },
             },
             interaction: { mode: 'index', intersect: false },
         },
@@ -699,8 +722,7 @@ async function loadBotHistory(botId) {
 /* Colours for whatever a strategy decided to plot. Assigned by position so the
  * same series keeps its colour across polls, and two of them are never the
  * same shade of grey. Price is not in here: it has its own. */
-const PLOT_COLOURS = ['#0f172a', '#0f766e', '#b4472f', '#a16207', '#3b5b7a',
-                      '#5f7a2e', '#6b7280'];
+const plotColour = i => chartTheme.plots[i % chartTheme.plots.length];
 
 /* Axis labels for a run of market timestamps, at the coarsest granularity
  * that still tells them apart.
@@ -813,7 +835,7 @@ function drawBotChart(rows) {
     if (havePrice) {
         datasets.push({
             label: 'close', data: closes, yAxisID: 'y',
-            borderColor: '#9aa3ae', backgroundColor: 'rgba(154,163,174,0.10)',
+            borderColor: () => chartTheme.price, backgroundColor: () => chartTheme.priceFill,
             borderWidth: 1.5, pointRadius: 0, fill: true, tension: 0,
             order: 10,          // drawn behind the indicator lines
         });
@@ -834,7 +856,7 @@ function drawBotChart(rows) {
         if (offScale) needsRightAxis = true;
         datasets.push({
             label: key, data, yAxisID: offScale ? 'y2' : 'y',
-            borderColor: PLOT_COLOURS[i % PLOT_COLOURS.length],
+            borderColor: () => plotColour(i),
             borderWidth: 1.5, pointRadius: 0, fill: false, tension: 0,
             borderDash: offScale ? [] : [4, 3],
             spanGaps: true,     // a warm-up gap is a gap, not a drop to zero
@@ -845,13 +867,13 @@ function drawBotChart(rows) {
         /* Nothing to draw rather than a misleading line: before the first
          * report there is no price and no indicator. */
         datasets.push({ label: 'waiting for the first bar', data: [],
-                        borderColor: '#c9ced6' });
+                        borderColor: () => chartTheme.empty });
     }
 
     const scales = {
         x: { ticks: { maxTicksLimit: 12 },
              grid: { display: false } },
-        y: { position: 'left', grid: { color: '#e8eaed' },
+        y: { position: 'left', grid: { color: () => chartTheme.grid },
              border: { display: false } },
     };
     if (needsRightAxis) {
@@ -1180,7 +1202,7 @@ async function loadKbars() {
                 labels: bars.map(b => shortTime(b.timestamp)),
                 datasets: [{
                     label: `${symbol} close`, data: bars.map(b => b.close),
-                    borderColor: '#0f172a', borderWidth: 1.5, pointRadius: 0,
+                    borderColor: () => chartTheme.line, borderWidth: 1.5, pointRadius: 0,
                     fill: false, tension: 0,
                 }],
             },
@@ -1189,7 +1211,7 @@ async function loadKbars() {
                 plugins: { legend: { display: false } },
                 scales: {
                     x: { ticks: { maxTicksLimit: 10 }, grid: { display: false } },
-                    y: { grid: { color: '#e8eaed' }, border: { display: false } },
+                    y: { grid: { color: () => chartTheme.grid }, border: { display: false } },
                 },
             },
         });
@@ -1761,17 +1783,32 @@ async function submitStrategy(event) {
 
 window.addEventListener('popstate', () => showSection(currentPage(), false));
 
-/* Charts share one look: hairline grid, small muted ticks, a dark square
- * tooltip. Set once here so no chart has to repeat it, and skipped if the
- * Chart.js script did not load (the numbers on the page still work). */
+/* Chart colours, read from the theme's CSS tokens (style.css). */
+let chartTheme = null;
+function readChartTheme() {
+    const css = getComputedStyle(document.documentElement);
+    const v = name => css.getPropertyValue(name).trim();
+    chartTheme = {
+        line: v('--chart-line'), fill: v('--chart-fill'), grid: v('--chart-grid'),
+        price: v('--chart-price'), priceFill: v('--chart-price-fill'),
+        empty: v('--rule-2'), plots: v('--chart-plots').split(',').map(c => c.trim()),
+        text: v('--muted'), rule: v('--rule'), tip: v('--ink'), tipText: v('--on-ink'),
+    };
+}
+/* Charts share one look: hairline grid, small muted ticks, a square tooltip
+ * in the ink colour. Set once here so no chart has to repeat it, and skipped
+ * if the Chart.js script did not load (the numbers on the page still work). */
 function styleCharts() {
+    readChartTheme();
     if (!window.Chart) return;
     const d = Chart.defaults;
     d.font.family = "'IBM Plex Sans', system-ui, sans-serif";
     d.font.size = 11;
-    d.color = '#636c78';
-    d.borderColor = '#e1e4e8';
-    d.plugins.tooltip.backgroundColor = '#0f172a';
+    d.color = chartTheme.text;
+    d.borderColor = chartTheme.rule;
+    d.plugins.tooltip.backgroundColor = chartTheme.tip;
+    d.plugins.tooltip.titleColor = chartTheme.tipText;
+    d.plugins.tooltip.bodyColor = chartTheme.tipText;
     d.plugins.tooltip.cornerRadius = 3;
     d.plugins.tooltip.padding = 8;
     d.plugins.tooltip.boxPadding = 4;
@@ -1779,8 +1816,14 @@ function styleCharts() {
     d.plugins.legend.labels.boxWidth = 16;
     d.plugins.legend.labels.boxHeight = 2;
 }
+// Colours are scriptable options, so an update re-reads them.
+function restyleCharts() {
+    styleCharts();
+    if (window.Chart) Object.values(Chart.instances).forEach(c => c.update('none'));
+}
 document.addEventListener('DOMContentLoaded', async () => {
     styleCharts();
+    syncThemeToggle();
     if (!token()) { window.location.href = '/login'; return; }
     bindSidebar();
 
