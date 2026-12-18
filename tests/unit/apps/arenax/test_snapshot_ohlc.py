@@ -138,16 +138,13 @@ class TestBeforeTheFirstBarOfASession:
     def test_reports_the_previous_session_rather_than_a_random_fallback(self):
         """The data starts at 09:01, so 09:00 has no bar of its own.
 
-        Keying the day slice on the requested timestamp would select nothing
-        and drop through to _create_fallback_snapshot, which invents a price
-        around 100 with random(). Keying on the latest bar's day gives the
-        previous session's figures instead.
+        Keying the day slice on the requested timestamp would select nothing.
+        Keying on the latest bar's day gives the previous session's figures.
         """
         b = _backend(DAY1 + DAY2)
         b.market.now = D2.replace(hour=9, minute=0)
         snap = b.snapshot("2317")
-        # Day 1's own figures. Exact values also prove this is not the random
-        # fallback, which invents a price around 100 with random().
+        # Day 1's own figures.
         assert (snap.open, snap.high, snap.low, snap.close) == pytest.approx(
             (100.0, 110.0, 85.0, 101.0))
 
@@ -167,3 +164,10 @@ class TestDerivedFields:
         b.market.now = D2.replace(hour=9, minute=2)
         snap = b.snapshot("2317")
         assert snap.average_price == pytest.approx(round((92.0 + 89.0) / 2, 2))
+
+
+class TestNoBars:
+    def test_a_symbol_with_no_bars_is_an_error_not_an_invented_price(self):
+        b = _backend(DAY1)
+        with pytest.raises(LookupError, match="9999"):
+            b.snapshot("9999")

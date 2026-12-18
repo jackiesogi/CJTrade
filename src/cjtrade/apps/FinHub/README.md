@@ -1,8 +1,8 @@
 # FinHub
 
-![FinHub dashboard during a run](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_dashboard.png)
+![FinHub dashboard during a run](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/dashboard.png)
 
-![A bot's detail page](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_bot_detail.png)
+![A bot's detail page](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/bot-detail.png)
 
 The web UI for the CJTrade app. Start a backtest, watch the bots while they
 run, and trade by hand.

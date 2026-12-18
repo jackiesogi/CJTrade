@@ -3,11 +3,10 @@ from datetime import datetime
 from typing import List
 from typing import Optional
 
+from cjtrade.apps.ArenaX.base_backend import _rejected
 from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
 from cjtrade.apps.ArenaX.market_data import ArenaX_RealMarket
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NEGATIVE_PRICE
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NEGATIVE_QUANTITY
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NOT_FOUND_FOR_COMMIT
+from cjtrade.apps.ArenaX.time_in_force import policy_for
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import one_line
@@ -21,6 +20,7 @@ from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
 
 log = get_logger("ArenaX.backend.real")
+log_tif = get_logger("ArenaX.backend.tif")
 
 
 class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
@@ -180,14 +180,19 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
 
     def _settle(self, order: Order, status: OrderStatus) -> None:
         """Move a finished order to where the base class keeps finished ones."""
+        if order.id in self._expired() and status != OrderStatus.FILLED:
+            return      # the exchange expired it; a stale "Submitted" must not revive it
         self.account_state.all_order_status[order.id] = status
         target = {OrderStatus.FILLED: self.account_state.orders_filled,
                   OrderStatus.CANCELLED: self.account_state.orders_cancelled,
                   OrderStatus.REJECTED: self.account_state.orders_cancelled}.get(status)
         if target is None:
             return
-        for lst in (self.account_state.orders_placed, self.account_state.orders_committed):
-            if order in lst:
+        sources = [self.account_state.orders_placed, self.account_state.orders_committed]
+        if order.id in self._expired():
+            sources.append(self.account_state.orders_cancelled)    # a fill seen late
+        for lst in sources:
+            if order in lst and lst is not target:
                 lst.remove(order)
                 target.append(order)
                 return
@@ -240,6 +245,45 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
                       one_line(start), one_line(end), exc)
             return []
 
+    # ─── Time in force ─────────────────────────────────────────────────────────
+
+    def _expired(self) -> set:
+        """Ids of this server's orders that ran past their deadline unfilled."""
+        return self.__dict__.setdefault("_expired_ids", set())
+
+    def expire_resting_orders(self, now: Optional[datetime] = None) -> List[str]:
+        """Settle this server's orders whose time in force has run out.
+
+        Nothing is sent to the broker: the exchange expires them itself (ROD
+        at the close), a cancel after the close is refused, and the matching
+        loop would repeat it every pass. The listing is read once first, so
+        an execution before the deadline is still recorded. IOC and FOK are
+        the broker's to end; only orders with a deadline are settled here.
+        """
+        now = now or datetime.now()
+        due = []
+        for order in self._resting_orders():
+            deadline = policy_for(order.order_type).expires_at(order, self.market.calendar)
+            if deadline is not None and now >= deadline:
+                due.append((order, deadline))
+        if not due:
+            return []
+        try:
+            self._record_executions(self.real_account.list_orders() or [])
+        except Exception as exc:
+            log.warning("expiry deferred, broker listing unreadable: %s", exc)
+            return []
+        expired = []
+        for order, deadline in due:
+            if order not in self._resting_orders():
+                continue                    # the listing settled it
+            self._settle(order, OrderStatus.CANCELLED)
+            self._expired().add(order.id)
+            expired.append(order.id)
+            log_tif.info("%s %s expired at session close %s (exchange-side, no cancel sent)",
+                         order.order_type.value, order.id, f"{deadline:%Y-%m-%d %H:%M}")
+        return expired
+
     # ─── Trade operations ──────────────────────────────────────────────────────
 
     def list_trades(self) -> List[Trade]:
@@ -250,6 +294,10 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
                 # The same listing records this server's executions, so what
                 # the orders say and what the fill history says agree.
                 self._record_executions(broker_trades)
+                for trade in broker_trades:
+                    if (trade.id in self._expired()
+                            and self.account_state.all_order_status.get(trade.id) == OrderStatus.CANCELLED):
+                        trade.status = OrderStatus.CANCELLED.value
                 return broker_trades
         except Exception as exc:
             log.warning("list broker trades failed, using local: %s", exc)
@@ -259,9 +307,9 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
     def place_order(self, order: Order) -> OrderResult:
         """Validate then forward order to real broker; track locally if accepted."""
         if not self._is_valid_price(order):
-            return REJECTED_ORDER_NEGATIVE_PRICE(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to invalid price (must be positive).", order.opt_field)
         if not self._is_valid_quantity(order):
-            return REJECTED_ORDER_NEGATIVE_QUANTITY(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to invalid quantity (must be positive).", order.opt_field)
 
         try:
             if not self.real_account.is_connected():
@@ -319,7 +367,7 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
         """
         order = next((o for o in self.account_state.orders_placed if o.id == order_id), None)
         if not order:
-            return REJECTED_ORDER_NOT_FOUND_FOR_COMMIT(order_id)
+            return _rejected(order_id, "Specified order id not found for commit.")
 
         self.account_state.orders_placed.remove(order)
         self.account_state.orders_committed.append(order)

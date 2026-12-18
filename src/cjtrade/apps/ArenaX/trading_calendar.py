@@ -20,7 +20,9 @@ Usage::
 Sessions (ROC market rules):
   regular           09:00-13:30  一般交易
   intraday_odd      09:10-13:30  盤中零股
-  after_hours_odd   13:40-14:30  盤後零股
+
+盤後零股 (13:40-14:30) is a different order, not an IntraDayOdd one, and no
+OrderLot names it yet, so it is not a session here.
 
 NOTE: is_open(OrderLot.IntraDayOdd) answers the real 盤中零股 window, but
 ArenaX does not yet route orders by lot — place_order asks about the regular
@@ -57,7 +59,6 @@ class TradingCalendar:
 
     REGULAR = Session("regular", time(9, 0), time(13, 30))
     INTRADAY_ODD = Session("intraday_odd", time(9, 10), time(13, 30))
-    AFTER_HOURS_ODD = Session("after_hours_odd", time(13, 40), time(14, 30))
 
     def is_trading_day(self, d: date) -> bool:
         return d.weekday() < 5
@@ -65,7 +66,7 @@ class TradingCalendar:
     def sessions_for(self, lot: OrderLot) -> tuple:
         """Sessions an order of this lot type may trade in, earliest first."""
         if lot == OrderLot.IntraDayOdd:
-            return (self.INTRADAY_ODD, self.AFTER_HOURS_ODD)
+            return (self.INTRADAY_ODD,)
         return (self.REGULAR,)
 
     def session_at(self, lot: OrderLot, t: datetime) -> Optional[Session]:

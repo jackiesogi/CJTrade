@@ -494,31 +494,7 @@ class TestClockFallback:
         before = datetime.now()
         assert before <= bare._clock() <= datetime.now()
 
-    def test_a_snapshot_without_a_market_is_a_fallback_quote(self):
+    def test_a_snapshot_without_a_market_is_an_error_not_an_invented_quote(self):
         bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
-        snap = bare.snapshot("2330")
-        assert snap.symbol == "2330"
-        assert snap.low <= snap.close <= snap.high
-
-
-class TestAggregateKbars:
-    def _bars(self, n):
-        return [Kbar(at(9, 0) + timedelta(minutes=i), 10 + i, 20 + i, 1 + i, 15 + i, 1, "2330")
-                for i in range(n)]
-
-    def test_minute_bars_roll_up_into_wider_bars(self):
-        bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
-        out = bare._aggregate_kbars_internal(self._bars(6), "3m")
-        assert [k.timestamp for k in out] == [at(9, 0), at(9, 3)]
-        first = out[0]
-        assert (first.open, first.high, first.low, first.close, first.volume) == (10, 22, 1, 17, 3)
-        assert first.symbol == "2330"
-
-    def test_an_unsupported_interval_raises(self):
-        bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
-        with pytest.raises(ValueError, match="Unsupported interval"):
-            bare._aggregate_kbars_internal(self._bars(3), "7m")
-
-    def test_no_bars_aggregate_to_nothing(self):
-        bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
-        assert bare._aggregate_kbars_internal([], "3m") == []
+        with pytest.raises(LookupError, match="2330"):
+            bare.snapshot("2330")

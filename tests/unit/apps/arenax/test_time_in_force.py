@@ -50,10 +50,10 @@ class TestROD:
         later = _ctx(9, 30, day=datetime(2025, 9, 2))     # next morning, pre-close
         assert policy_for(OrderType.ROD).on_no_fill(order, later).cancel is True
 
-    def test_odd_lot_rod_lives_until_the_later_close(self):
+    def test_odd_lot_rod_expires_at_the_regular_close(self):
         odd = _order(lot=OrderLot.IntraDayOdd)
-        assert policy_for(OrderType.ROD).on_no_fill(odd, _ctx(13, 45)).cancel is False
-        assert policy_for(OrderType.ROD).on_no_fill(odd, _ctx(14, 30)).cancel is True
+        assert policy_for(OrderType.ROD).on_no_fill(odd, _ctx(13, 29)).cancel is False
+        assert policy_for(OrderType.ROD).on_no_fill(odd, _ctx(13, 30)).cancel is True
 
 
 # ── IOC / FOK / GTC ───────────────────────────────────────────────────────────

@@ -26,7 +26,7 @@ log = get_logger("brokers.arenax")
 
 
 # Names the server process a request is for. Must match
-# apps/ArenaX/brokerside_server.py's INSTANCE_HEADER.
+# apps/ArenaX/server_routes.py's INSTANCE_HEADER.
 INSTANCE_HEADER = "X-ArenaX-Instance"
 
 class ArenaXMiddleWare:

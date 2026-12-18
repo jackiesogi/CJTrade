@@ -13,17 +13,6 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from cjtrade.apps.ArenaX.market_data import default_market_data
-from cjtrade.apps.ArenaX.oder_result_helper import CANCELLED_ORDER_STANDARD
-from cjtrade.apps.ArenaX.oder_result_helper import COMMITTED_ORDER_STANDARD
-from cjtrade.apps.ArenaX.oder_result_helper import PLACED_ORDER_STANDARD
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_EXCEED_TRADING_LIMIT
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_HAS_BEEN_FILLED
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NEGATIVE_PRICE
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NEGATIVE_QUANTITY
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NOT_FOUND_FOR_CANCEL
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NOT_FOUND_FOR_COMMIT
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NOT_SUFFICIENT_BALANCE
-from cjtrade.apps.ArenaX.oder_result_helper import REJECTED_ORDER_NOT_SUFFICIENT_STOCK
 from cjtrade.apps.ArenaX.time_in_force import policy_for
 from cjtrade.apps.ArenaX.time_in_force import TIFContext
 from cjtrade.apps.ArenaX.trading_calendar import TradingCalendar
@@ -52,8 +41,12 @@ log = get_logger("ArenaX.backend")
 log_state = log.getChild("state")
 log_tif = log.getChild("tif")
 
-NOT_AVAILABLE_FOR_THIS_BACKEND = None
-PLEASE_DEFINE_THIS_PARAM_IN_SUBCLASS = None
+
+def _rejected(order_id: str, message: str, metadata: Optional[dict] = None) -> OrderResult:
+    """A REJECTED result for `order_id`."""
+    return OrderResult(status=OrderStatus.REJECTED, message=message,
+                       metadata=metadata if metadata is not None else {},
+                       linked_order=order_id)
 
 # ArenaX_BrokerSideServer.start() (for lifetime management)
 #      |
@@ -468,8 +461,10 @@ class ArenaX_BackendBase:
         market.create_historical_market(symbol, self.num_days_preload)
 
     def snapshot(self, symbol: str) -> Snapshot:
+        """The day so far for `symbol` at the market clock. Raises LookupError
+        when there are no bars to build it from; never invents a price."""
         if not hasattr(self, "market"):
-            return self._create_fallback_snapshot(symbol, datetime.now())
+            raise LookupError(f"no market data on this backend for {symbol}")
         self._check_if_any_order_filled()
         self._ensure_market(symbol)
 
@@ -496,8 +491,7 @@ class ArenaX_BackendBase:
                 # of a session (the data starts at 09:01, not 09:00) this
                 # reports the previous session's figures, which is what a
                 # pre-open snapshot should say. Keying on the requested day
-                # would slice to nothing and fall through to the random
-                # fallback snapshot below.
+                # would slice to nothing and raise below.
                 day_start = int(data.index.searchsorted(
                     data.index[data_idx].normalize()
                 ))
@@ -533,7 +527,7 @@ class ArenaX_BackendBase:
                     )
                     return snap
 
-        return self._create_fallback_snapshot(symbol, adjusted_mock_time)
+        raise LookupError(f"no bars for {symbol} at or before {adjusted_mock_time:%Y-%m-%d %H:%M}")
 
     # corresponding command in cjtrade shell: lsodr
     def list_trades(self) -> List[Trade]:
@@ -592,19 +586,19 @@ class ArenaX_BackendBase:
 
     def place_order(self, order: Order) -> OrderResult:
         if not self._is_valid_price(order):
-            return REJECTED_ORDER_NEGATIVE_PRICE(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to invalid price (must be positive).", order.opt_field)
         if not self._is_valid_quantity(order):
-            return REJECTED_ORDER_NEGATIVE_QUANTITY(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to invalid quantity (must be positive).", order.opt_field)
 
         if not self._is_within_trading_limit(order):
-            return REJECTED_ORDER_EXCEED_TRADING_LIMIT(order, metadata=order.opt_field)
+            return _rejected(order.id, "Order rejected due to exceeding trading limit.", order.opt_field)
 
         if order.action == OrderAction.BUY:
             if not self._is_sufficient_account_balance(order):
-                return REJECTED_ORDER_NOT_SUFFICIENT_BALANCE(order, metadata=order.opt_field)
+                return _rejected(order.id, "Order rejected due to insufficient balance.", order.opt_field)
         elif order.action == OrderAction.SELL:
             if not self._is_sufficient_account_inventory(order):
-                return REJECTED_ORDER_NOT_SUFFICIENT_STOCK(order, metadata=order.opt_field)
+                return _rejected(order.id, "Order rejected due to insufficient stock.", order.opt_field)
 
         self._ensure_market(order.product.symbol)
         if hasattr(self, "market"):
@@ -655,7 +649,7 @@ class ArenaX_BackendBase:
 
         order = next((o for o in self.account_state.orders_committed if o.id == order_id), None)
         if not order:
-            return REJECTED_ORDER_NOT_FOUND_FOR_COMMIT(order_id)
+            return _rejected(order_id, "Specified order id not found for commit.")
 
         self._check_if_any_order_filled()
 
@@ -687,15 +681,16 @@ class ArenaX_BackendBase:
         if not order_to_cancel:
             for order in self.account_state.orders_filled:
                 if order.id == order_id:
-                    return REJECTED_ORDER_HAS_BEEN_FILLED(order)
+                    return _rejected(order.id, "Order cannot be cancelled because it has already been filled.")
 
         if not order_to_cancel:
-            return REJECTED_ORDER_NOT_FOUND_FOR_CANCEL(order_id)
+            return _rejected(order_id, "Specified order id not found for cancel.")
 
         source_list.remove(order_to_cancel)
         self.account_state.orders_cancelled.append(order_to_cancel)
         self.account_state.all_order_status[order_id] = OrderStatus.CANCELLED
-        return CANCELLED_ORDER_STANDARD(order_to_cancel)
+        return OrderResult(status=OrderStatus.CANCELLED, message="Order cancelled successfully.",
+                           metadata={}, linked_order=order_to_cancel.id)
 
 
 #############################  Internal Function (start)  #############################
@@ -1312,79 +1307,4 @@ class ArenaX_BackendBase:
                 updated_positions.append(pos)
 
         self.account_state.positions = updated_positions
-
-    def _create_fallback_snapshot(self, symbol: str, timestamp: datetime) -> Snapshot:
-        import random
-
-        base_price = 100.0 + random.uniform(-10, 10)
-        price_change = random.uniform(-2, 2)
-
-        return Snapshot(
-            symbol=symbol,
-            exchange="TSE",
-            timestamp=timestamp,
-            open=base_price,
-            close=base_price + price_change,
-            high=base_price + abs(price_change) + random.uniform(0, 1),
-            low=base_price - abs(price_change) - random.uniform(0, 1),
-            volume=random.randint(1000, 100000),
-            average_price=base_price + price_change / 2,
-            action=OrderAction.BUY if price_change >= 0 else OrderAction.SELL,
-            buy_price=base_price + price_change,
-            buy_volume=random.randint(500, 50000),
-            sell_price=base_price + price_change + 0.5,
-            sell_volume=random.randint(500, 50000),
-        )
-
-    def _aggregate_kbars_internal(self, kbars: List[Kbar], target_interval: str) -> List[Kbar]:
-        if not kbars:
-            return []
-
-        interval_minutes = {
-            "3m": 3,
-            "6m": 6,
-            "12m": 12,
-            "20m": 20,
-            "45m": 45,
-        }
-
-        if target_interval not in interval_minutes:
-            raise ValueError(f"Mock broker: Unsupported interval for aggregation: {target_interval}")
-
-        target_mins = interval_minutes[target_interval]
-        symbol = kbars[0].symbol        # aggregation never mixes symbols
-        data = {
-            "timestamp": [k.timestamp for k in kbars],
-            "open": [k.open for k in kbars],
-            "high": [k.high for k in kbars],
-            "low": [k.low for k in kbars],
-            "close": [k.close for k in kbars],
-            "volume": [k.volume for k in kbars],
-        }
-        df = pd.DataFrame(data)
-        df.set_index("timestamp", inplace=True)
-
-        freq = f"{target_mins}min"
-        aggregated = df.resample(freq).agg({
-            "open": "first",
-            "high": "max",
-            "low": "min",
-            "close": "last",
-            "volume": "sum",
-        }).dropna()
-
-        result = []
-        for timestamp, row in aggregated.iterrows():
-            kbar = Kbar(
-                timestamp=timestamp.to_pydatetime(),
-                open=round(row["open"], 2),
-                high=round(row["high"], 2),
-                low=round(row["low"], 2),
-                close=round(row["close"], 2),
-                volume=int(row["volume"]),
-                symbol=symbol,
-            )
-            result.append(kbar)
-
-        return result
 #############################  Internal Function (end)  #############################

@@ -86,7 +86,8 @@ Total Unrealized PnL: -57.400 (-2.37%)
 
 FinHub is a web UI for the trading engine: pick bots, symbols and dates in a
 form, start a run, and follow each bot's decisions, orders and P&L live.
-Every run is stored for later comparison.
+Every run is stored for later comparison. The full guide, page by page, is
+the [FinHub chapter](../finhub/index.md).
 
 ```sh
 uv run finhub
@@ -100,23 +101,23 @@ be running.
 replay progress, account equity and P&L, round trips, risk gate state, and
 the equity curve.
 
-![FinHub dashboard during a run](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_dashboard.png)
+![FinHub dashboard during a run](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/dashboard.png)
 
 **Bots** lists each bot. A bot's page shows the reason for its decision on
 every bar, the values its strategy tracks, and the lines it plots over the
 price:
 
-![A bot's detail page in FinHub](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_bot_detail.png)
+![A bot's detail page in FinHub](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/bot-detail.png)
 
 **Strategies** is the editor for your own strategy files. A new account
 starts with the three example strategies. **Check** runs the same checks as
 `strategy-tool check`; only strategies marked **Enabled** take part in a run:
 
-![FinHub's strategy editor](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_editor.png)
+![FinHub's strategy editor](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/strategies.png)
 
 **Runs** keeps every run with its result and full log:
 
-![FinHub's list of runs with a run log](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_runs.png)
+![FinHub's list of runs with a run log](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/runs.png)
 
 FinHub binds to `127.0.0.1` only. For remote access, forward the port over
 SSH: `ssh -L 8000:127.0.0.1:8000 <host>`.
