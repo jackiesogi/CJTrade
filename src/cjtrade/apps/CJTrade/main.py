@@ -677,6 +677,13 @@ async def main(args: argparse.Namespace | None = None):
         except Exception as e:
             log_report.error("run report build failed: %s", e)
 
+        # After the cancel pass and the report, so nothing of the run can
+        # fill or expire on the clock once it runs on its own again.
+        try:
+            await asyncio.to_thread(clock.release)
+        except Exception as e:
+            log.warning("server clock not handed back, it stays frozen: %s", e)
+
         # After the report, so a failure above still leaves the journal intact
         # on disk rather than half-flushed.
         recorder.close()

@@ -208,8 +208,14 @@ class FakeProc:
 
 
 class FakeMiddleware:
+    def __init__(self):
+        self.resumed = 0
+
     def set_market_time(self, ts):
         pass
+
+    def resume_time_progress(self):
+        self.resumed += 1
 
 
 class Run:
@@ -682,3 +688,19 @@ class TestRealStatusApi:
         monkeypatch.setenv(status_api.CONTROL_TOKEN_ENV, "   ")
         r()
         assert r.views == []
+
+
+class TestClockHandBack:
+    def test_a_replay_gives_the_server_its_clock_back_when_it_ends(self, run):
+        mw = FakeMiddleware()
+        run(clock=clocks.ReplayClock(mw, stamps(3)))()
+        assert mw.resumed == 1
+
+    def test_a_clock_that_cannot_be_handed_back_does_not_fail_the_run(self, run):
+        mw = FakeMiddleware()
+
+        def refuse():
+            raise ConnectionError("server gone")
+        mw.resume_time_progress = refuse
+        r = run(clock=clocks.ReplayClock(mw, stamps(3)))()
+        assert r.reports            # the report was still produced
