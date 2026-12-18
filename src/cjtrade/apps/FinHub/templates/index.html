@@ -5,13 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FinHub | CJTrade Console</title>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
+    <script>try { if (localStorage.getItem('finhub_sidebar') === 'collapsed') document.documentElement.classList.add('nav-collapsed'); } catch (e) {}</script>
     <script src="{{ static_url('vendor/chart.umd.min.js') }}"></script>  <!-- Chart.js 4.6.3, MIT -->
 </head>
 <body>
+<!-- Line icons (24px grid, drawn for FinHub). Used as <use href="#i-name">. -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-runs" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+    <symbol id="i-bots" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9.5 13h0M14.5 13h0M9 16.5h6"/></symbol>
+    <symbol id="i-positions" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5h8v2M3 12h18"/></symbol>
+    <symbol id="i-orders" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h0M4.5 12h0M4.5 18h0"/></symbol>
+    <symbol id="i-market" viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/><rect x="5" y="8" width="4" height="7" rx="0.5"/><rect x="15" y="10" width="4" height="5" rx="0.5"/></symbol>
+    <symbol id="i-trade" viewBox="0 0 24 24"><path d="M7 19V5M4 8l3-3 3 3M17 5v14M14 16l3 3 3-3"/></symbol>
+    <symbol id="i-editor" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+    <symbol id="i-audit" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></symbol>
+    <symbol id="i-environment" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
+    <symbol id="i-signout" viewBox="0 0 24 24"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></symbol>
+</svg>
 <!-- ══ Top bar ══ -->
 <header class="topbar">
     <div class="row">
-        <button onclick="toggleSidebar()" class="btn menu" aria-label="Menu">Menu</button>
+        <button id="navToggle" onclick="toggleSidebar()" class="btn icon nav-toggle"
+                aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar"
+                title="Collapse sidebar ([)"><svg class="ico"><use href="#i-sidebar"/></svg></button>
         <div class="brand">
             <div class="brand-mark">FH</div>
             <div class="brand-text">
@@ -35,48 +54,54 @@
 <div class="shell">
     <!-- ══ Sidebar ══ -->
     <aside id="sidebar" class="sidebar">
-        <nav>
+        <nav aria-label="Sections">
             <div class="nav-group">
                 <div class="nav-group-title">Monitor</div>
-                <a href="#" onclick="showSection('dashboard')" id="nav-dashboard" class="nav-link">Dashboard</a>
-                <a href="#" onclick="showSection('runs')"      id="nav-runs"      class="nav-link">Runs</a>
-                <a href="#" onclick="showSection('bots')"      id="nav-bots"      class="nav-link">Bots</a>
+                <a href="/dashboard" onclick="showSection('dashboard'); return false;" id="nav-dashboard" class="nav-link" data-tip="Dashboard"><svg class="ico"><use href="#i-dashboard"/></svg><span class="nav-text">Dashboard</span></a>
+                <a href="/runs" onclick="showSection('runs'); return false;" id="nav-runs" class="nav-link" data-tip="Runs"><svg class="ico"><use href="#i-runs"/></svg><span class="nav-text">Runs</span></a>
+                <a href="/bots" onclick="showSection('bots'); return false;" id="nav-bots" class="nav-link" data-tip="Bots"><svg class="ico"><use href="#i-bots"/></svg><span class="nav-text">Bots</span></a>
             </div>
             <div class="nav-group">
                 <div class="nav-group-title">Account</div>
-                <a href="#" onclick="showSection('positions')" id="nav-positions" class="nav-link">Positions</a>
-                <a href="#" onclick="showSection('orders')"    id="nav-orders"    class="nav-link">Orders</a>
-                <a href="#" onclick="showSection('market')"    id="nav-market"    class="nav-link">Market</a>
+                <a href="/positions" onclick="showSection('positions'); return false;" id="nav-positions" class="nav-link" data-tip="Positions"><svg class="ico"><use href="#i-positions"/></svg><span class="nav-text">Positions</span></a>
+                <a href="/orders" onclick="showSection('orders'); return false;" id="nav-orders" class="nav-link" data-tip="Orders"><svg class="ico"><use href="#i-orders"/></svg><span class="nav-text">Orders</span></a>
+                <a href="/market" onclick="showSection('market'); return false;" id="nav-market" class="nav-link" data-tip="Market"><svg class="ico"><use href="#i-market"/></svg><span class="nav-text">Market</span></a>
             </div>
             <div class="nav-group">
                 <div class="nav-group-title">Act</div>
-                <a href="#" onclick="showSection('trade')"     id="nav-trade"     class="nav-link">Manual trade</a>
-                <a href="#" onclick="showSection('editor')"    id="nav-editor"    class="nav-link">Strategies</a>
+                <a href="/trade" onclick="showSection('trade'); return false;" id="nav-trade" class="nav-link" data-tip="Manual trade"><svg class="ico"><use href="#i-trade"/></svg><span class="nav-text">Manual trade</span></a>
+                <a href="/editor" onclick="showSection('editor'); return false;" id="nav-editor" class="nav-link" data-tip="Strategies"><svg class="ico"><use href="#i-editor"/></svg><span class="nav-text">Strategies</span></a>
             </div>
             <div class="nav-group">
                 <div class="nav-group-title">System</div>
-                <a href="#" onclick="showSection('audit')"       id="nav-audit"       class="nav-link">Audit</a>
-                <a href="#" onclick="showSection('environment')" id="nav-environment" class="nav-link">Environment</a>
+                <a href="/audit" onclick="showSection('audit'); return false;" id="nav-audit" class="nav-link" data-tip="Audit"><svg class="ico"><use href="#i-audit"/></svg><span class="nav-text">Audit</span></a>
+                <a href="/environment" onclick="showSection('environment'); return false;" id="nav-environment" class="nav-link" data-tip="Environment"><svg class="ico"><use href="#i-environment"/></svg><span class="nav-text">Environment</span></a>
             </div>
         </nav>
 
         <div class="sidebar-foot">
             <!-- Run-in-flight strip. Always visible, because everything else on
                  the page means something different depending on it. -->
-            <div class="sidebar-block">
-                <div class="sidebar-label">Run in flight</div>
-                <div id="sidebarRun" class="small muted">None</div>
+            <div class="sidebar-block run-block" id="sidebarRunBlock" data-tip="No run in flight">
+                <div class="sidebar-label"><span id="sidebarRunLamp" class="lamp"></span><span class="nav-text">Run in flight</span></div>
+                <div id="sidebarRun" class="small muted nav-text">None</div>
                 <div class="progress mt8"><div id="sidebarProgress" style="width:0%"></div></div>
-                <button id="sidebarStopBtn" onclick="stopCurrentRun()" class="hidden btn danger sm block mt8">Stop run</button>
+                <button id="sidebarStopBtn" onclick="stopCurrentRun()" class="hidden btn danger sm block mt8"
+                        data-tip="Stop run" aria-label="Stop run"><svg class="ico"><use href="#i-stop"/></svg><span class="nav-text">Stop run</span></button>
             </div>
-            <div class="sidebar-block">
-                <div class="sidebar-label">Signed in as</div>
-                <div class="sidebar-user" id="currentUserDisplay">Loading…</div>
-                <button onclick="logout()" class="link small muted mt4">Sign out</button>
+            <div class="sidebar-block user-block">
+                <span class="avatar" id="userAvatar" data-tip="Signed in">?</span>
+                <div class="grow nav-text">
+                    <div class="sidebar-label">Signed in as</div>
+                    <div class="sidebar-user" id="currentUserDisplay">Loading…</div>
+                </div>
+                <button onclick="logout()" class="btn icon quiet" data-tip="Sign out" aria-label="Sign out"
+                        title="Sign out"><svg class="ico"><use href="#i-signout"/></svg></button>
             </div>
         </div>
     </aside>
-    <div id="sidebarOverlay" onclick="toggleSidebar()" class="hidden scrim"></div>
+    <div id="sidebarOverlay" onclick="closeSidebar()" class="hidden scrim"></div>
+    <div id="navTip" class="nav-tip" role="tooltip" hidden></div>
 
     <!-- ══ Main ══ -->
     <main class="main">
