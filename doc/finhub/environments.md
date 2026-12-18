@@ -108,9 +108,8 @@ There are two clocks, and the console shows both:
 3. **Speed** is market seconds per real second *within a session*: at 600 a
    1m bar takes 0.1 s. A night or a weekend costs one bar, so a run finishes
    faster end to end than the number suggests. `0` means as fast as possible.
-   The engine currently accepts only 0, 0.5, 1, 2, 5, 10, 30, 60, 120, 600,
-   1200, 3000, 6000, 12000 and 30000; any other value fails at start with
-   `argument --speed: must be one of ...` in the run log.
+   Any number from 0 up works; round ones are easy to read, such as 60 (one
+   market minute per real second) or 600.
 
 While it runs, the Market page shows *Paused: yes* and the market time
 advances one bar at a time.
