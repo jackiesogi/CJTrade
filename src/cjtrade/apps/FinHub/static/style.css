@@ -68,6 +68,18 @@
     --radius: 3px;
     --topbar: 52px;
     --sidebar: 216px;
+    --on-ink:    #ffffff;   /* text on an --ink background */
+    --ink-hover: #1e293b;
+    --brand-sub: #94a3b8;
+    /* charts */
+    --chart-line:  #0f172a;
+    --chart-fill:  rgba(15, 23, 42, 0.05);
+    --chart-grid:  #e8eaed;
+    --chart-price: #9aa3ae;
+    --chart-price-fill: rgba(154, 163, 174, 0.10);
+    --chart-plots: #0f172a, #0f766e, #b4472f, #a16207, #3b5b7a, #5f7a2e, #6b7280;
+    --warn-lamp: #c98a1a;
+    color-scheme: light;
     --sidebar-rail: 56px;   /* collapsed: icons only */
 }
 
@@ -101,13 +113,13 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 ::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 
 /* ── brand ───────────────────────────────────────────────────────────────────
- * The mark and the wordmark are the one part of the console that is not
- * restyled. They keep the values they always had, including the typeface, so
- * the logo looks the same whatever the rest of the page is set in. */
+ * The mark and the wordmark keep their own typeface and shape, so the logo
+ * looks the same whatever the page is set in; only its colours follow the
+ * theme. */
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand-mark {
     width: 32px; height: 32px;
-    background: #0f172a; color: #fff;
+    background: var(--ink); color: var(--on-ink);
     border-radius: 8px;
     display: flex; align-items: center; justify-content: center;
     font-family: 'Inter', system-ui, sans-serif;
@@ -116,8 +128,8 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 }
 .brand-mark.lg { width: 48px; height: 48px; border-radius: 16px; font-size: 20px; line-height: 28px; box-shadow: none; }
 .brand-text { display: flex; flex-direction: column; font-family: 'Inter', system-ui, sans-serif; }
-.brand-name { font-size: 18px; line-height: 28px; font-weight: 800; letter-spacing: -0.025em; color: #0f172a; }
-.brand-sub { font-size: 10px; line-height: 16px; font-weight: 500; color: #94a3b8; }
+.brand-name { font-size: 18px; line-height: 28px; font-weight: 800; letter-spacing: -0.025em; color: var(--ink); }
+.brand-sub { font-size: 10px; line-height: 16px; font-weight: 500; color: var(--brand-sub); }
 
 /* ── top bar ─────────────────────────────────────────────────────────────── */
 .topbar {
@@ -133,7 +145,7 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 .lamp-item { display: inline-flex; align-items: center; gap: 6px; }
 .lamp { width: 7px; height: 7px; border-radius: 1px; background: var(--idle); display: inline-block; }
 .lamp.up { background: var(--ok); }
-.lamp.warn { background: #c98a1a; }
+.lamp.warn { background: var(--warn-lamp); }
 .lamp.down { background: var(--idle); }
 .clock { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 
@@ -202,7 +214,7 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 .nav-tip {
     position: fixed; z-index: 60; pointer-events: none;
     padding: 4px 8px; border-radius: var(--radius);
-    background: var(--ink); color: #fff;
+    background: var(--ink); color: var(--on-ink);
     font-size: 12px; white-space: nowrap;
 }
 .scrim { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.4); z-index: 20; }
@@ -230,7 +242,7 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
     .sidebar.active { transform: translateX(0); }
 }
 /* ── page ────────────────────────────────────────────────────────────────── */
-.page { padding: 24px 32px 48px; max-width: 1480px; }
+.page { padding: 24px 32px 48px; max-width: 1480px; margin-inline: auto; }
 .page > * + * { margin-top: 24px; }
 @media (max-width: 767px) { .page { padding: 16px 12px 40px; } }
 
@@ -324,7 +336,7 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
     background: var(--idle); flex-shrink: 0;
 }
 .status.ok:empty, .status.live:empty { background: var(--ok); }
-.status.warn:empty { background: #c98a1a; }
+.status.warn:empty { background: var(--warn-lamp); }
 .status.bad:empty  { background: var(--bad); }
 .status.info:empty { background: var(--info); }
 .status.small { font-size: 11px; min-height: 18px; padding: 0 8px; }
@@ -359,8 +371,8 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 .btn:focus-visible, .link:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .nav-link:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
-.btn.primary:hover { background: #1e293b; border-color: #1e293b; }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.btn.primary:hover { background: var(--ink-hover); border-color: var(--ink-hover); }
 .btn.danger { color: var(--bad); border-color: var(--bad-rule); }
 .btn.danger:hover { background: var(--bad-bg); border-color: var(--bad); }
 .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
@@ -412,7 +424,7 @@ input:focus, select:focus, textarea:focus {
 .notice .notice-title { font-weight: 600; }
 .notice ul { margin-top: 6px; padding-left: 16px; list-style: disc; color: var(--ink-2); }
 .notice li + li { margin-top: 2px; }
-.notice.warn { border-color: var(--warn-rule); border-left-color: #c98a1a; background: var(--warn-bg); }
+.notice.warn { border-color: var(--warn-rule); border-left-color: var(--warn-lamp); background: var(--warn-bg); }
 .notice.warn .notice-title { color: var(--warn); }
 .notice.bad  { border-color: var(--bad-rule);  border-left-color: var(--bad);  background: var(--bad-bg); }
 .notice.bad .notice-title { color: var(--bad); }
@@ -502,7 +514,7 @@ input:focus, select:focus, textarea:focus {
 .toast-host { position: fixed; bottom: 16px; right: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
 .toast {
     max-width: 380px; padding: 10px 14px;
-    background: var(--ink); color: #fff;
+    background: var(--ink); color: var(--on-ink);
     border-radius: var(--radius);
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
     font-size: 13px;
@@ -520,6 +532,56 @@ input:focus, select:focus, textarea:focus {
 .param { padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--hover); }
 .param-name { font-weight: 500; }
 .param-sub { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+
+/* ── dark theme ──────────────────────────────────────────────────────────────
+ * The same tokens, darker. Set on <html data-theme="dark"> by the toggle, or
+ * by the head script from the system setting until someone picks one.
+ * Gain stays vermilion and loss green, both lifted to read on a dark panel. */
+:root[data-theme="dark"] {
+    --bg:        #0e1116;
+    --panel:     #161b22;
+    --rule:      #262d36;
+    --rule-2:    #353d48;
+    --hover:     #1c222b;
+    --select:    #232a34;
+    --ink:       #e6e9ee;
+    --ink-2:     #c2c8d0;
+    --muted:     #98a1ad;
+    --faint:     #6f7884;
+    --on-ink:    #0e1116;
+    --ink-hover: #ffffff;
+    --brand-sub: #6f7884;
+    --gain:      #ff6a45;
+    --loss:      #3fb68b;
+    --ok:        #3fb68b;
+    --warn:      #e0a443;
+    --warn-bg:   #2a2216;
+    --warn-rule: #5a4622;
+    --bad:       #ff6b5a;
+    --bad-bg:    #2c1714;
+    --bad-rule:  #6b2d24;
+    --idle:      #5c6570;
+    --info:      #8fb0dd;
+    --info-bg:   #151f2c;
+    --info-rule: #2b3c54;
+    --ok-bg:     #12261f;
+    --ok-rule:   #24513f;
+    --idle-bg:   #1c222b;
+    --idle-rule: #2f3742;
+    --chart-line:  #e6e9ee;
+    --chart-fill:  rgba(230, 233, 238, 0.06);
+    --chart-grid:  #232a33;
+    --chart-price: #7a8390;
+    --chart-price-fill: rgba(122, 131, 144, 0.12);
+    --warn-lamp: #e0a443;
+    --chart-plots: #e6e9ee, #2dd4bf, #ff8a65, #fbbf24, #7aa7d9, #a3c45e, #9ca3af;
+    color-scheme: dark;
+}
+:root[data-theme="dark"] .scrim,
+:root[data-theme="dark"] .modal-overlay { background: rgba(0, 0, 0, 0.55); }
+/* The code editor is a light bundle; inverting it (with the hue turned back)
+ * keeps its syntax colours readable on a dark page without rebuilding it. */
+:root[data-theme="dark"] .cm-editor { filter: invert(1) hue-rotate(180deg); background: #e4e8ee; }
 
 /* ── motion ──────────────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
