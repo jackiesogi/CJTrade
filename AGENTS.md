@@ -651,7 +651,7 @@ class BalanceCommand(CommandBase):
 - `sync_state()` only refreshes orders still in a `COMMITTED_*` status. An
   order that already filled is skipped, so **polling with `sync_state()`
   misses fills** — use `list_orders()`.
-- `brokerside_server.py` passes dataclasses straight to `jsonify`, which
+- `server_routes.py` (ArenaX) passes dataclasses straight to `jsonify`, which
   works (Flask ≥2.2 handles dataclasses) but renders `datetime` as an HTTP
   date. Prefer `.to_dict()` in new endpoints.
 

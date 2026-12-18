@@ -1,6 +1,6 @@
 """Unit tests for _redact_secrets — GET /api/v1/config must not serve credentials."""
-from cjtrade.apps.ArenaX.brokerside_server import _redact_secrets
-from cjtrade.apps.ArenaX.brokerside_server import _REDACTED
+from cjtrade.apps.ArenaX.server_config import _redact_secrets
+from cjtrade.apps.ArenaX.server_config import _REDACTED
 
 
 class TestRedactSecrets:

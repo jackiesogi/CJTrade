@@ -244,7 +244,7 @@ def _entry_points() -> dict[str, str]:
 # gets switched off, so an unknown port is skipped rather than guessed at.
 ROUTE_SOURCES = {
     (8801, 8802, 8803): (
-        "src/cjtrade/apps/ArenaX/brokerside_server.py",
+        "src/cjtrade/apps/ArenaX/server_routes.py",
         r'@app\.(?:get|post|put|delete|route)\("([^"]+)"\)',
     ),
     (8898,): (
