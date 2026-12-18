@@ -1,14 +1,42 @@
+"""arenaxd: the ArenaX broker-side server, its lifecycle and its command line.
+
+Routes live in server_routes.py, the backend factory in backend_factory.py,
+credentials in server_config.py.
+
+Usage::
+
+    server = ArenaX_BrokerSideServer(settings=resolve("demo"), port=8801)
+    server.serve_forever()
+"""
 import enum
+import ipaddress
 import logging
-import os
+import re
 import signal
-import sys
 import threading
 import uuid
 from datetime import datetime
-from pathlib import Path
 from typing import Iterable
 from typing import Optional
+
+from apiflask import APIFlask
+from cjtrade.apps.ArenaX.backend_factory import build_backend
+from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
+from cjtrade.apps.ArenaX.base_backend import ReplayDataError
+from cjtrade.apps.ArenaX.server_config import load_cjconf
+from cjtrade.apps.ArenaX.server_routes import create_app
+from cjtrade.apps.ArenaX.settings import build_parser
+from cjtrade.apps.ArenaX.settings import from_args
+from cjtrade.apps.ArenaX.settings import resolve
+from cjtrade.apps.ArenaX.settings import Settings
+from cjtrade.pkgs import paths
+from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.logger import setup_logging
+from cjtrade.pkgs.marketdata import MarketData
+from cjtrade.pkgs.models.order import OrderLot
+from werkzeug.serving import make_server
+
+log = get_logger("ArenaX.server")
 
 
 class DataReadiness(enum.Enum):
@@ -18,137 +46,18 @@ class DataReadiness(enum.Enum):
     ALL_SET     = "all_set"       # All symbols prefetched and ready
     RESERVED    = "reserved"      # Reserved for future use
 
-from cjtrade.apps.ArenaX.base_backend import ArenaX_BackendBase
-from cjtrade.apps.ArenaX.backtest_backend import ArenaX_Backend_Historical
-from cjtrade.apps.ArenaX.paper_backend import ArenaX_Backend_PaperTrade
-from cjtrade.apps.ArenaX.real_backend import ArenaX_Backend_RealTrade
-from cjtrade.apps.ArenaX.demo_backend import ArenaX_Backend_None
-from cjtrade.pkgs.models.cost import CostModel
-# Explicit, even though the star import below also provides it: the one use
-# here is a module-level constant, and a name that only resolves via a star
-# import is a name nothing can check.
-from cjtrade.pkgs.models.order import OrderStatus
-from cjtrade.pkgs.brokers.account_client import *
-from cjtrade.pkgs.config.broker_settings import sinopac_config
-from cjtrade.pkgs.config.config_loader import load_supported_config_files
-from cjtrade.pkgs import paths
-from cjtrade.pkgs.logger import get_logger
-from cjtrade.pkgs.logger import kv
-from cjtrade.pkgs.logger import one_line
-from cjtrade.pkgs.logger import setup_logging
-from cjtrade.pkgs.marketdata import MarketData
-from cjtrade.pkgs.marketdata import build
-from cjtrade.pkgs.marketdata import DataStack
-from cjtrade.pkgs.marketdata.base import to_window
-from cjtrade.apps.ArenaX.base_backend import ReplayDataError
-from cjtrade.apps.ArenaX.settings import REPLAY
-from cjtrade.apps.ArenaX.settings import resolve
-from cjtrade.apps.ArenaX.settings import Settings
-from cjtrade.apps.ArenaX.settings import build_parser
-from cjtrade.apps.ArenaX.settings import from_args
-from cjtrade.apps.ArenaX.settings import SettingsError
-from cjtrade.apps.ArenaX.settings import SIMULATED
-from apiflask import APIFlask
-from flask import g
-from flask import jsonify
-from flask import request
-from flask import send_from_directory
-from werkzeug.serving import make_server
-# from cjtrade.apps.ArenaX.arenax_account_client import *
-
-# Request header naming the server process a client expects; see
-# _require_expected_instance. Also in pkgs/brokers/arenax/arenax_middleware.py.
-INSTANCE_HEADER = "X-ArenaX-Instance"
-
-external_config = {}
-
-# Substrings that mark a config value as a secret. Matched, not listed exactly,
-# so a key added later (another "*_api_key", a "token") is covered by default
-# rather than leaking until someone remembers to add it here.
-_SECRET_KEY_MARKERS = ("key", "secret", "password", "passwd", "token", "credential")
-
-_REDACTED = "<redacted>"
-
-
-def _redact_secrets(cfg: dict) -> dict:
-    """Copy of `cfg` with secret values replaced. Key names are kept.
-
-    Never mutates the input: the server reads these dicts to build the backend.
-    """
-    if not isinstance(cfg, dict):
-        return cfg
-    return {
-        k: (_REDACTED if any(m in str(k).lower() for m in _SECRET_KEY_MARKERS) else v)
-        for k, v in cfg.items()
-    }
-
-log = get_logger("ArenaX.server")
-
-
-def _mask(account_id) -> str | None:
-    """Enough of an account number to tell accounts apart: the last four."""
-    text = str(account_id or "")
-    return f"****{text[-4:]}" if len(text) >= 4 else None
-
-
-def _describe_account(real_account) -> dict | None:
-    """The broker session behind a paper or real backend, without secrets.
-
-    None for backends that have no broker session (backtest, demo). Read from
-    attributes only: no network call, so /api/v1/info stays cheap and works
-    while the session is down.
-    """
-    if real_account is None:
-        return None
-    api = getattr(real_account, "broker_api", None)
-    try:
-        name = real_account.get_broker_name()
-    except Exception:
-        name = type(api).__name__ if api is not None else None
-    connected = False
-    try:
-        connected = bool(api.is_connected()) if api is not None else False
-    except Exception:
-        pass
-    stock_account = getattr(getattr(api, "api", None), "stock_account", None)
-    return {
-        "broker": name,
-        # Sinopac's own sandbox (True) or the production account (False).
-        "simulation": getattr(api, "simulation", None),
-        "connected": connected,
-        "account": _mask(getattr(stock_account, "account_id", None)),
-    }
 
 # werkzeug embeds "IP - - [timestamp] " in every access-log message. The log
-# prefix already carries a timestamp, so drop werkzeug's (and the IP with it,
-# as the old formatter did) to keep one timestamp per line.
-import re as _re
+# prefix already carries a timestamp, so drop werkzeug's (and the IP with it)
+# to keep one timestamp per line.
 class _WerkzeugAccessFilter(logging.Filter):
-    _PREFIX = _re.compile(r'^\S+ - - \[[^\]]+\] ')
+    _PREFIX = re.compile(r'^\S+ - - \[[^\]]+\] ')
+
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = self._PREFIX.sub('', record.getMessage())
         record.args = None
         return True
 
-
-# Statuses an order cannot leave. Used by GET /api/v1/orders?open_only=true.
-# Spelled out as values because that is what Trade.status carries over the wire.
-_FINISHED_ORDER_STATUSES = frozenset((
-    OrderStatus.FILLED.value,
-    OrderStatus.CANCELLED.value,
-    OrderStatus.REJECTED.value,
-))
-
-
-# CJCONF is for the brokers / services configuration (e.g. API keys, certs, etc.)
-def load_cjconf():
-    load_supported_config_files()
-    # The Sinopac login behind the sinopac price source and the paper/real
-    # backends: SINOPAC_* settings, or the old unprefixed names.
-    external_config.update(sinopac_config())
-    for key in ('USERNAME', 'LLM_API_KEY', 'LLM_MODEL', 'GEMINI_API_KEY', 'NEWSAPI_API_KEY'):
-        if os.environ.get(key):
-            external_config[key.lower()] = os.environ[key]
 
 def _require_loopback(host: str) -> None:
     """Refuse to bind anywhere but this machine.
@@ -158,7 +67,6 @@ def _require_loopback(host: str) -> None:
     the server from elsewhere, forward the port over SSH instead:
     ``ssh -L 8801:127.0.0.1:8801 <host>``.
     """
-    import ipaddress
     if host == "localhost":
         return
     try:
@@ -209,7 +117,7 @@ class ArenaX_BrokerSideServer:
             self.backend = backend
             self.real = getattr(backend, "real_account", None)
         else:
-            self.backend, self.real = self._build_backend(self.settings, market_data)
+            self.backend, self.real = build_backend(self.settings, market_data)
         self.host = host
         self.port = port
         self._match_interval = match_interval
@@ -238,707 +146,16 @@ class ArenaX_BrokerSideServer:
         self._skip_non_trading_hours = bool(self.settings.get("skip_non_trading_hours", False))
         self._app = self._create_app()
 
-    @staticmethod
-    def _build_backend(settings: Settings, market_data: Optional[MarketData] = None):
-        """The backend `settings` describe, and the Sinopac account it uses (or None).
-
-        Only the settings that apply to the backend are passed; settings.py has
-        already refused the rest, so nothing is accepted and then ignored.
-        """
-        b = settings.backend
-        log.info("settings: %s", kv(settings.public()["settings"]))
-        log.info("credentials: %s", kv(_redact_secrets(external_config)))
-        if b == "real" and os.environ.get("I_UNDERSTAND_REAL_TRADING_RISKS", "n").lower() not in (
-                "y", "yes", "true", "1"):
-            raise ValueError("Real trading backend is currently disabled for safety reasons. "
-                             "Please enable it by setting the environment variable "
-                             "I_UNDERSTAND_REAL_TRADING_RISKS=y")
-        names = [n.split(":")[0] for n in settings.data.split(",")]
-        # Sinopac is logged in to only when something needs it: the account
-        # itself (paper and real trade on it, live seeds from it) or its prices.
-        needs_account = b in ("paper", "real") or settings.account_start == "live"
-        needs_sinopac_data = market_data is None and "sinopac" in names
-        real = (AccountClient(broker_type=BrokerType.SINOPAC, **external_config)
-                if needs_account or needs_sinopac_data else None)
-        if needs_sinopac_data:
-            real.connect()
-        if market_data is None:
-            stack = build(settings.data, sinopac=real)
-        else:
-            first_cache = next((e[len("cache:"):] for e in settings.data.split(",")
-                                if e.startswith("cache:")), None)
-            stack = DataStack.around(market_data, first_cache)
-        log.info("market data: %s", stack.spec)
-        if not stack.caches:
-            log.warning("--data=%s names no cache: every bar is downloaded again on every "
-                        "request and kept nowhere; put cache in front to keep them", stack.spec)
-
-        kwargs = dict(data=stack, real_account=real)
-        if b in SIMULATED:
-            kwargs.update(
-                account_start=settings.account_start,
-                initial_balance=settings.initial_balance,
-                cost_model=CostModel(
-                    commission_discount=settings.get("commission_discount", 1.0),
-                    slippage_model=settings.get("slippage_model", "none"),
-                    slippage_pct=settings.get("slippage_pct", 0.0005)))
-        if b in REPLAY:
-            kwargs.update(playback_speed=settings.get("speed", 1.0),
-                          num_days_preload=settings.get("preload_days", 3),
-                          skip_data_preload=settings.get("skip_data_preload", False),
-                          start_date=settings.start_date)
-        if b == "backtest":
-            return ArenaX_Backend_Historical(**kwargs), real
-        if b == "demo":
-            return ArenaX_Backend_None(**kwargs), real
-        if b == "paper":
-            return ArenaX_Backend_PaperTrade(**kwargs), real
-        return ArenaX_Backend_RealTrade(**kwargs), real
-
 ################################ HTTP Interface ##################################
 
     def _create_app(self) -> APIFlask:
-        # APIFlask rather than Flask: it is a Flask subclass, so it is still a
-        # WSGI app and make_server / the thread / stop_http are untouched, but
-        # it derives an OpenAPI spec from the routes and serves Swagger UI at
-        # /docs. Each route's docstring becomes its summary there, so the
-        # endpoint documentation and the endpoint cannot drift apart.
-        app = APIFlask(
-            __name__,
-            title="ArenaX broker-side API",
-            version="1.0.0",
-            docs_path="/docs",
-            spec_path="/openapi.json",
-        )
-        app.description = (
-            "Simulated broker for CJTrade. Every datetime on this API is an "
-            "ISO 8601 **naive Asia/Taipei** value — do not apply any timezone "
-            "conversion.\n\n"
-            "Served on loopback only. There is no per-route authentication yet: "
-            "`POST /api/v1/session` validates an API key but nothing enforces a "
-            "session, so do not bind this beyond 127.0.0.1."
-        )
-        app.tags = [
-            {"name": "Health", "description": "Liveness and readiness."},
-            {"name": "Session", "description": "API-key login."},
-            {"name": "Backend", "description": "Start and stop the simulated backend."},
-            {"name": "Clock", "description": "The simulated market clock and its timeline."},
-            {"name": "Account", "description": "Balance, positions, fills."},
-            {"name": "Orders", "description": "Place, inspect and cancel orders."},
-            {"name": "Market", "description": "Snapshots and historical bars."},
-        ]
+        return create_app(self)
 
-        # Return 503 for all trading/account/market endpoints while the backend
-        # is still initialising (login + price-DB preload not yet complete).
-        # /health and /favicon.ico are always served so callers can poll readiness.
-        # Routes that answer without the backend lock, so a long preload cannot
-        # make the server look dead.
-        #
-        # /health is in here on purpose. It reads three flags -- self._running,
-        # backend.is_connected() and self._data_readiness -- and mutates
-        # nothing, so a single attribute read is already atomic. Queueing a
-        # liveness probe behind the work it is meant to report on defeats the
-        # probe: every harness here polls /health to decide the server is up.
-        lock_free = frozenset((
-            '/health', '/api/v1/info', '/favicon.ico', app.docs_path, app.spec_path,
-            app.spec_path.rstrip('/') + '/',
-        ))
-
-        @app.before_request
-        def _serialise_backend_access():
-            """One thread in the backend at a time.
-
-            The backend was written single-threaded: place_order appends to
-            orders_committed while the matching loop iterates and mutates the
-            same lists, and both move `balance`. That race already existed with
-            one request thread; threaded=True would widen it. Holding the lock
-            for the whole request keeps the backend's own code unchanged, which
-            matters because paper/real override place_order, cancel_order and
-            list_trades -- a lock inside the base class would be bypassed by
-            exactly the subclasses that need it.
-            """
-            if request.path in lock_free:
-                return None
-            self._backend_lock.acquire()
-            g._arenax_lock_held = True
+    def data_warning(self) -> Optional[str]:
+        """Why market answers may be inaccurate right now, or None."""
+        if self._data_readiness == DataReadiness.ALL_SET:
             return None
-
-        @app.teardown_request
-        def _release_backend_access(exc=None):
-            # teardown runs even when the handler raised, so the lock cannot be
-            # leaked by a 500.
-            if getattr(g, "_arenax_lock_held", False):
-                g._arenax_lock_held = False
-                self._backend_lock.release()
-
-        @app.before_request
-        def _require_backend_ready():
-            # /api/v1/backend is exempt because it is how you start a stopped one;
-            # /health so liveness is answerable while the backend warms up.
-            exempt = ('/health', '/api/v1/backend') + tuple(lock_free)
-            if request.path not in exempt and not self._running:
-                return jsonify({"ok": False, "error": "backend initializing, please retry"}), 503
-
-        @app.before_request
-        def _require_expected_instance():
-            # A client that checked this server before trading on it names it
-            # on every request. A request meant for another server process --
-            # the one that held this port before -- is refused before it can
-            # place, cancel or read anything here.
-            # /health and /api/v1/info are exempt: they are how a client
-            # finds out who is here.
-            expected = request.headers.get(INSTANCE_HEADER)
-            if (expected and expected != self._instance_id
-                    and request.path not in ("/health", "/api/v1/info")):
-                return jsonify({"ok": False, "error":
-                                f"instance mismatch: this is ArenaX {self._instance_id}, "
-                                f"the request is for {expected}"}), 409
-
-        BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        @app.route('/favicon.ico')
-        @app.doc(hide=True)
-        def favicon():
-            return send_from_directory(
-                os.path.join(BASE_DIR, 'static'),  # folder for static files
-                'cj.ico',  # filename
-                mimetype='image/vnd.microsoft.icon'
-            )
-
-        @app.get("/health")
-        @app.doc(tags=["Health"])
-        def health():
-            """Liveness and readiness.
-
-            `running` is the backend; `data_readiness` is the price-cache
-            preload. Always served, even while the backend is still warming up.
-            """
-            return jsonify({
-                "ok": True,
-                "running": self._running,
-                # Which backend this is, so a caller reusing a server it
-                # found already listening can tell it is the one it wants.
-                "backend": getattr(self, "_backend_str", None),
-                "instance": getattr(self, "_instance_id", None),
-                "backend_connected": self.backend.is_connected() if hasattr(self.backend, "is_connected") else False,
-                "data_readiness": self._data_readiness.value,
-            })
-
-        @app.put("/api/v1/backend")
-        @app.doc(tags=["Backend"])
-        def set_backend_running():
-            """Start or stop the simulated backend.
-
-            Body: {"running": true|false}
-            """
-            payload = request.get_json(silent=True) or {}
-            if "running" not in payload:
-                return jsonify({"ok": False, "error": "running is required"}), 400
-            want = bool(payload["running"])
-            try:
-                if want:
-                    self.start_backend()
-                else:
-                    self.stop_backend()
-            except Exception as e:
-                # start_backend refuses to come up on a failed login, so answer
-                # with the reason instead of a bare 500 traceback.
-                return jsonify({"ok": False, "running": self._running,
-                                "error": str(e)}), 500
-            return jsonify({"ok": True, "running": self._running})
-
-        # Note: for user, they only care about setting "mock current time" / "mock init time"
-        # server should record the anchor time (real init time) when receiving requests.
-        # User: want to backtest for another period -> set system time -> set playback speed -> start! -> backtest finished -> pause
-        # there are 3 levels of stop
-        #   1. Only stop time progress (mock current time would stop at a specific point)
-        #   2. Kill the backend (endpoint `/control/stop` do this)
-        #   3. Stop the whole server (kill the process at OS-level, there will be a systemd service file for this in the future)
-        @app.put("/api/v1/clock/origin")
-        @app.doc(tags=["Clock"])
-        def set_clock_origin():
-            """Set where the simulated timeline BEGINS, not the current moment.
-
-            Snaps to 09:00 and, unless told otherwise, also starts the clock and
-            refetches the data cache. To move the current moment within an
-            existing timeline, PATCH /api/v1/clock instead.
-
-            Body: {"mock_init_time": ISO8601,
-                   "auto_start_progress": bool, "auto_preload_data": bool}
-            """
-            payload = request.get_json(silent=True) or {}
-            raw = payload.get("mock_init_time")
-            if not raw:
-                return jsonify({"ok": False, "error": "mock_init_time is required"}), 400
-            try:
-                parsed_time = datetime.fromisoformat(raw)
-            except (TypeError, ValueError) as exc:
-                return jsonify({"ok": False, "error": f"bad mock_init_time: {exc}"}), 400
-            # Forward both flags. They used to be dropped here (and commented out
-            # in the middleware payload), so a caller asking to set the start date
-            # without starting the clock or refetching data silently got both.
-            success = self.set_timeline_origin(
-                parsed_time,
-                auto_start_progress=bool(payload.get("auto_start_progress", True)),
-                auto_preload_data=bool(payload.get("auto_preload_data", True)),
-            )
-            return jsonify({"ok": success})
-
-        @app.patch("/api/v1/clock")
-        @app.doc(tags=["Clock"])
-        def patch_clock():
-            """Move the clock, freeze it, or let it run.
-
-            Body may carry either or both:
-              {"mock_current_time": ISO8601}  step to an exact moment. Freezing
-                   is part of the semantics -- a derived value cannot be "set"
-                   without pinning it, or it drifts away immediately.
-              {"paused": true|false}          freeze / resume.
-
-            Both given: the time is applied first, then `paused`. Repeatable,
-            which is what makes it usable once per replayed bar.
-            """
-            payload = request.get_json(silent=True) or {}
-            market = getattr(self.backend, "market", None)
-            if market is None:
-                return jsonify({"ok": False, "error": "no clock on this backend"}), 400
-            if "mock_current_time" not in payload and "paused" not in payload:
-                return jsonify({"ok": False,
-                                "error": "mock_current_time or paused is required"}), 400
-
-            resp = {"ok": True}
-            try:
-                if "mock_current_time" in payload:
-                    if not hasattr(market, "set_market_time"):
-                        return jsonify({"ok": False,
-                                        "error": "steppable clock not supported"}), 400
-                    try:
-                        parsed = datetime.fromisoformat(payload["mock_current_time"])
-                    except (TypeError, ValueError) as exc:
-                        return jsonify({"ok": False,
-                                        "error": f"bad mock_current_time: {exc}"}), 400
-                    resp["mock_current_time"] = market.set_market_time(parsed).isoformat()
-
-                if "paused" in payload:
-                    want_paused = bool(payload["paused"])
-                    method = "pause_time_progress" if want_paused else "resume_time_progress"
-                    if not hasattr(market, method):
-                        return jsonify({"ok": False,
-                                        "error": f"{method} not supported"}), 400
-                    moment = getattr(market, method)()
-                    resp["paused"] = want_paused
-                    resp["mock_current_time"] = moment.isoformat()
-                return jsonify(resp), 200
-            except Exception as e:
-                return jsonify({"ok": False, "error": str(e)}), 500
-
-        @app.get("/api/v1/clock")
-        @app.doc(tags=["Clock"])
-        def get_clock():
-            """Read the simulated clock.
-
-            All datetime fields are ISO 8601 naive datetimes representing
-            Asia/Taipei local time; callers must NOT apply any timezone
-            conversion.
-            """
-            t = self.backend.market.get_market_time()
-
-            if self._skip_non_trading_hours:
-                self._skip_to_trading_hours()
-
-            # All datetime fields are serialised as ISO 8601 strings.
-            # They are naive datetimes representing Asia/Taipei local time;
-            # callers must NOT apply any timezone conversion.
-            return jsonify({
-                "real_init_time":    t["real_init_time"].isoformat(),
-                "real_current_time": t["real_current_time"].isoformat(),
-                "mock_init_time":    t["mock_init_time"].isoformat(),
-                "mock_current_time": t["mock_current_time"].isoformat(),
-                "playback_speed": t["playback_speed"],
-                "paused": t.get("paused", False),
-                "paused_time": t["paused_time"].isoformat() if t.get("paused_time") else None,
-            })
-
-        @app.get("/api/v1/clock/timeline")
-        @app.doc(tags=["Clock"])
-        def get_clock_timeline():
-            """The moments a replay steps through. Query: symbols, start, end, interval.
-
-            The union of the symbols' bar timestamps in the half-open window
-            [start, end), sorted, as ISO 8601. Timestamps only, no prices, and
-            not limited by the clock: a replay driver has to know where the
-            bars are before it can step to them, while the bars themselves
-            (GET /api/v1/market/<symbol>/kbars) stay hidden until the clock
-            reaches them.
-            """
-            symbols = [s.strip() for s in (request.args.get("symbols") or "").split(",")
-                       if s.strip()]
-            interval = request.args.get("interval", "1m")
-            if not symbols:
-                return jsonify({"ok": False, "error": "symbols is required"}), 400
-            try:
-                start, end = to_window(request.args.get("start"), request.args.get("end"))
-            except (TypeError, ValueError):
-                return jsonify({"ok": False,
-                                "error": "start and end must be ISO dates or datetimes"}), 400
-            try:
-                stamps = sorted({k.timestamp for sym in symbols
-                                 for k in self.backend.data.get_kbars(sym, start, end, interval)})
-            except Exception:
-                # Details stay in the server log; a client gets no stack trace.
-                log.exception("timeline %s failed", one_line(",".join(symbols)))
-                return jsonify({"ok": False, "error": "could not read the timeline"}), 500
-            return jsonify({"ok": True, "result": [t.isoformat() for t in stamps]}), 200
-
-        @app.get("/api/v1/info")
-        @app.doc(tags=["Health"])
-        def get_info():
-            """Which server this is and what it trades on. Read-only, no secrets.
-
-            For a person or a tool checking the environment before trading:
-            the CJTrade version and commit, this process, the backend, every
-            setting with where it came from (flag, environment, .cjsys or
-            default), and for paper and real the Sinopac session behind it --
-            simulation or production, and which account. Always served, even
-            while the backend is still warming up, like /health.
-            """
-            from cjtrade.pkgs import version
-            return jsonify({
-                "ok": True,
-                "server": {
-                    **version.describe(),
-                    "instance": self._instance_id,
-                    "pid": os.getpid(),
-                    "started_at": self._started_at.isoformat(timespec="seconds"),
-                    "python": sys.version.split()[0],
-                    "host": self.host,
-                    "port": self.port,
-                },
-                "backend": {
-                    "name": self._backend_str,
-                    "running": self._running,
-                    "connected": (self.backend.is_connected()
-                                  if hasattr(self.backend, "is_connected") else False),
-                    "data_readiness": self._data_readiness.value,
-                },
-                "settings": self.settings.public()["settings"],
-                "broker_account": _describe_account(getattr(self.backend, "real_account", None)),
-            })
-
-        @app.get("/api/v1/config")
-        @app.doc(tags=["Health"])
-        def get_config():
-            """The server's resolved configuration, with secrets withheld.
-
-            external_config is the broker credential set loaded from *.cjconf
-            (API key, secret key, CA password, news API key). This route used to
-            return it verbatim and is not behind any authentication, so a plain
-            GET handed out live Sinopac credentials. Secret values are replaced
-            with "<redacted>" and only their key names are reported, which is
-            all the admin shell ever displayed them for.
-            """
-            return jsonify({
-                **self.settings.public(),
-                "credentials": _redact_secrets(external_config),
-            })
-
-        @app.post("/api/v1/session")
-        @app.doc(tags=["Session"])
-        def open_session():
-            """Authenticate. Body: {"api_key": "..."}"""
-            payload = request.get_json(silent=True) or {}
-            api_key = payload.get("api_key")
-            if api_key in self._valid_api_keys:
-                # Never the key, not even part of it.
-                log.info("login ok")
-                return jsonify({"ok": True, "message": "Login successful"})
-            else:
-                log.warning("login failed: invalid api key")
-                return jsonify({"ok": False, "message": "Invalid API key"}), 401
-
-        @app.delete("/api/v1/session")
-        @app.doc(tags=["Session"])
-        def close_session():
-            """Log out."""
-            return jsonify({"ok": True, "message": "Logout successful"})
-
-        @app.get("/api/v1/account")
-        @app.doc(tags=["Account"])
-        def get_account():
-            """Balance, positions and orders in one read.
-
-            One representation rather than three endpoints because every caller
-            wants them from the same instant -- fetching them separately gives
-            views taken a round-trip apart.
-            """
-            b = self.backend.account_balance()
-            p = self.backend.list_positions()
-            o = self.backend.list_trades()
-            return jsonify({
-                "ok": True,
-                "balance": b if b is not None else None,
-                "positions": p if p is not None else None,
-                "orders": o if o is not None else None,
-            })
-
-        @app.get("/api/v1/account/fills")
-        @app.doc(tags=["Account"])
-        def get_account_fills():
-            """Everything needed to build a BacktestResult client-side.
-
-            The backend only records; the client decides how to analyse. The
-            two balances ride along because a fill history is meaningless
-            without the bracket it sits in.
-
-            NOTE: equity_curve is intentionally NOT here. The client
-            (the CJTrade app) records it locally during the run so the server
-            does not accumulate unbounded in-memory data across sessions.
-
-            Query (both optional, and omitting both is the old behaviour):
-              session_id  only this run's fills. Clients filtered this
-                          themselves, which meant downloading every other
-                          run's fills in order to discard them.
-              limit       the most recent N only. fill_history only ever grows,
-                          so a client polling this during a long run was
-                          fetching a body that got bigger all day.
-            """
-            # A backend whose fills happen elsewhere (real: at Sinopac)
-            # records them on demand; the simulated ones record as they match.
-            stale = False
-            refresh = getattr(self.backend, "refresh_fills", None)
-            if refresh is not None:
-                try:
-                    refresh()
-                except Exception as exc:
-                    log.warning("refresh fills failed, serving what is recorded: %s", exc)
-                    stale = True
-            state = self.backend.account_state
-            fills = state.fill_history
-            wanted = request.args.get("session_id")
-            if wanted is not None:
-                fills = [f for f in fills if f.get("session_id") == wanted]
-            raw_limit = request.args.get("limit")
-            total = len(fills)
-            if raw_limit is not None:
-                try:
-                    limit = int(raw_limit)
-                except ValueError:
-                    return jsonify({"ok": False,
-                                    "error": f"bad limit: {raw_limit!r}"}), 400
-                if limit > 0:
-                    fills = fills[-limit:]
-            return jsonify({
-                "ok": True,
-                "initial_balance": state.initial_balance,
-                "final_balance": state.balance,
-                "fill_history": fills,
-                # So a caller can tell a truncated answer from a complete one
-                # instead of inferring it from the length it asked for.
-                "total": total,
-                "truncated": len(fills) < total,
-                # True when the broker could not be asked: these are the fills
-                # recorded so far, and there may be newer ones.
-                "stale": stale,
-            })
-
-        @app.get("/api/v1/orders")
-        @app.doc(tags=["Orders"])
-        def list_orders():
-            """Every order this session knows about, resting ones included.
-
-            Query:
-              open_only=true   only orders that are not finished.
-
-            Worth knowing why that option exists: the full list is built fresh
-            on every call, one object per order the session has ever seen, so
-            its cost grows for the whole life of the server. A caller that only
-            wants to know what is still resting -- which is what polling for
-            fills actually needs -- can ask for that instead and pay for the
-            resting orders alone.
-            """
-            o = self.backend.list_trades() or []
-            if request.args.get("open_only", "").lower() in ("1", "true", "yes"):
-                o = [t for t in o if t.status not in _FINISHED_ORDER_STATUSES]
-            return jsonify({"ok": True, "orders": o})
-
-        @app.post("/api/v1/orders")
-        @app.doc(tags=["Orders"])
-        def place_order():
-            """Place an order.
-
-            `id` is the caller's: it is kept as-is so the client and the server
-            can talk about the same order afterwards, instead of the factory
-            minting a second identity for it.
-            """
-            payload = request.get_json(silent=True) or {}
-            product_payload = payload.get("product") or {}
-            action = payload.get("action")
-            price = payload.get("price")
-            quantity = payload.get("quantity")
-            price_type = payload.get("price_type")
-            order_type = payload.get("order_type")
-            created_at = payload.get("created_at")
-            order_lot = payload.get("order_lot")
-            opt_field = payload.get("opt_field")
-            id = payload.get("id")   # <-- REALLY IMPORTANT bcuz we don't want to let factory method generate a new ID
-            if not all([product_payload, action, price is not None, quantity is not None, price_type, order_type, order_lot]):
-                return jsonify({"ok": False, "error": "Missing required order fields"}), 400
-            try:
-                # Build Product from incoming dict
-                product = Product(**product_payload) if isinstance(product_payload, dict) else Product(symbol=product_payload)
-
-                # Normalize order_lot: could be string or already enum name
-                try:
-                    # TODO: to-check, should be OrderLot(order_lot) or order_lot directly
-                    order_lot_enum = OrderLot(order_lot) if isinstance(order_lot, str) else OrderLot(order_lot)
-                except Exception:
-                    # Fallback: try boolean mapping
-                    order_lot_enum = OrderLot.IntraDayOdd if str(order_lot).lower() in ["1", "true", "yes"] else OrderLot.Common
-
-                order = Order(
-                    product=product,
-                    action=OrderAction(action),
-                    price=float(price),
-                    quantity=int(quantity),
-                    price_type=PriceType(price_type),
-                    order_type=OrderType(order_type),
-                    order_lot=order_lot_enum,
-                    created_at=datetime.fromisoformat(created_at),
-                    id=id,
-                    opt_field=opt_field,
-                )
-                result = self.backend.place_order(order)
-                log.info("@%s order %s %s %s.%s x%d px=%s %s/%s/%s opt={%s} -> %s",
-                         f"{order.created_at:%Y-%m-%d %H:%M}", order.id,
-                         order.action.value, product.symbol, product.exchange,
-                         order.quantity, order.price, order.price_type.value,
-                         order.order_type.value, order.order_lot.value,
-                         kv(order.opt_field),
-                         (f"{result.status.value} ({result.message})"
-                          # linked_order is usually the order's own id; only a
-                          # different one says something.
-                          + (f" linked={result.linked_order}"
-                             if result.linked_order and result.linked_order != order.id else "")
-                          if result else None))
-                return jsonify({"ok":True, "result": result.to_dict() if result else None}), 200
-            except Exception as e:
-                return jsonify({"ok": False, "error": str(e)}), 500
-
-        @app.delete("/api/v1/orders/<string:order_id>")
-        @app.doc(tags=["Orders"])
-        def cancel_order(order_id: str):
-            """Cancel a resting order."""
-            try:
-                result = self.backend.cancel_order(order_id)
-                log.info("cancel order %s -> %s", order_id, result.__dict__ if result else None)
-                return jsonify({"ok": True, "result": result.to_dict() if result else None}), 200
-            except Exception as e:
-                return jsonify({"ok": False, "error": str(e)}), 500
-
-        @app.get("/api/v1/orders/<string:order_id>")
-        @app.doc(tags=["Orders"])
-        def get_order(order_id: str):
-            """Current status of one order, refreshed against the market.
-
-            A read, which is why it is a GET: the backend re-runs the fill check
-            and reports, it performs no transition of its own. It used to be
-            POST /trade/sync-state, which read like a mutation.
-            """
-            try:
-                result = self.backend.sync_state(order_id)
-                return jsonify({"ok": True, "result": result.to_dict() if result else None}), 200
-            except Exception as e:
-                return jsonify({"ok": False, "error": str(e)}), 500
-
-        @app.get("/api/v1/market/<string:symbol>/snapshot")
-        @app.doc(tags=["Market"])
-        def market_snapshot(symbol: str):
-            """Latest OHLCV snapshot for one symbol."""
-            try:
-                price = self.backend.snapshot(symbol)
-            except Exception as e:
-                # A broker whose session dropped is an upstream failure, not a
-                # bug in this route. Unwrapped, it came out as a 500 carrying a
-                # Flask traceback for every snapshot for the rest of the
-                # session -- which buries the one line that says what broke.
-                log.warning("snapshot for %s failed: %s", symbol, e)
-                return jsonify({"ok": False, "symbol": symbol,
-                                "error": str(e)}), 503
-            resp = {"ok": True, "symbol": symbol, "price": price.to_dict() if price else None}
-            if self._data_readiness != DataReadiness.ALL_SET:
-                resp["warning"] = f"data_readiness={self._data_readiness.value}; result may be inaccurate"
-            return jsonify(resp)
-
-        @app.get("/api/v1/market/data-availability")
-        @app.doc(tags=["Market"])
-        def market_data_availability():
-            """How far back the price source reaches, per interval. Informational.
-
-            ``earliest`` maps each interval the source serves to the first
-            moment its downloading sources can serve it (ISO 8601), or null
-            when nothing limits it, as the sources declare in their
-            Capabilities. Cache files are not counted: what one holds is
-            asked for with the kbars route. Clients should NOT use this to
-            decide whether to call kbars, which handles source selection.
-            """
-            source = getattr(self.backend, "market_data", None)
-            caps = source.capabilities if source is not None else None
-            intervals = sorted(caps.intervals) if caps else []
-            earliest = {}
-            for interval in intervals:
-                moment = source.earliest_bar(interval)
-                earliest[interval] = moment.isoformat() if moment else None
-            return jsonify({
-                "ok": True,
-                "source": source.name if source is not None else None,
-                "intervals": intervals,
-                "earliest": earliest,
-                "has_real_broker": self.backend.real_account is not None,
-            }), 200
-
-        @app.get("/api/v1/market/<string:symbol>/kbars")
-        @app.doc(tags=["Market"])
-        def market_kbars(symbol: str):
-            """Closed bars. Query: start, end, interval (1m|5m|1h|1d).
-
-            start/end are whole dates (end inclusive) or ISO datetimes (a
-            half-open window). Bars that have not closed on the simulated
-            clock are left out. The source is the one the server was started
-            with (--data), behind its price cache; there is deliberately no way
-            to ask for one, so callers cannot depend on where bars came from.
-            """
-            start = request.args.get("start")
-            end = request.args.get("end")
-            interval = request.args.get("interval", "1m")
-            _SUPPORTED_INTERVALS = {"1m", "5m", "1h", "1d"}
-            if interval not in _SUPPORTED_INTERVALS:
-                return jsonify({
-                    "ok": False,
-                    "error": f"Unsupported interval '{interval}'. Supported: {sorted(_SUPPORTED_INTERVALS)}"
-                }), 400
-            try:
-                kbars = self.backend.kbars(symbol, start, end, interval)
-                log.debug("kbars %s n=%d first=%s", symbol, len(kbars),
-                          kbars[0].__dict__ if kbars else None)
-                resp = {"ok": True, "result": [kb.__dict__ for kb in kbars]}
-                if self._data_readiness != DataReadiness.ALL_SET:
-                    resp["warning"] = f"data_readiness={self._data_readiness.value}; result may be inaccurate"
-                return jsonify(resp), 200
-            except Exception as e:
-                return jsonify({"ok": False, "error": str(e)}), 500
-
-        # Deliberately absent, all four had no client and were removed with the
-        # move to /api/v1:
-        #   GET  /control/get-price            duplicate of the snapshot route,
-        #                                      and it returned str(Snapshot)
-        #   GET  /market/kbars_yfinance        named its data source in the URL
-        #   GET  /trade/get-broker-name        read backend.broker_name, which
-        #                                      does not exist -> always "unknown"
-        #   POST /trade/register-order-callback a 501 stub. A callback is a local
-        #                                      function; it cannot be POSTed. The
-        #                                      REST shape for this is an event
-        #                                      log the adapter polls -- see the
-        #                                      note in arenax_broker_api.
-        return app
+        return f"data_readiness={self._data_readiness.value}; result may be inaccurate"
 
 
 ################################ Core logic ##################################

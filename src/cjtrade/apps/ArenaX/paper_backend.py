@@ -169,6 +169,3 @@ class ArenaX_Backend_PaperTrade(ArenaX_BackendBase):
 				any_filled = True
 
 		return any_filled
-
-	def _trigger_order_matching(self) -> None:
-		self._check_if_any_order_filled()
