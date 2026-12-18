@@ -1,0 +1,217 @@
+# Writing strategies
+
+A strategy is a small Python file with one required function, `on_bar`. You
+write it on FinHub's **Strategies** page; each enabled, checked strategy then
+runs as its own bot in every run that watches its symbol.
+
+![The Strategies page with the Bollinger example open](../assets/img/finhub/strategies.png)
+
+## The Strategies page
+
+- **Your strategies** (left) lists every strategy with its symbol and when it
+  was last saved. The square is its check result: green passed, red has
+  errors, grey not checked yet.
+- **New strategy** asks for a name, one symbol, and a template to start from:
+  Bollinger mean reversion, monthly dollar-cost averaging, the ADX regime
+  switch, or a nearly blank file. The symbol belongs to the strategy, because
+  thresholds tuned on one stock rarely transfer to another.
+- **Restore examples** brings back the three example strategies a new user
+  starts with.
+- **The editor** is a code editor with Python highlighting and completion
+  for every name in the authoring API. *Unsaved* appears while the text
+  differs from what is stored.
+- **Enabled** decides whether the strategy may join a run. Switching it off
+  while it runs stops its bot at once and cancels its resting orders; what it
+  already holds is not sold.
+- **Check** runs the static check (syntax, a missing or misshaped `on_bar`,
+  wrong hook signatures, names that are never defined) and lists the
+  parameters the file declares. Problems appear under the editor with their
+  line number; click one to jump to it. **Save** stores the text and checks
+  it in one step. A strategy joins a run only after a check has passed.
+- **Delete** removes the strategy. Past runs keep the name they ran under.
+
+The check does not run the strategy. A file can pass and still fail on bar 1;
+the bot's last decision then reads `on_bar raised — ...` with the line, and
+after 5 bars in a row that raise, the strategy switches itself off for the
+rest of the run.
+
+## A complete strategy
+
+```python
+from cjtrade.pkgs.strategy.authoring import *
+
+WINDOW = param.int(20, "Bollinger window", min=5, max=500)
+MIN_WIDTH = param.float(0.01, "Minimum band width", min=0.0, max=0.5)
+
+def on_bar(bar, account):
+    upper, middle, lower = ta.bb(bar.closes, WINDOW)
+    if upper is None:
+        return hold(f"warming up: {bar.bars_seen} of {WINDOW} bars")
+
+    width = (upper - lower) / middle
+    watch(width=width)
+    plot(upper=upper, middle=middle, lower=lower)
+
+    if width < MIN_WIDTH:
+        return hold(f"squeeze: {width:.3%}")
+    if bar.close <= lower and not account.holding:
+        return buy(reason="lower band touch")
+    if bar.close >= upper and account.holding:
+        return sell(reason="upper band touch")
+    return hold("inside the bands")
+```
+
+Every bar, the engine calls `on_bar` with the bar that just closed and this
+bot's account. `on_bar` answers with **one decision**: `buy(...)`, `sell(...)`
+or `hold("why")`. It may also return a list of decisions, or `None` (keep the
+previous reason). The decision is a request: the engine's risk gate checks
+it, and the broker fills it or not. The strategy never talks to the broker.
+
+The import line is optional (the names are there without it) but keeps
+editors and linters from flagging every name.
+
+## The hooks
+
+| Hook | Called | Required |
+|---|---|---|
+| `on_bar(bar, account)` | once per closed bar of the strategy's symbol | yes |
+| `init()` | once, before the first bar; set up `state` here | no |
+| `on_fill(fill, account)` | after one of this bot's orders executes; `account` already includes it | no |
+| `on_end(account)` | once, when the run ends | no |
+
+All four are plain functions, not `async`. The check rejects any other number
+of arguments.
+
+## `bar`: the bar that just closed
+
+| Name | Type | Meaning |
+|---|---|---|
+| `bar.symbol` | str | the strategy's symbol |
+| `bar.time` | datetime | when the bar closed (market time, Asia/Taipei) |
+| `bar.open`, `bar.high`, `bar.low`, `bar.close` | float | this bar's prices |
+| `bar.volume` | int | this bar's volume, in lots (張) |
+| `bar.closes` | list of float | every close since the run began, **oldest first**, including this one: `bar.closes[-1] == bar.close` |
+| `bar.highs`, `bar.lows` | list of float | the same for highs and lows; always as long as `closes` |
+| `bar.day_high`, `bar.day_low` | float | the trading day's high and low so far, not this bar's |
+| `bar.bars_seen` | int | `len(bar.closes)` |
+| `bar.ago(n)` | float or None | the close `n` bars ago; `ago(0)` is this bar, `None` while history is shorter |
+
+One bar is one minute: the engine replays 1m bars. A window of 20 is 20
+minutes, and the history starts empty at the first bar of the run.
+
+## `account`: what this bot has
+
+| Name | Type | Meaning |
+|---|---|---|
+| `account.cash` | float | cash available to this bot (see below) |
+| `account.equity` | float | that cash plus the market value of what the bot's account holds |
+| `account.shares` | int | shares **this bot** bought and still holds |
+| `account.avg_cost` | float | the average cost of those shares |
+| `account.holding` | bool | `shares > 0` |
+| `account.market_value` | float | `shares * avg_cost`, at cost rather than the current price |
+
+`shares`, `avg_cost` and `holding` are this bot's own, never the whole
+account's: a bot cannot sell shares another bot bought, or that you hold.
+`cash` and `equity` are what the engine reports to the bot: in demo, backtest
+and paper, the simulated account's cash, which every bot and your manual
+trades share; in a real run, the run's own budget.
+
+`account` is a snapshot. Assigning to it changes nothing; to remember a
+value, use `state`.
+
+## Decisions
+
+| Call | Asks for |
+|---|---|
+| `buy()` | as many shares as the risk budget allows: 20% of `account.equity` at this bar's close |
+| `buy(100)` | exactly 100 shares |
+| `buy(amount=10_000)` | about NT$10,000 worth, whole shares, rounded down |
+| `buy(price=250.0)` | a limit at 250 instead of this bar's close (combine with any of the above) |
+| `sell()` | everything this bot holds |
+| `sell(50)` | exactly 50 shares |
+| `hold("reason")` | nothing this bar, and why |
+
+Every order is a limit ROD order for intraday odd lots, priced at the bar's
+close unless you pass `price=`. `reason="..."` on `buy` or `sell` is shown in
+the bot's history and the run log. A decision whose size comes out as 0 (not
+enough cash for one share, or `sell()` with nothing held) is dropped, and the
+last decision says so.
+
+Always give `hold` a reason. It is what the bot's card and history show for
+every quiet bar, and the only way to tell "warming up" from "squeeze" from
+"already holding" when you read a run afterwards.
+
+The risk gate may still refuse a decision: at most 3 orders per bar, no
+identical order within 3 bars, no buy past the bot's share of the fund, and
+nothing at all once the kill switch has fired. A refusal reaches the bot as a
+rejected order, and the run log line from `engine.risk` says why.
+
+## Indicators: `ta`
+
+Each returns the **latest** value only, or `None` until there are enough bars.
+Check for `None` before using the result.
+
+| Call | Returns |
+|---|---|
+| `ta.sma(bar.closes, 20)`, `ta.ema(...)`, `ta.wma(...)` | a moving average |
+| `ta.rsi(bar.closes, 14)` | RSI, 0-100 |
+| `ta.bb(bar.closes, 20, nbdevup=2, nbdevdn=2)` | `(upper, middle, lower)` |
+| `ta.macd(bar.closes, 12, 26, 9)` | `(macd, signal, histogram)` |
+| `ta.highest(bar.closes, n)`, `ta.lowest(bar.closes, n)` | the highest or lowest close of the last `n` bars |
+| `ta.efficiency(bar.closes, 14)` | trend strength 0-100: net move over path length |
+| `ta.adx(bar.highs, bar.lows, bar.closes, 14)` | ADX, 0-100 |
+| `ta.atr(bar.highs, bar.lows, bar.closes, 14)` | average true range, in price units |
+| `ta.stoch(bar.highs, bar.lows, bar.closes, 5, 3, 3)` | `(slow %K, slow %D)` |
+
+`ta.adx`, `ta.atr` and `ta.stoch` take this bar's highs and lows
+(`bar.highs, bar.lows`), never `bar.day_high` / `bar.day_low`. `math` and
+`datetime` are available too.
+
+## Remembering things: `state`
+
+```python
+def on_bar(bar, account):
+    state.touches = (state.touches or 0) + 1
+```
+
+`state` keeps values from bar to bar. An attribute never set reads as `None`,
+so the first bar can read before it writes. It is cleared at the start of
+every run.
+
+## Showing things: `watch` and `plot`
+
+- `watch(name=value, ...)` shows numbers or text in the bot's detail panel,
+  updated every bar. The bot's card shows only these names, when watched:
+  `regime`, `volatility`, `signals_emitted`, `upper_touches`, `lower_touches`
+  and `mid_crossings`. A name that clashes with a built-in one
+  (`bars_seen`, `own_shares`, ...) is shown with a `w_` prefix.
+- `plot(name=value, ...)` adds a point to a line drawn over the price chart in
+  the bot's detail panel. Numbers only.
+
+Neither affects trading.
+
+## Parameters: `param`
+
+```python
+WINDOW = param.int(20, "Bollinger window", min=5, max=500)
+STOP = param.float(0.03, "Stop loss", min=0.0, max=0.5)
+TRAIL = param.bool(False, "Trailing stop")
+MODE = param.choice("fast", "Mode", choices=["fast", "slow"])
+```
+
+Each call declares a tunable value and returns its default, so the file is
+ordinary Python. **Check** lists the declared parameters with their bounds
+under the editor. FinHub runs a strategy with its defaults; to change one,
+edit the default in the file and save.
+
+## What the editor completes
+
+Type `bar.`, `account.` or `ta.` and the editor lists what is available,
+with a one-line description. That list is exactly the supported API: a name
+that is not on it is not part of what a strategy may rely on.
+
+!!! warning "Strategies are code that runs on this machine"
+    The narrow API keeps a strategy from reaching the broker by accident,
+    and every order goes through the risk gate. It is not a sandbox: the file
+    is Python and can import anything. Only run strategies you trust, and do
+    not give FinHub accounts to people you would not give a shell.

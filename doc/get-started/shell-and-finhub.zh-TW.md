@@ -72,7 +72,8 @@ Total Unrealized PnL: -57.400 (-2.37%)
 ## FinHub {#finhub}
 
 FinHub 是交易引擎的網頁介面：在表單中選定 bot、股票代號和日期後啟動執行，即時追蹤
-每個 bot 的決策、委託和損益。每次執行都會保存，供日後比較。
+每個 bot 的決策、委託和損益。每次執行都會保存，供日後比較。完整的逐頁說明在
+[FinHub 章節](../finhub/index.md)。
 
 ```sh
 uv run finhub
@@ -84,21 +85,21 @@ uv run finhub
 **New Run** 設定股票代號、日期和速度。**Dashboard** 追蹤執行狀況：回放進度、帳戶
 權益與損益、一買一賣的次數、風控閘門的狀態，以及權益曲線。
 
-![執行中的 FinHub Dashboard](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_dashboard.png)
+![執行中的 FinHub Dashboard](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/dashboard.png)
 
 **Bots** 頁列出每個 bot。bot 的詳細頁顯示它在每根 K 棒上的決策原因、策略追蹤的
 數值，以及疊在價格上的線：
 
-![FinHub 的 bot 詳細頁](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_bot_detail.png)
+![FinHub 的 bot 詳細頁](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/bot-detail.png)
 
 **Strategies** 頁是自訂策略檔的編輯器。新帳戶預設附有三個範例策略。**Check** 執行
 與 `strategy-tool check` 相同的檢查；只有勾選 **Enabled** 的策略會參與執行：
 
-![FinHub 的策略編輯器](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_editor.png)
+![FinHub 的策略編輯器](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/strategies.png)
 
 **Runs** 頁保存每次執行的結果和完整 log：
 
-![FinHub 的執行列表與執行 log](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub_runs.png)
+![FinHub 的執行列表與執行 log](https://raw.githubusercontent.com/jackiesogi/CJTrade/master/doc/assets/img/finhub/runs.png)
 
 FinHub 只綁定 `127.0.0.1`。需要從其他機器存取時，以 SSH 轉送埠（port）：
 `ssh -L 8000:127.0.0.1:8000 <host>`。
