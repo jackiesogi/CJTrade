@@ -32,6 +32,7 @@ ignoring it.
 | `--start-date` | First replayed day; blank keeps the server's own |
 | `--speed` | Market seconds per real second within a session; `0` is flat out |
 | `--roster FILE` | Which bots to run, instead of `BOT_ROSTER` in `config.py` |
+| `--warmup-bars N` | Closed 1m bars from before the run each bot gets as history (default 300, `0` starts cold) |
 
 A roster file lists bots by script and symbol; `bot_custom.py` runs a
 strategy file written with `cjtrade.pkgs.strategy.authoring`:

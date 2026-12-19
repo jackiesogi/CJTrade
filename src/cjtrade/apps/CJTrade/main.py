@@ -119,6 +119,9 @@ RISK_DUPLICATE_WINDOW_BARS = 3   # identical order within this many bars is refu
 # the bots traded while the kill switch was blind.
 ACCOUNT_READ_MAX_FAILURES = 5
 
+# Closed 1m bars sent to each bot as history before the first bar (#78),
+# a little over one session. --warmup-bars overrides; 0 starts cold.
+WARMUP_BARS = 300
 # ── Bot monitoring ────────────────────────────────────────────────────────────
 # A bot reports once per bar, so silence is measured in bars here (the bot's own
 # side measures it in seconds, because it cannot know the playback rate).
@@ -642,6 +645,8 @@ async def main(args: argparse.Namespace | None = None):
     except (NotImplementedError, RuntimeError, ValueError):
         pass        # Windows, or not the main thread: no handler to install
 
+    warmup = getattr(args, "warmup_bars", None)
+    await hub.publish_history(pub_socket, WARMUP_BARS if warmup is None else warmup)
     try:
         await hub.start(pub_socket)
     except asyncio.CancelledError:

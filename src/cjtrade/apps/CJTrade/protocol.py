@@ -56,6 +56,7 @@ from typing import Dict
 from typing import get_args
 from typing import get_origin
 from typing import get_type_hints
+from typing import List
 from typing import Optional
 from typing import Union
 
@@ -148,6 +149,17 @@ class PriceUpdate:
     """
     seq: int
     bar: Kbar
+
+
+@dataclass
+class PriceHistory:
+    """Closed 1m bars from before the run, sent once before the first PriceUpdate.
+
+    Topic = symbol. History only: a bot feeds it to BaseStrategy.on_history,
+    never to on_bar, so it cannot produce an order. Oldest first.
+    """
+    symbol: str
+    bars: List[Kbar]
 
 
 @dataclass
@@ -502,8 +514,8 @@ _WIRE_TYPES: Dict[str, type] = {
     cls.__name__: cls
     for cls in (
         # envelopes
-        PriceUpdate, OrderIntent, OrderReport, BotStatus, FeedStatus,
-        BotCommand,
+        PriceUpdate, PriceHistory, OrderIntent, OrderReport, BotStatus,
+        FeedStatus, BotCommand,
         # pkgs/models
         BidAsk, FillEvent, Order, OrderEvent, OrderResult,
         Position, Product, Quote, TickEvent, Trade,

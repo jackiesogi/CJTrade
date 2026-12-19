@@ -67,6 +67,7 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 | `--start-date` | 隨機 | 第一天，`YYYY-MM-DD` |
 | `--speed` | 1200 | 每實際一秒前進的市場秒數；`0` 代表越快越好；`paper` 模式會忽略 |
 | `--roster=FILE` | `BOT_ROSTER` | `{"bot_id", "script", "symbol", "extra"}` 組成的 JSON list |
+| `--warmup-bars=N` | 300 | 開跑前先給每個 bot 的歷史 1m K線數量；`0` 代表不預熱 |
 
 會在報告資料夾寫出 `engine_<session>.pkl`（結果）、`.html`（報告）和
 `.equity.jsonl`。執行期間的狀態頁：

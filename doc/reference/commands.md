@@ -77,6 +77,7 @@ ignored. See
 | `--start-date` | random | first day, `YYYY-MM-DD` |
 | `--speed` | 1200 | market seconds per real second; `0` is as fast as possible; ignored in `paper` |
 | `--roster=FILE` | `BOT_ROSTER` | a JSON list of `{"bot_id", "script", "symbol", "extra"}` |
+| `--warmup-bars=N` | 300 | closed 1m bars from before the run each bot gets as history; `0` starts cold |
 
 Writes `engine_<session>.pkl` (the result), `.html` (the report) and
 `.equity.jsonl` to the reports folder. Status page while running:
