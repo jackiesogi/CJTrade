@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FinHub | CJTrade Console</title>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
-    <script>try { const t = localStorage.getItem('finhub_theme'); document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}</script>
+    <script>let t = null; try { t = localStorage.getItem('finhub_theme'); } catch (e) {} document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');</script>
     <script>try { if (localStorage.getItem('finhub_sidebar') === 'collapsed') document.documentElement.classList.add('nav-collapsed'); } catch (e) {}</script>
     <script src="{{ static_url('vendor/chart.umd.min.js') }}"></script>  <!-- Chart.js 4.6.3, MIT -->
 </head>

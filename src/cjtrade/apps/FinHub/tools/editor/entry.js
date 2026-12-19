@@ -18,8 +18,9 @@ import {searchKeymap, highlightSelectionMatches} from "@codemirror/search";
 import {python, pythonLanguage} from "@codemirror/lang-python";
 import {autocompletion, completionKeymap, closeBrackets,
         closeBracketsKeymap} from "@codemirror/autocomplete";
-import {syntaxHighlighting, defaultHighlightStyle, indentOnInput,
+import {syntaxHighlighting, HighlightStyle, indentOnInput,
         bracketMatching, foldGutter, foldKeymap} from "@codemirror/language";
+import {tags as t} from "@lezer/highlight";
 import {lintKeymap, linter, lintGutter, setDiagnostics} from "@codemirror/lint";
 
 // The API the user may call, fetched from FinHub (which gets it from
@@ -77,6 +78,61 @@ function apiCompletions(context) {
     };
 }
 
+// Colours are CSS variables, so the page's theme (style.css) restyles the
+// editor without a reconfigure. Fallbacks are CodeMirror's default light set.
+const c = (name, fallback) => `var(--${name}, ${fallback})`;
+const highlight = HighlightStyle.define([
+    {tag: t.meta, color: c("syn-meta", "#404740")},
+    {tag: t.link, textDecoration: "underline"},
+    {tag: t.heading, textDecoration: "underline", fontWeight: "bold"},
+    {tag: t.emphasis, fontStyle: "italic"},
+    {tag: t.strong, fontWeight: "bold"},
+    {tag: t.strikethrough, textDecoration: "line-through"},
+    {tag: t.keyword, color: c("syn-keyword", "#708")},
+    {tag: [t.atom, t.bool, t.url, t.contentSeparator, t.labelName], color: c("syn-atom", "#219")},
+    {tag: [t.literal, t.inserted], color: c("syn-literal", "#164")},
+    {tag: [t.string, t.deleted], color: c("syn-string", "#a11")},
+    {tag: [t.regexp, t.escape, t.special(t.string)], color: c("syn-escape", "#e40")},
+    {tag: t.definition(t.variableName), color: c("syn-def", "#00f")},
+    {tag: t.local(t.variableName), color: c("syn-local", "#30a")},
+    {tag: [t.typeName, t.namespace], color: c("syn-type", "#085")},
+    {tag: t.className, color: c("syn-class", "#167")},
+    {tag: [t.special(t.variableName), t.macroName], color: c("syn-special", "#256")},
+    {tag: t.definition(t.propertyName), color: c("syn-prop", "#00c")},
+    {tag: t.comment, color: c("syn-comment", "#940")},
+    {tag: t.invalid, color: c("syn-invalid", "#f00")},
+]);
+const chrome = EditorView.theme({
+    "&": {fontSize: "13px", height: "100%", color: c("ink", "#0f172a"),
+          backgroundColor: c("panel", "#fff")},
+    ".cm-scroller": {
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+        lineHeight: "1.6",
+    },
+    "&.cm-focused": {outline: "none"},
+    ".cm-content": {caretColor: c("ink", "#0f172a")},
+    ".cm-cursor, .cm-dropCursor": {borderLeftColor: c("ink", "#0f172a")},
+    ".cm-gutters": {
+        backgroundColor: c("cm-gutter-bg", "#f8fafc"),
+        border: "none",
+        color: c("cm-gutter-fg", "#94a3b8"),
+    },
+    ".cm-activeLine": {backgroundColor: c("cm-active", "#f8fafc")},
+    ".cm-activeLineGutter": {backgroundColor: c("cm-active-gutter", "#f1f5f9")},
+    ".cm-selectionBackground": {background: c("cm-selection", "#d9d9d9")},
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
+        {background: c("cm-selection-focus", "#d7d4f0")},
+    ".cm-selectionMatch": {backgroundColor: c("cm-match", "#99ff7780")},
+    "&.cm-focused .cm-matchingBracket": {backgroundColor: c("cm-bracket", "#328c8252")},
+    ".cm-tooltip": {backgroundColor: c("panel", "#f5f5f5"), color: c("ink", "black"),
+                    border: `1px solid ${c("rule-2", "#bbb")}`},
+    ".cm-panels": {backgroundColor: c("panel", "#f5f5f5"), color: c("ink", "black")},
+    ".cm-textfield": {backgroundColor: c("panel", "#fff"), color: c("ink", "black"),
+                      border: `1px solid ${c("rule-2", "#bbb")}`},
+    ".cm-button": {backgroundImage: "none", backgroundColor: c("hover", "#eff1f5"),
+                   color: c("ink", "black"), border: `1px solid ${c("rule-2", "#bbb")}`},
+});
+
 const readOnly = new Compartment();
 
 function create(parent, doc, onChange) {
@@ -94,7 +150,7 @@ function create(parent, doc, onChange) {
                 dropCursor(),
                 EditorState.allowMultipleSelections.of(true),
                 indentOnInput(),
-                syntaxHighlighting(defaultHighlightStyle, {fallback: true}),
+                syntaxHighlighting(highlight),
                 bracketMatching(),
                 closeBrackets(),
                 autocompletion(),
@@ -120,21 +176,7 @@ function create(parent, doc, onChange) {
                 EditorView.updateListener.of(update => {
                     if (update.docChanged && onChange) onChange();
                 }),
-                EditorView.theme({
-                    "&": {fontSize: "13px", height: "100%"},
-                    ".cm-scroller": {
-                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                        lineHeight: "1.6",
-                    },
-                    "&.cm-focused": {outline: "none"},
-                    ".cm-gutters": {
-                        backgroundColor: "#f8fafc",
-                        border: "none",
-                        color: "#94a3b8",
-                    },
-                    ".cm-activeLine": {backgroundColor: "#f8fafc"},
-                    ".cm-activeLineGutter": {backgroundColor: "#f1f5f9"},
-                }),
+                chrome,
             ],
         }),
     });
