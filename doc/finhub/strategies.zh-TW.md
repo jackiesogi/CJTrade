@@ -94,6 +94,11 @@ import 那一行可以省略（不寫這些名稱也都在），寫了可以避�
 | `bar.day_high`、`bar.day_low` | float | 當天到目前為止的最高與最低，只依據這個 bot 收到的 K 棒；不是這根 K 棒的 |
 | `bar.bars_seen` | int | `len(bar.closes)` |
 | `bar.ago(n)` | float 或 None | `n` 根之前的收盤價；`ago(0)` 是這一根，歷史還不夠長時是 `None` |
+| `bar.volumes` | int 的 list | 成交量的歷史，單位是張，長度和 `closes` 相同 |
+| `bar.day_open`、`bar.day_volume` | float、int | 當天第一根的開盤價，以及當天到目前為止的成交量 |
+| `bar.vwap` | float | 當天到目前為止的成交量加權平均價，每根用 `(high + low + close) / 3` |
+| `bar.prev_close` | float 或 None | 前一個交易日的最後收盤價；第一天是 `None` |
+| `bar.daily_closes` | float 的 list | 之前每個交易日的最後收盤價，舊的在前；今天收完後才會加進去 |
 
 一根 K 棒是一分鐘：引擎重播的是 1 分 K。窗口 20 就是 20 分鐘，而且歷史從 run 的第一根
 K 棒開始累積。
@@ -106,21 +111,28 @@ real run 則不然：第一天的高低點從它收到的第一根 K 棒開始�
 
 | 名稱 | 型別 | 意思 |
 |---|---|---|
-| `account.cash` | float | 這個 bot 可用的現金（見下方說明） |
-| `account.equity` | float | 上述現金，加上這個 bot 所在帳戶持股的市值 |
-| `account.shares` | int | **這個 bot** 買進、目前仍持有的股數 |
+| `account.cash` | float | 這個 bot 的現金 |
+| `account.equity` | float | 上述現金，加上這個 bot 的持股以最新收盤價計算的市值 |
+| `account.shares` | int | **這個 bot** 持有的股數：開始時分配給它的，加上它買進的，減掉它賣出的 |
 | `account.avg_cost` | float | 這些股票的平均成本 |
 | `account.holding` | bool | `shares > 0` |
 | `account.market_value` | float | `shares * avg_cost`，用成本而不是目前價格計算 |
+| `account.budget` | float | run 開始時分配給這個 bot 的現金 |
+| `account.start_value` | float | `budget` 加上分配持股的成本 |
+| `account.initial_shares` | int | 開始時分配給這個 bot 的股數 |
+| `account.pnl`、`account.pnl_pct` | float | `equity - start_value`，以及它佔 `start_value` 的比例 |
+| `account.unrealised_pnl` | float | `(最新收盤價 - avg_cost) * shares`，未扣成本 |
+| `account.pending` | str 或 None | 這個 bot 有委託還沒有結果時是 `"BUY"` 或 `"SELL"` |
+| `account.entry_time` | datetime 或 None | 目前這筆部位由成交建立的時間；空手或分配來的持股是 `None` |
 
-`shares`、`avg_cost` 和 `holding` 都只算這個 bot 自己的，絕不是整個帳戶的：bot 賣不掉別的
-bot 買的股票，也賣不掉你持有的股票。`cash` 和 `equity` 是引擎回報給 bot 的數字：在 demo、
-backtest 和 paper 是模擬帳戶的現金，所有 bot 和你的手動交易共用；在 real run 是這個 run
-自己的預算。
+`account` 裡的一切都是這個 bot 的 SubAccount，絕不是整個券商帳戶的：bot 賣不掉別的 bot
+買的股票，也賣不掉你持有、但沒有分配給它的股票。它的預算是這次 run 資金分給它的部分，所以
+請用 `account.budget` 或 `account.cash` 來決定下單量，不要在策略裡寫死金額，這樣同一個檔案
+不論分到多少都能用。
 
-`cash` 和 `equity` 只在這個 bot 收到自己委託的回報時才會更新。別的 bot 交易、或你手動
-交易之後，這個 bot 的 `cash` 和 `equity` 會維持上一次的數字，直到它自己的下一份委託回報，
-所以請把它們當成最近的數字，而不是帳戶當下的數字。
+`cash` 在這個 bot 收到自己委託的回報時更新；掛著的買單在成交前不會扣款。`pending` 有值時，
+同一檔股票新的 `buy()` 或 `sell()` 會被略過，所以策略可以用 `pending` 分辨「在等自己的
+委託」和「沒事可做」。
 
 `account` 是一份快照。對它賦值不會改變任何東西；要記住某個值，請用 `state`。
 
