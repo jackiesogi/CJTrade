@@ -73,7 +73,10 @@ Common failures, their cause, and the fix.
 
 ??? question "My strategy never trades"
     - Still warming up: a 20-bar indicator has no value until 20 bars have
-      passed. Check the `hold(...)` reasons in the bot's status.
+      passed. The engine hands each bot the last 300 closed 1m bars before
+      the run (`--warmup-bars`), but a source with nothing before the start
+      (an offline file that begins on the replay's first day) starts cold.
+      Check the `hold(...)` reasons in the bot's status.
     - In the engine, the bot's symbol is missing from `--watch-list`.
 
 ??? question "The engine warns `broker balance 100000 != requested fund=1000000`"

@@ -51,6 +51,7 @@ from cjtrade.apps.CJTrade.protocol import BotStatus
 from cjtrade.apps.CJTrade.protocol import FeedStatus
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.protocol import OrderReport
+from cjtrade.apps.CJTrade.protocol import PriceHistory
 from cjtrade.apps.CJTrade.protocol import PriceUpdate
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import setup_logging
@@ -180,6 +181,23 @@ class InFlight:
     acknowledged: bool = False   # master has said *something* about this order
 
 
+def warm_up(strategy: BaseStrategy, bars: list[Kbar], price_history: dict,
+            price_map: dict, ctx: StrategyContext) -> int:
+    """Seed the close history with `bars` and hand them to strategy.on_history.
+
+    Returns how many bars were used. on_bar is not called, so history cannot
+    place an order.
+    """
+    if not bars:
+        return 0
+    for b in bars:
+        price_history.setdefault(b.symbol, []).append(b.close)
+        price_map[b.symbol] = b.close
+    ctx.timestamp = bars[-1].timestamp
+    strategy.on_history(list(bars), ctx)
+    return len(bars)
+
+
 def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
     """Turn a strategy Signal into the Order master should place.
 
@@ -297,6 +315,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
     inflight: dict[str, InFlight] = {}
     silent_since: float | None = None
     feed_held = False            # master has told us the market is shut
+    warmed = False               # a PriceHistory was taken (once, before bar 0)
     # Set when master tells this bot to stop, so the last log line says who
     # ended the run rather than leaving it looking like a crash.
     stopped_by: str | None = None
@@ -402,6 +421,31 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                     log.info("%sorder %s %s: %s", _at(event.timestamp),
                              event.order_id[:8], event.new_status.value,
                              event.message)
+                continue
+
+            if isinstance(msg, PriceHistory):
+                if warmed or bar_index:
+                    log.warning("ignoring history for %s after the run started",
+                                msg.symbol)
+                    continue
+                warmed = True
+                try:
+                    n = warm_up(strategy, msg.bars, price_history, price_map,
+                                StrategyContext(
+                                    timestamp=datetime.now(), balance=ledger.balance,
+                                    equity=ledger.balance, positions=[],
+                                    price_history=price_history, bar_index=0,
+                                    params=params))
+                except Exception as e:
+                    log.error("warm-up failed, starting cold: %s", e)
+                    price_history.clear()
+                    continue
+                if n:
+                    log.info("warmed up on %d bar(s) of %s, %s .. %s", n, msg.symbol,
+                             f"{msg.bars[0].timestamp:%Y-%m-%d %H:%M}",
+                             f"{msg.bars[-1].timestamp:%Y-%m-%d %H:%M}")
+                else:
+                    log.info("no history for %s, starting cold", msg.symbol)
                 continue
 
             if not isinstance(msg, PriceUpdate):

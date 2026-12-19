@@ -803,6 +803,13 @@ class UserStrategy(BaseStrategy):
             series[:0] = [float(c) for c in closes[:missing]]
         return series
 
+    def on_history(self, bars, ctx: StrategyContext) -> None:
+        """Seed bar.highs, bar.lows and the day's range; the user's code is not run."""
+        for b in bars:
+            self._day_extremes(b)
+            self._highs.setdefault(b.symbol, []).append(float(b.high))
+            self._lows.setdefault(b.symbol, []).append(float(b.low))
+
     def on_bar(self, bar, ctx: StrategyContext) -> List[Signal]:
         """Call the user's on_bar and turn its intents into sized signals.
 

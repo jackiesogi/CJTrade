@@ -227,6 +227,16 @@ class BaseStrategy(ABC):
         """
         ...
 
+    def on_history(self, bars: List[Any], ctx: StrategyContext) -> None:
+        """Called once before the first bar with bars from before the run.
+
+        History, not decisions: nothing returned here is traded.
+        `ctx.price_history` already holds their closes, so a strategy that
+        reads only `ctx.prices()` needs nothing here.  Override to seed
+        state of its own (highs, lows, counters).
+        """
+        pass
+
     def on_fill(self, fill: Fill, ctx: StrategyContext) -> None:
         """Called after every simulated fill.  Override to track state."""
         pass

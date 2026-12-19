@@ -149,7 +149,7 @@ def load_config(args: argparse.Namespace | None = None,
     """
     given = {} if args is None else {
         name: value for name, value in vars(args).items()
-        if value is not None and name != "roster"}
+        if value is not None and name not in ("roster", "warmup_bars")}
     answers = FormEngine(str(schema), renderer="cli").run(given=given)
 
     raw_symbols = (answers.get("watch_list") or "").strip()
@@ -224,4 +224,17 @@ def build_parser(schema: Path = FORM_SCHEMA) -> argparse.ArgumentParser:
     parser.add_argument("--roster", metavar="FILE",
                         help="A JSON list of {bot_id, script, symbol, extra} to run "
                              "instead of BOT_ROSTER.")
+    parser.add_argument("--warmup-bars", metavar="N", type=_non_negative_int,
+                        help="Closed 1m bars of history each bot gets before the "
+                             "first bar; 0 starts cold. Default: 300.")
     return parser
+
+
+def _non_negative_int(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return n

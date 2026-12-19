@@ -29,6 +29,16 @@ FEED_LOG_LEVEL = logging.DEBUG   # one line per symbol per bar; raise to INFO to
 log_feed = get_logger("engine.feed")
 log_feed.setLevel(FEED_LOG_LEVEL)
 
+# A session is 270 1m bars (09:01-13:30).
+SESSION_BARS = 270
+
+
+def history_days(count: int) -> int:
+    """Calendar days to ask for so `count` bars are covered across weekends and holidays."""
+    sessions = -(-count // SESSION_BARS)
+    return sessions * 7 // 5 + 7
+
+
 class EventHub:
     def __init__(self, account_client: AccountClient, clock,
                  on_bar_end: Callable[[datetime | None], Awaitable[None]] | None = None,
@@ -113,6 +123,46 @@ class EventHub:
         bars = self.client.market.get_kbars(
             symbol, start, now + timedelta(seconds=BAR_INTERVAL_SEC), "1m")
         return [b for b in bars if last is None or b.timestamp > last]
+
+    def _history_bars(self, symbol: str, now: datetime, count: int) -> list[Kbar]:
+        """The last `count` closed 1m bars before the first one the loop publishes."""
+        end = now - timedelta(seconds=BAR_INTERVAL_SEC - 1)   # where _new_bars starts
+        start = end - timedelta(days=history_days(count))
+        bars = self.client.market.get_kbars(symbol, start, end, "1m")
+        return [b for b in bars if b.timestamp < end][-count:]
+
+    async def publish_history(self, pub_socket, count: int) -> dict[str, int]:
+        """Send each watched symbol's recent bars as a PriceHistory, before bar 0.
+
+        Best effort: a source that has nothing (an offline file that starts at
+        the replay's first day) or fails means that symbol starts cold.
+        Returns how many bars each symbol got.
+        """
+        self.pub_socket = pub_socket
+        sent: dict[str, int] = {}
+        if count <= 0 or self.client is None:
+            return sent
+        try:
+            now = await asyncio.to_thread(self._market_now)
+        except Exception as e:
+            log.warning("warm-up skipped, market time unreadable: %s", e)
+            return sent
+        for symbol in sorted(self.watch_list):
+            try:
+                bars = await asyncio.to_thread(self._history_bars, symbol, now, count)
+            except Exception as e:
+                log.warning("@%s warm-up %s: no history (%s), starting cold",
+                            f"{now:%Y-%m-%d %H:%M}", symbol, e)
+                bars = []
+            await self.pub_socket.send_multipart([
+                symbol.encode('utf-8'),
+                protocol.encode(protocol.PriceHistory(symbol=symbol, bars=bars))])
+            sent[symbol] = len(bars)
+            if bars:
+                log.info("@%s warm-up %s: %d bar(s) %s .. %s", f"{now:%Y-%m-%d %H:%M}",
+                         symbol, len(bars), f"{bars[0].timestamp:%Y-%m-%d %H:%M}",
+                         f"{bars[-1].timestamp:%Y-%m-%d %H:%M}")
+        return sent
 
     def _bar_mock(self, symbol: str, now: datetime) -> Kbar:
         # Unseeded — fine for eyeballing the plumbing, but don't build a
