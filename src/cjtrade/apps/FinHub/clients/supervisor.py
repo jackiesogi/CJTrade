@@ -68,6 +68,21 @@ VALID_MODES = ("backtest", "paper", "demo", "real")
 # I_UNDERSTAND_REAL_TRADING_RISKS gate, so a web request alone cannot put real
 # money in play.
 REAL_MODE = "real"
+
+# Written into the run log under the engine's start line.
+ENGINE_BANNER = "\n".join([
+    '   █████████        █████ ███████████                         █████             ██████████                      ███',
+    '  ███▒▒▒▒▒███      ▒▒███ ▒█▒▒▒███▒▒▒█                        ▒▒███             ▒▒███▒▒▒▒▒█                     ▒▒▒',
+    ' ███     ▒▒▒        ▒███ ▒   ▒███  ▒  ████████   ██████    ███████   ██████     ▒███  █ ▒  ████████    ███████ ████  ████████    ██████',
+    '▒███                ▒███     ▒███    ▒▒███▒▒███ ▒▒▒▒▒███  ███▒▒███  ███▒▒███    ▒██████   ▒▒███▒▒███  ███▒▒███▒▒███ ▒▒███▒▒███  ███▒▒███',
+    '▒███                ▒███     ▒███     ▒███ ▒▒▒   ███████ ▒███ ▒███ ▒███████     ▒███▒▒█    ▒███ ▒███ ▒███ ▒███ ▒███  ▒███ ▒███ ▒███████',
+    '▒▒███     ███ ███   ▒███     ▒███     ▒███      ███▒▒███ ▒███ ▒███ ▒███▒▒▒      ▒███ ▒   █ ▒███ ▒███ ▒███ ▒███ ▒███  ▒███ ▒███ ▒███▒▒▒',
+    ' ▒▒█████████ ▒▒████████      █████    █████    ▒▒████████▒▒████████▒▒██████     ██████████ ████ █████▒▒███████ █████ ████ █████▒▒██████',
+    '  ▒▒▒▒▒▒▒▒▒   ▒▒▒▒▒▒▒▒      ▒▒▒▒▒    ▒▒▒▒▒      ▒▒▒▒▒▒▒▒  ▒▒▒▒▒▒▒▒  ▒▒▒▒▒▒     ▒▒▒▒▒▒▒▒▒▒ ▒▒▒▒ ▒▒▒▒▒  ▒▒▒▒▒███▒▒▒▒▒ ▒▒▒▒ ▒▒▒▒▒  ▒▒▒▒▒▒',
+    '                                                                                                      ███ ▒███',
+    '                                                                                                     ▒▒██████',
+    '                                                                                                      ▒▒▒▒▒▒',
+])
 REAL_ARENAXD_HINT = ("I_UNDERSTAND_REAL_TRADING_RISKS=y arenaxd --backend=real "
                      "--port={port}")
 
@@ -579,6 +594,8 @@ class RunSupervisor:
         log.info("[%s] %s", name, " ".join(argv))
         handle = open(self._log_path, "a", buffering=1)
         handle.write(f"\n===== {name} started {datetime.now().isoformat()} =====\n")
+        if name == "engine":
+            handle.write(ENGINE_BANNER + "\n")
         handle.write(f"$ {' '.join(argv)}\n")
         handle.flush()
         try:
