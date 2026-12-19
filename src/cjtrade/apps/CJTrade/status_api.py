@@ -264,6 +264,8 @@ def _bot_block(view: EngineView) -> dict:
             status = dict(status, sub_account=sub.summary(prices))
         if status is not None and bot_id in view.bot_names:
             status = dict(status, name=view.bot_names[bot_id])
+        if status is not None and bot_id in view.bot_symbols:
+            status = dict(status, symbol=view.bot_symbols[bot_id])
         if bot_id in stopped:
             # Reported alongside its last state rather than instead of it: a
             # bot that was switched off should still show what it was doing

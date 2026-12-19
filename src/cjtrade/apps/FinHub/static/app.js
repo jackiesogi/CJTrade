@@ -504,10 +504,7 @@ function idleBotCard(b) {
                 <div class="row g8">${dot}<span class="bot-name truncate">${esc(b.name)}</span></div>
                 <div class="bot-meta mono">${esc(b.symbol)}</div>
             </div>
-            <div class="bot-side">
-                <span class="small ${off ? 'warn-text' : 'muted'}">${off ? 'Off' : 'Idle'}</span>
-                ${control}
-            </div>
+            <div class="bot-side">${control}</div>
         </div>
         <p class="small">${esc(verdict)}</p>
         <p class="bot-note">Not running. Edited ${esc(shortTime(b.updated_at))}.</p>
@@ -532,15 +529,15 @@ function liveBotCard(b) {
     const s = b.status;
     const mon = s.monitors || {};
     const inflight = Object.entries(s.inflight || {});
-    const tiles = HEADLINE_MONITORS.filter(k => k in mon).map(k =>
+    // Strategy-specific monitors only for a bot without a SubAccount; the
+    // detail panel shows them all.
+    const tiles = s.sub_account ? '' : HEADLINE_MONITORS.filter(k => k in mon).map(k =>
         `<div><div class="tile-label">${esc(k.replace(/_/g, ' '))}</div>
               <div class="tile-value">${esc(mon[k])}</div></div>`).join('');
     const stopped = s.stopped === true;
-    const badge = stopped
-        ? '<span class="status warn small">Stopped</span>'
-        : b.kind === 'engine'
-        ? '<span class="status idle small">Built in</span>'
-        : '<span class="status live small">Live</span>';
+    // Only what is out of the ordinary; on/off is the button and the opacity.
+    const badge = stopped ? '<span class="status warn small">Stopped</span>' : '';
+    const builtIn = b.kind === 'engine' ? '<span class="faint small">built-in</span>' : '';
     /* Only a bot that came from one of your strategies can be switched off
      * from here: the engine's built-in bots are not rows in this database, so
      * there is nothing to set a flag on. */
@@ -549,13 +546,12 @@ function liveBotCard(b) {
              class="btn sm danger"
              title="Stops this bot now and cancels its resting orders. Does not sell what it holds.">Stop</button>`
         : '';
-    const subtitle = b.name === b.bot_id
-        ? `bar ${int(s.bar_index)}`
-        : `${esc(b.bot_id)} · bar ${int(s.bar_index)}`;
-    return `<div onclick="openBotDetail('${esc(b.bot_id)}')" class="bot">
+    const symbol = b.symbol || s.symbol || '';
+    const subtitle = `${symbol ? `${esc(symbol)} · ` : ''}bar ${int(s.bar_index)}`;
+    return `<div onclick="openBotDetail('${esc(b.bot_id)}')" class="bot" title="${esc(b.bot_id)}">
         <div class="bot-head">
             <div class="grow">
-                <div class="bot-name truncate">${esc(b.name)}</div>
+                <div class="row g8"><span class="bot-name truncate">${esc(b.name)}</span>${builtIn}</div>
                 <div class="bot-meta mono">${subtitle}</div>
             </div>
             <div class="bot-side">
@@ -564,12 +560,14 @@ function liveBotCard(b) {
                 ${control}
             </div>
         </div>
-        ${s.sub_account ? botPnl(s.sub_account) : ''}
-        <div class="tiles">${tiles}</div>
-        ${stopped ? `<p class="bot-warn">Stopped: ${esc(s.stopped_reason || 'by request')}. Its position was left alone.</p>` : ''}
+        ${s.sub_account ? botPnl(s.sub_account, mon.signals_emitted) : ''}
+        ${tiles ? `<div class="tiles">${tiles}</div>` : ''}
         ${s.bars_dropped ? `<p class="bot-warn">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
         ${inflight.length ? `<p class="bot-meta mt8">In flight: ${inflight.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(', ')}</p>` : ''}
-        ${mon.last_decision ? `<p class="bot-note">${esc(mon.last_decision)}</p>` : ''}
+        ${stopped
+            // Its state now, in place of the last decision it made before.
+            ? `<p class="bot-note bad-text">Stopped: ${esc(s.stopped_reason || 'by request')}. Its position was left alone.</p>`
+            : mon.last_decision ? `<p class="bot-note">${esc(mon.last_decision)}</p>` : ''}
     </div>`;
 }
 
@@ -681,22 +679,23 @@ async function loadDashBots() {
         : '<p class="muted">No bots reported.</p>';
 }
 
-/* Realised and unrealised P&L from the bot's SubAccount, each as an amount
- * and as a share of what the SubAccount started with. */
-function botPnl(sub) {
+/* The bot's SubAccount in one row: each figure with a line under it.
+ * Equity and cash are shown against what the SubAccount started with. */
+function botPnl(sub, signals) {
     const base = sub.start_value || sub.budget;
-    const cell = (label, v) => `<div><div class="tile-label">${label}</div>
-        <div class="tile-value ${pnlClass(v)}">${signed(v, 0)}</div>
-        <div class="small ${pnlClass(v)}">${base ? `${signed(v / base * 100, 2)}%` : '—'}</div></div>`;
+    const cell = (label, value, note, cls = '', noteCls = 'muted') =>
+        `<div><div class="tile-label">${label}</div>
+              <div class="tile-value ${cls}">${value}</div>
+              <div class="small ${noteCls}">${note}</div></div>`;
+    const share = v => base ? `${signed(v / base * 100, 2)}%` : '—';
     return `<div class="bot-pnl">
-        ${cell('Realised', sub.realised_pnl)}
-        ${cell('Unrealised', sub.unrealised_pnl)}
-        <div><div class="tile-label">Equity</div>
-             <div class="tile-value">${num(sub.equity, 0)}</div>
-             <div class="small muted">of ${num(base, 0)}</div></div>
-        <div><div class="tile-label">Cash</div>
-             <div class="tile-value">${num(sub.cash, 0)}</div>
-             <div class="small muted">${int(sub.fills)} fill(s)</div></div>
+        ${cell('Realised', signed(sub.realised_pnl, 0), share(sub.realised_pnl),
+               pnlClass(sub.realised_pnl), pnlClass(sub.realised_pnl))}
+        ${cell('Unrealised', signed(sub.unrealised_pnl, 0), share(sub.unrealised_pnl),
+               pnlClass(sub.unrealised_pnl), pnlClass(sub.unrealised_pnl))}
+        ${cell('Equity', num(sub.equity, 0), `of ${num(base, 0)}`)}
+        ${cell('Cash', num(sub.cash, 0), `of ${num(sub.budget, 0)}`)}
+        ${cell('Signals', signals === undefined ? '—' : int(signals), `${int(sub.fills)} fills`)}
     </div>`;
 }
 
