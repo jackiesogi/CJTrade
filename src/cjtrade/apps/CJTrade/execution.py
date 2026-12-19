@@ -2,11 +2,10 @@
 
 Usage::
 
-    engine = ExecutionEngine(client, gate=gate, basis=RunBasis(budget))
+    engine = ExecutionEngine(client, RunAccounts({"Bot_A": SubAccount("Bot_A", budget)}), gate=gate)
     report = await engine.execute(intent)
 """
 import asyncio
-import math
 import time
 from datetime import datetime
 
@@ -14,16 +13,12 @@ from cjtrade.apps.CJTrade import protocol
 from cjtrade.apps.CJTrade.clocks import _at
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.protocol import OrderReport
+from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.pkgs.brokers.account_client import AccountClient
-from cjtrade.pkgs.brokers.account_client import AccountState
 from cjtrade.pkgs.logger import get_logger
-from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.models.event import OrderEvent
 from cjtrade.pkgs.models.order import Order
-from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderStatus
-from cjtrade.pkgs.models.order import PriceType
-from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.risk import RiskGate
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -57,109 +52,13 @@ UNLISTED_POLLS = 3
 #  call for sinopac -- and only when something is actually resting.
 # ══════════════════════════════════════════════════════════════════════════════
 
-class RunBasis:
-    """The cash and positions this run counts as its own.
-
-    Replay, demo and paper accounts belong to the run, so there the basis is
-    the account itself. A real account does not: it holds cash and shares the
-    run never touched, and its cash balance lags its trades (Taiwan settles
-    T+2, so a filled buy shows the shares at once and the cash two days
-    later). So a real run keeps its own ledger instead: it starts at the
-    budget, and only the run's executions move it -- each at the quantity and
-    price that actually executed, partial fills included, with commission and
-    tax from CostModel. The account is read only for prices.
-
-    That isolates the run. A manual trade, a dividend or a move in shares
-    held before the run neither halts it nor hides its losses; the kill switch
-    measures exactly what the strategy did. One object is used for every
-    number the run reports -- the bots' reports, the equity the kill switch
-    watches and the saved result, fills included -- so they cannot disagree.
-    """
-
-    def __init__(self, budget: float, scoped: bool = False,
-                 costs: CostModel | None = None):
-        self.budget = budget
-        self.scoped = scoped
-        self._costs = costs or CostModel()
-        self._cash = budget
-        self._held: dict[str, tuple[int, float]] = {}   # symbol -> (qty, avg cost)
-        # Every execution booked, in the shape BacktestResult's fill_history
-        # takes. For a real run this is the run's record of what it traded.
-        self.fills: list[dict] = []
-
-    @property
-    def ledger_cash(self) -> float:
-        """The run's own cash. Meaningful only when scoped."""
-        return self._cash
-
-    def held(self, symbol: str) -> int:
-        """Shares of `symbol` the run itself bought and still holds."""
-        return self._held.get(symbol, (0, 0.0))[0]
-
-    def buy_cost(self, price: float, quantity: int) -> float:
-        """What buying would take from the run's cash, commission included."""
-        notional = price * quantity
-        return notional + self._costs.calc_commission(notional)
-
-    def record_execution(self, action: str, symbol: str, quantity: int,
-                         value: float, when: datetime | None = None) -> None:
-        """Book `quantity` executed for `value` (sum of price x quantity).
-
-        Real runs only. Commission is charged per booking with its minimum,
-        so an order that fills in several deals is charged slightly more
-        than the broker will -- which errs towards halting.
-        """
-        if not self.scoped or quantity <= 0:
-            return
-        price = value / quantity
-        held, cost = self._held.get(symbol, (0, 0.0))
-        commission = self._costs.calc_commission(value)
-        tax = 0.0
-        if action == "BUY":
-            self._cash -= value + commission
-            self._held[symbol] = (held + quantity, (held * cost + value) / (held + quantity))
-        else:
-            tax = self._costs.calc_tax(value, "SELL", symbol)
-            self._cash += value - commission - tax
-            left = held - quantity
-            if left > 0:
-                self._held[symbol] = (left, cost)
-            else:
-                self._held.pop(symbol, None)
-        self.fills.append({
-            "time": (when or datetime.now()).isoformat(), "symbol": symbol,
-            "action": action, "quantity": quantity if action == "BUY" else -quantity,
-            "price": round(price, 4), "commission": commission, "tax": tax,
-        })
-
-    def cash(self, state: AccountState) -> float:
-        return self._cash if self.scoped else state.balance
-
-    def positions(self, state: AccountState) -> list[Position]:
-        if not self.scoped:
-            return list(state.positions)
-        prices = {p.symbol: p.current_price for p in state.positions}
-        out = []
-        for symbol, (qty, cost) in self._held.items():
-            price = prices.get(symbol) or cost
-            out.append(Position(symbol=symbol, quantity=qty, avg_cost=cost,
-                                current_price=price, market_value=price * qty,
-                                unrealized_pnl=(price - cost) * qty))
-        return out
-
-    def equity(self, state: AccountState) -> float:
-        return self.cash(state) + sum(p.market_value for p in self.positions(state))
-
-
 class ExecutionEngine:
-    def __init__(self, account_client: AccountClient,
-                 initial_balance: float = 1_000_000.0,
-                 gate: RiskGate | None = None,
-                 basis: RunBasis | None = None):
+    def __init__(self, account_client: AccountClient, accounts: RunAccounts,
+                 gate: RiskGate | None = None):
         self.client = account_client
-        # What the bots are told their cash and positions are. The account
-        # itself except in a real run, where it is the run's share of it.
-        self.basis = basis or RunBasis(initial_balance)
+        # Each bot's SubAccount: what it may spend and sell, and what it is
+        # told its cash and position are.
+        self.accounts = accounts
         # The system's own pre-trade controls, as opposed to the broker's. The
         # broker decides whether the account can do this at all; the gate
         # decides whether this strategy should, right now.
@@ -174,10 +73,8 @@ class ExecutionEngine:
         # UNLISTED_POLLS identified refreshes in a row.
         self._uncertain: set[str] = set()
         self._unlisted: dict[str, int] = {}
-        # Executions already booked into the run's ledger, per order: (qty,
-        # value). Listings report cumulative executions, so only the part not
-        # yet booked is booked again.
-        self._booked: dict[str, tuple[int, float]] = {}
+        # Which bot each order belongs to, for booking into its SubAccount.
+        self._owner: dict[str, str] = {}
         # New submissions refused once a bot is stopped (fenced) or the run
         # is ending (closed); and placements under way, so cleanup can wait
         # for them before deciding what is still open.
@@ -210,6 +107,9 @@ class ExecutionEngine:
             return refusal
         self._seen_ids.add(intent.order.id)
         bot = intent.bot_id
+        # Reserved from here, so a second intent cannot spend the same cash.
+        self.accounts.of(bot).hold(intent.order.id, intent.order)
+        self._owner[intent.order.id] = bot
         self._in_flight[bot] = self._in_flight.get(bot, 0) + 1
         try:
             return await self._execute_via_broker(intent)
@@ -255,8 +155,10 @@ class ExecutionEngine:
         if self.gate is not None:
             reason = self.gate.check(intent.bot_id, order.product.symbol,
                                      order.action.value, order.quantity, order.price)
-        if reason is None and self.basis.scoped:
-            reason = self._outside_run(order)
+        if reason is None:
+            sub = self.accounts.of(intent.bot_id)
+            reason = (sub.admit(order) if sub is not None
+                      else f"{intent.bot_id} has no SubAccount in this run")
         if reason is None:
             return None
         log_risk.warning("%srefused %s %s x%d px=%s for %s: %s",
@@ -265,57 +167,14 @@ class ExecutionEngine:
                          intent.bot_id, reason)
         return await self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
 
-    def _outside_run(self, order: Order) -> str | None:
-        """Why a real run must not send this, or None.
-
-        The ledger is only the run's if the run can only spend from it: a buy
-        must fit in the cash left after the buys still resting, commission
-        included, and a sell must be of shares the run bought and has not
-        already offered. A strategy that sizes explicitly bypasses its own
-        holdings check, and neither the gate nor the broker knows which of
-        the account's shares are the run's.
-        """
-        if (order.price_type != PriceType.LMT or not isinstance(order.price, (int, float))
-                or not math.isfinite(order.price) or order.price <= 0):
-            # The cash check reserves price x quantity. A market order has no
-            # price that bounds what it costs, so it could spend past the run's
-            # budget; a real run takes limit orders only. A NaN price (an
-            # indicator with missing data) would make every comparison False
-            # and pass the cash check, for this order and every later one.
-            return ("a real run takes limit orders with a positive, finite price, "
-                    "so the budget bounds what it costs")
-        symbol = order.product.symbol
-        resting = [(o, o.quantity - self._booked.get(oid, (0, 0.0))[0])
-                   for oid, (_, o) in self._open.items()]
-        if order.action == OrderAction.SELL:
-            offered = sum(q for o, q in resting
-                          if o.action == OrderAction.SELL and o.product.symbol == symbol)
-            sellable = self.basis.held(symbol) - offered
-            if order.quantity > sellable:
-                return (f"the run holds {max(sellable, 0)} sellable {symbol}; shares "
-                        f"held before the run are not the run's to sell")
-            return None
-        reserved = sum(self.basis.buy_cost(o.price, q) for o, q in resting
-                       if o.action == OrderAction.BUY and q > 0)
-        left = self.basis.ledger_cash - reserved
-        need = self.basis.buy_cost(order.price, order.quantity)
-        if need > left:
-            return (f"the run has {left:,.0f} of its budget left; this buy needs "
-                    f"{need:,.0f} with commission")
-        return None
-
     def _book(self, order_id: str, order: Order, filled: tuple[int, float],
               when: datetime | None) -> None:
         """Book what has executed of `order` beyond what is already booked."""
-        if not self.basis.scoped:
+        sub = self.accounts.of(self._owner.get(order_id, ""))
+        if sub is None:
+            log.error("order %s has no SubAccount; execution not booked", order_id[:8])
             return
-        qty, value = filled
-        done_qty, done_value = self._booked.get(order_id, (0, 0.0))
-        if qty <= done_qty:
-            return
-        self._booked[order_id] = (qty, value)
-        self.basis.record_execution(order.action.value, order.product.symbol,
-                                    qty - done_qty, value - done_value, when)
+        sub.on_executed(order_id, order, filled[0], filled[1], when)
 
     @staticmethod
     def _executed_in_result(order: Order, result) -> tuple[int, float]:
@@ -372,9 +231,12 @@ class ExecutionEngine:
             return
         self._uncertain.discard(order_id)
         self._unlisted.pop(order_id, None)
+        sub = self.accounts.of(self._owner.get(order_id, ""))
+        if sub is not None:
+            sub.release(order_id)
         if self.gate is not None:
             self.gate.record_outcome(order_id, filled=(status == OrderStatus.FILLED),
-                                     executed=self._booked.get(order_id, (0, 0.0))[0])
+                                     executed=sub.booked(order_id) if sub else 0)
 
     # ── broker path ───────────────────────────────────────────────────────────
     # Only broker calls run in a worker thread; every ledger change happens on
@@ -407,23 +269,22 @@ class ExecutionEngine:
             log.error("order %s came back after its bot stopped; cancel answered %s, "
                       "so it may be live at the broker", order_id[:8], status.value)
             return
-        if self.basis.scoped:
-            try:
-                trades = await asyncio.to_thread(self.client.list_orders)
-                trade = next((t for t in trades or [] if t.id == order_id), None)
-            except Exception as e:
-                log.error("order %s: executions not readable after a late cancel; "
-                          "kept tracked: %s", order_id[:8], e)
-                return
-            if trade is None:
-                # An empty or partial listing (a failed request reads as
-                # []) is not a confirmed zero fill. Kept tracked; the next
-                # refresh books it from a listing that has it.
-                log.error("order %s: not in the listing after a late cancel; kept "
-                          "tracked until a refresh finds it", order_id[:8])
-                return
-            self._book(order_id, order, self._executed_in_listing(
-                order, trade, _as_status(trade.status)), None)
+        try:
+            trades = await asyncio.to_thread(self.client.list_orders)
+            trade = next((t for t in trades or [] if t.id == order_id), None)
+        except Exception as e:
+            log.error("order %s: executions not readable after a late cancel; "
+                      "kept tracked: %s", order_id[:8], e)
+            return
+        if trade is None:
+            # An empty or partial listing (a failed request reads as []) is
+            # not a confirmed zero fill. Kept tracked; the next refresh books
+            # it from a listing that has it.
+            log.error("order %s: not in the listing after a late cancel; kept "
+                      "tracked until a refresh finds it", order_id[:8])
+            return
+        self._book(order_id, order, self._executed_in_listing(
+            order, trade, _as_status(trade.status)), None)
         if self._open.pop(order_id, None) is None:
             return              # the event loop settled it meanwhile
         self._note_outcome(order_id, status)
@@ -439,6 +300,7 @@ class ExecutionEngine:
             result = await asyncio.to_thread(self.client.place_order, order)
         except ValueError as e:
             # The server answered and said no (ArenaXMiddleWare.place_order).
+            self._note_outcome(order.id, OrderStatus.REJECTED)
             return await self._broker_report(intent, OrderStatus.REJECTED, 0, str(e))
         except Exception as e:
             # No answer, or an answer lost after the server acted on it: the
@@ -451,6 +313,9 @@ class ExecutionEngine:
         # The id the broker answers with, which for ArenaX is the id we sent
         # (OrderResult.linked_order), but do not assume that.
         order_id = result.linked_order or order.id
+        if order_id != order.id:
+            self.accounts.of(intent.bot_id).rekey(order.id, order_id)
+            self._owner[order_id] = intent.bot_id
         if result.status == OrderStatus.UNKNOWN:
             # The broker answered but could not say: Sinopac returns UNKNOWN
             # for an order it accepted and could not record. As live as a
@@ -605,7 +470,7 @@ class ExecutionEngine:
                     timestamp=as_of,
                 ))
 
-        if settled and self.basis.scoped:
+        if settled:
             # A cancelled order may have filled in part first, and a cancel
             # answer does not say how much. One listing books it; if it cannot
             # be read, the orders stay tracked and reserved, and the next
@@ -682,29 +547,20 @@ class ExecutionEngine:
     async def _broker_report(self, intent: OrderIntent, status: OrderStatus,
                              filled_qty: int, message: str,
                              timestamp: datetime | None = None) -> OrderReport:
-        """The report for an order outcome, with the run's cash and position.
+        """The report for an order outcome, with the bot's SubAccount cash and position.
 
-        Never raises for an unreadable account. The outcome is the part that
-        matters, and a raise here used to end a cancel pass after its first
-        order, leaving the rest live. Without a read the report carries no
-        account data (balance None), and the bot keeps what it last knew.
+        No broker read: the numbers are the SubAccount's, and the bot marks
+        positions at its own last price.
         """
         order = intent.order
-        symbol = order.product.symbol
         event = self._event(order, status, filled_qty, message, timestamp)
-        # One sync for both numbers: get_balance() and get_positions() would
-        # each run a full account sync and give two reads taken a round-trip
-        # apart, which is not a state the account was ever actually in.
-        try:
-            state = await asyncio.to_thread(self.client.get_account_state)
-        except Exception as e:
-            log.warning("%saccount unreadable for the %s report on %s: %s",
-                        _at(timestamp or order.created_at), status.value,
-                        order.id[:8], e)
+        sub = self.accounts.of(intent.bot_id)
+        if sub is None:
             return OrderReport(bot_id=intent.bot_id, event=event, balance=None)
-        position = next((p for p in self.basis.positions(state) if p.symbol == symbol), None)
+        position = next((p for p in sub.positions({})
+                         if p.symbol == order.product.symbol), None)
         return OrderReport(bot_id=intent.bot_id, event=event,
-                           balance=self.basis.cash(state), position=position)
+                           balance=sub.cash, position=position)
 
     # ── shared ────────────────────────────────────────────────────────────────
 

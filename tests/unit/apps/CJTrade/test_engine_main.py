@@ -30,6 +30,7 @@ from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.order import OrderType
 from cjtrade.pkgs.models.order import PriceType
+from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.product import Product
 
 T0 = datetime(2026, 3, 2, 9, 1)
@@ -167,10 +168,12 @@ class FakeAccount:
         return self.balance
 
     def get_account_state(self):
+        """Each entry is a balance, a (balance, positions) pair or an exception."""
         value = self.states.pop(0) if self.states else self.balance
         if isinstance(value, Exception):
             raise value
-        return SimpleNamespace(balance=value, positions=[])
+        balance, positions = value if isinstance(value, tuple) else (value, [])
+        return SimpleNamespace(balance=balance, positions=list(positions))
 
     def is_market_open(self):
         return True
@@ -230,7 +233,7 @@ class Run:
             start_date="2026-03-02")
         self.roster = roster if roster is not None else [
             ("Bot_A", "bot_b.py", "2330", ()), ("Bot_B", "bot_c.py", "2330", ("x",))]
-        self.wire = wire or FakeWire({b: s for b, _, s, _ in self.roster})
+        self.wire = wire or FakeWire({e[0]: e[2] for e in self.roster})
         self.account = account or FakeAccount()
         if self.account.identities is None:
             self.account.identities = [{"backend": mode, "instance": "first"}]
@@ -328,12 +331,12 @@ class TestReplayRun:
                                 protocol.order_intent_address()]
         assert r.account.kwargs["arenax_port"] == 8802
 
-    def test_each_bot_is_spawned_as_a_module_with_its_session_and_symbol(self, run):
+    def test_each_bot_is_spawned_as_a_module_with_its_budget_session_and_symbol(self, run):
         r = run(account=FakeAccount(balance=900.0))()
         session = r.view.session_id
         assert [p.argv[1:] for p in r.procs] == [
-            ("-u", "-m", "cjtrade.apps.CJTrade.bot_b", "Bot_A", "900.0", session, "2330"),
-            ("-u", "-m", "cjtrade.apps.CJTrade.bot_c", "Bot_B", "900.0", session,
+            ("-u", "-m", "cjtrade.apps.CJTrade.bot_b", "Bot_A", "450.0", session, "2330"),
+            ("-u", "-m", "cjtrade.apps.CJTrade.bot_c", "Bot_B", "450.0", session,
              "2330", "x")]
 
     def test_a_bot_on_a_symbol_nobody_publishes_is_not_spawned(self, run):
@@ -364,10 +367,32 @@ class TestReplayRun:
             ("replay", ["Bot_A", "Bot_B"], r.cfg)
         assert r.runner.cleaned == 1
 
-    def test_the_risk_gate_splits_the_brokers_balance_between_the_bots(self, run):
+    def test_each_bot_gets_a_sub_account_with_a_share_of_the_brokers_balance(self, run):
         r = run(account=FakeAccount(balance=900.0), fund=1000.0)()
-        assert r.view.gate.limits.max_notional_per_bot == 450.0
+        accounts = r.view.accounts.accounts
+        assert {b: a.budget for b, a in accounts.items()} == {"Bot_A": 450.0, "Bot_B": 450.0}
+        assert r.view.gate.limits.max_notional_per_bot is None
         assert r.view.recorder.initial_balance == 900.0
+
+    def test_a_roster_budget_is_kept_and_the_rest_left_unallocated(self, run):
+        roster = [config.BotSpec("Bot_A", "bot_b.py", "2330", (), 300.0)]
+        r = run(roster=roster, account=FakeAccount(balance=1000.0))()
+        assert r.view.accounts.of("Bot_A").budget == 300.0
+        assert r.view.accounts.unallocated == 700.0
+        assert r.procs[0].argv[5] == "300.0"
+
+    def test_assigned_shares_must_be_in_the_account(self, run):
+        roster = [config.BotSpec("Bot_A", "bot_b.py", "2330", (), None, {"2330": 5})]
+        r = run(roster=roster)()
+        assert r.procs == [] and r.account.disconnected == 1
+
+    def test_assigned_shares_take_the_accounts_cost(self, run):
+        roster = [config.BotSpec("Bot_A", "bot_b.py", "2330", (), None, {"2330": 5})]
+        held = (1000.0, [Position("2330", 8, 12.0, 12.0, 96.0)])
+        r = run(roster=roster, account=FakeAccount(states=[held]))()
+        sub = r.view.accounts.of("Bot_A")
+        assert (sub.held("2330"), sub.start_value) == (5, 1000.0 + 60.0)
+        assert r.view.recorder.initial_balance == 1060.0
 
     def test_a_resting_order_is_reported_placed_then_filled_at_bar_end(self, run):
         wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
@@ -388,10 +413,13 @@ class TestReplayRun:
             (OrderStatus.CANCELLED, "cancelled at shutdown")
 
     def test_equity_is_sampled_every_bar_and_the_report_written(self, run, tmp_path):
+        """The curve is the SubAccounts', marked at the account's prices."""
         fills = [{"time": "t", "symbol": "2330", "action": "BUY", "quantity": 1,
                   "price": 10.0}]
-        r = run(bars=4, account=FakeAccount(states=[1000, 990, 980], fills=fills))()
-        assert [s["value"] for s in r.view.recorder.equity_curve] == [1000, 990, 980]
+        roster = [config.BotSpec("Bot_A", "bot_b.py", "2330", (), None, {"2330": 10})]
+        marked = [(1000, [Position("2330", 10, 10.0, p, 10 * p)]) for p in (10, 10, 9, 8)]
+        r = run(bars=4, roster=roster, account=FakeAccount(states=marked, fills=fills))()
+        assert [s["value"] for s in r.view.recorder.equity_curve] == [1100, 1090, 1080]
         [result] = r.reports
         assert (result.session_id, result.fill_history, result.final_balance) == \
             (r.view.session_id, fills, 1000.0)
@@ -414,26 +442,43 @@ class TestReplayRun:
 
 class TestKillSwitch:
     def test_an_equity_drop_past_the_loss_limit_halts_and_pulls_resting_orders(self, run):
+        """Assigned shares marked down take the bot's equity under the limit."""
         wire = FakeWire({"Bot_A": "2330"}, orders={"Bot_A": 0})
-        account = FakeAccount(fill_on_poll=False, states=[1000, 1000, 100])
-        r = run(roster=[("Bot_A", "bot_b.py", "2330", ())], wire=wire,
-                account=account, bars=3)()
+        roster = [config.BotSpec("Bot_A", "bot_b.py", "2330", (), None, {"2330": 100})]
+        marked = [(1000, [Position("2330", 100, 10.0, p, 100 * p)]) for p in (10, 10, 1)]
+        account = FakeAccount(fill_on_poll=False, states=marked)
+        r = run(roster=roster, wire=wire, account=account, bars=3)()
         assert r.view.gate.halted and "loss limit" in r.view.gate.halt_reason
         reasons = [m.event.message for m in r.wire.of(protocol.OrderReport)]
         assert reasons[-1] == "risk halt"
-        assert r.view.recorder.equity_curve[-1]["value"] == 100
+        assert r.view.recorder.equity_curve[-1]["value"] == 1000 + 100
 
     def test_an_account_unreadable_for_five_bars_halts_trading(self, run):
         down = [ConnectionError("down")] * engine.ACCOUNT_READ_MAX_FAILURES
         r = run(bars=engine.ACCOUNT_READ_MAX_FAILURES + 1,
-                account=FakeAccount(states=down))()
+                account=FakeAccount(states=[1000] + down))()
         assert r.view.gate.halted
         assert "unreadable for 5 bars" in r.view.gate.halt_reason
 
     def test_an_account_read_that_recovers_does_not_halt(self, run):
-        r = run(bars=4, account=FakeAccount(states=[ConnectionError("blip"), 1000, 1000]))()
+        r = run(bars=4, account=FakeAccount(states=[1000, ConnectionError("blip"), 1000, 1000]))()
         assert not r.view.gate.halted
         assert len(r.view.recorder.equity_curve) == 2
+
+
+class TestDrift:
+    def test_a_simulated_account_that_moves_without_the_bots_is_reported_once(self, run, caplog):
+        r = run(bars=4, account=FakeAccount(states=[1000, 1000, 900, 900]))()
+        lines = [m for m in caplog.messages if "SubAccounts disagree" in m]
+        assert len(lines) == 1 and "cash moved -100.00" in lines[0]
+        assert r.view.recorder.equity_curve[-1]["value"] == 1000
+
+    def test_a_real_account_is_not_compared(self, run, caplog, tmp_path):
+        path = tmp_path / "r.json"
+        path.write_text('[{"bot_id": "U1", "script": "bot_custom.py", "symbol": "2330"}]')
+        run(mode="real", bars=3, account=FakeAccount(states=[1000, 1000, 400]),
+            argv=("cjtrade", f"--roster={path}"), wire=FakeWire({"U1": "2330"}))()
+        assert not any("SubAccounts disagree" in m for m in caplog.messages)
 
 
 class TestQuietBots:
@@ -524,7 +569,7 @@ class TestRealPath:
         r = run(mode="real", fund=1000.0, account=FakeAccount(balance=5000.0),
                 argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
                 wire=FakeWire({"U1": "2330"}))()
-        assert r.view.gate.limits.max_notional_per_bot == 1000.0
+        assert r.view.accounts.of("U1").budget == 1000.0
         assert r.view.recorder.initial_balance == 1000.0
         assert r.procs[0].argv[5] == "1000.0"       # the bot's starting cash
 
@@ -532,7 +577,7 @@ class TestRealPath:
         r = run(mode="real", fund=1000.0, account=FakeAccount(balance=600.0),
                 argv=("cjtrade", f"--roster={self.roster_file(tmp_path)}"),
                 wire=FakeWire({"U1": "2330"}))()
-        assert r.view.gate.limits.max_notional_per_bot == 600.0
+        assert r.view.accounts.of("U1").budget == 600.0
 
     def test_account_moves_the_run_did_not_make_do_not_move_its_equity(self, run, tmp_path):
         """A manual trade, a dividend or settlement landing (T+2) changes the
