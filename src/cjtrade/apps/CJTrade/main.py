@@ -83,6 +83,7 @@ from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.brokers.account_client import BrokerType
+from cjtrade.pkgs.logger import get_console
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.models.cost import CostModel
@@ -140,6 +141,21 @@ STATUS_PORT = int(os.environ.get("CJ_ENGINE_STATUS_PORT", status_api.DEFAULT_STA
 
 
 ctx = zmq.asyncio.Context()
+
+# Printed once at start, so a run log shows where the engine's part begins.
+ENGINE_BANNER = "\n".join([
+    '   █████████        █████ ███████████                         █████             ██████████                      ███',
+    '  ███▒▒▒▒▒███      ▒▒███ ▒█▒▒▒███▒▒▒█                        ▒▒███             ▒▒███▒▒▒▒▒█                     ▒▒▒',
+    ' ███     ▒▒▒        ▒███ ▒   ▒███  ▒  ████████   ██████    ███████   ██████     ▒███  █ ▒  ████████    ███████ ████  ████████    ██████',
+    '▒███                ▒███     ▒███    ▒▒███▒▒███ ▒▒▒▒▒███  ███▒▒███  ███▒▒███    ▒██████   ▒▒███▒▒███  ███▒▒███▒▒███ ▒▒███▒▒███  ███▒▒███',
+    '▒███                ▒███     ▒███     ▒███ ▒▒▒   ███████ ▒███ ▒███ ▒███████     ▒███▒▒█    ▒███ ▒███ ▒███ ▒███ ▒███  ▒███ ▒███ ▒███████',
+    '▒▒███     ███ ███   ▒███     ▒███     ▒███      ███▒▒███ ▒███ ▒███ ▒███▒▒▒      ▒███ ▒   █ ▒███ ▒███ ▒███ ▒███ ▒███  ▒███ ▒███ ▒███▒▒▒',
+    ' ▒▒█████████ ▒▒████████      █████    █████    ▒▒████████▒▒████████▒▒██████     ██████████ ████ █████▒▒███████ █████ ████ █████▒▒██████',
+    '  ▒▒▒▒▒▒▒▒▒   ▒▒▒▒▒▒▒▒      ▒▒▒▒▒    ▒▒▒▒▒      ▒▒▒▒▒▒▒▒  ▒▒▒▒▒▒▒▒  ▒▒▒▒▒▒     ▒▒▒▒▒▒▒▒▒▒ ▒▒▒▒ ▒▒▒▒▒  ▒▒▒▒▒███▒▒▒▒▒ ▒▒▒▒ ▒▒▒▒▒  ▒▒▒▒▒▒',
+    '                                                                                                      ███ ▒███',
+    '                                                                                                     ▒▒██████',
+    '                                                                                                      ▒▒▒▒▒▒',
+])
 
 
 def server_costs(client: AccountClient, backend: str) -> CostModel:
@@ -719,8 +735,10 @@ def cli(argv=None) -> None:
     The command line is parsed first, so --help and an unknown or misspelt
     option answer at once: the form used to ignore both and start prompting.
     """
+    args = build_parser().parse_args(argv)
+    get_console("engine").info(ENGINE_BANNER)
     try:
-        asyncio.run(main(build_parser().parse_args(argv)))
+        asyncio.run(main(args))
     except KeyboardInterrupt:
         pass
 
