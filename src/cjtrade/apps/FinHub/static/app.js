@@ -229,6 +229,15 @@ function toggleTheme() {
     syncThemeToggle();
     restyleCharts();
 }
+// Until the toggle is used, follow a change of the system setting live.
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (err) {}
+    if (saved) return;
+    document.documentElement.dataset.theme = e.matches ? 'dark' : 'light';
+    syncThemeToggle();
+    restyleCharts();
+});
 function syncThemeToggle() {
     const btn = document.getElementById('themeToggle');
     if (!btn) return;

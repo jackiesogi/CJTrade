@@ -79,6 +79,11 @@
     --chart-price-fill: rgba(154, 163, 174, 0.10);
     --chart-plots: #0f172a, #0f766e, #b4472f, #a16207, #3b5b7a, #5f7a2e, #6b7280;
     --warn-lamp: #c98a1a;
+    --accent:       #0f172a;   /* primary buttons, focus, checks */
+    --accent-hover: #1e293b;
+    --on-accent:    #ffffff;
+    --btn-rule:     var(--rule-2);
+    --btn-hover:    var(--hover);
     color-scheme: light;
     --sidebar-rail: 56px;   /* collapsed: icons only */
 }
@@ -362,17 +367,17 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
     font: inherit; font-size: 13px; font-weight: 500; line-height: 1;
     color: var(--ink);
     background: var(--panel);
-    border: 1px solid var(--rule-2);
+    border: 1px solid var(--btn-rule);
     border-radius: var(--radius);
     cursor: pointer;
     transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
-.btn:hover { background: var(--hover); border-color: var(--muted); }
-.btn:focus-visible, .link:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.nav-link:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.btn:hover { background: var(--btn-hover); border-color: var(--accent); }
+.btn:focus-visible, .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
-.btn.primary:hover { background: var(--ink-hover); border-color: var(--ink-hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn.danger { color: var(--bad); border-color: var(--bad-rule); }
 .btn.danger:hover { background: var(--bad-bg); border-color: var(--bad); }
 .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
@@ -404,12 +409,12 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 .field input:hover, .field select:hover { border-color: var(--muted); }
 input:focus, select:focus, textarea:focus {
     outline: none;
-    border-color: var(--ink);
-    box-shadow: 0 0 0 1px var(--ink);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
 }
 .field .hint, .hint { margin-top: 4px; color: var(--muted); font-size: 12px; }
 .check { display: flex; align-items: flex-start; gap: 8px; color: var(--ink-2); cursor: pointer; }
-.check input { margin-top: 2px; accent-color: var(--ink); }
+.check input { margin-top: 2px; accent-color: var(--accent); }
 .check.inline { display: inline-flex; align-items: center; }
 .num-input { font-family: var(--mono) !important; }
 
@@ -574,14 +579,39 @@ input:focus, select:focus, textarea:focus {
     --chart-price: #7a8390;
     --chart-price-fill: rgba(122, 131, 144, 0.12);
     --warn-lamp: #e0a443;
+    --accent:       #2f81f7;   /* tech blue */
+    --accent-hover: #4c94f8;
+    --on-accent:    #ffffff;
+    --btn-rule:     #2c4a73;
+    --btn-hover:    #14243a;
+    /* editor (tools/editor/entry.js reads these) */
+    --syn-keyword: #ff7b72;
+    --syn-atom:    #79c0ff;
+    --syn-literal: #79c0ff;
+    --syn-string:  #a5d6ff;
+    --syn-escape:  #ffa657;
+    --syn-def:     #d2a8ff;
+    --syn-local:   #ffa657;
+    --syn-type:    #7ee787;
+    --syn-class:   #f2cc60;
+    --syn-special: #79c0ff;
+    --syn-prop:    #79c0ff;
+    --syn-comment: #8b949e;
+    --syn-invalid: #ff6b5a;
+    --syn-meta:    #8b949e;
+    --cm-gutter-bg:     #12171e;
+    --cm-gutter-fg:     #5c6570;
+    --cm-active:        #1a2029;
+    --cm-active-gutter: #1a2029;
+    --cm-selection:     #2a3340;
+    --cm-selection-focus: #1f3a5f;
+    --cm-match:         #2b4a2f;
+    --cm-bracket:       #2f81f744;
     --chart-plots: #e6e9ee, #2dd4bf, #ff8a65, #fbbf24, #7aa7d9, #a3c45e, #9ca3af;
     color-scheme: dark;
 }
 :root[data-theme="dark"] .scrim,
 :root[data-theme="dark"] .modal-overlay { background: rgba(0, 0, 0, 0.55); }
-/* The code editor is a light bundle; inverting it (with the hue turned back)
- * keeps its syntax colours readable on a dark page without rebuilding it. */
-:root[data-theme="dark"] .cm-editor { filter: invert(1) hue-rotate(180deg); background: #e4e8ee; }
 
 /* ── motion ──────────────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
