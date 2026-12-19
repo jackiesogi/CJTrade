@@ -51,6 +51,10 @@ class FakeQuote:
     def set_on_bidask_stk_v1_callback(self, cb):
         self.callback = cb
 
+    def set_event_callback(self, resp_code=None, event_code=None, info=None, event=None):
+        # To-be implemented -> Still not sure if it is okay to leave blank
+        pass
+
     def subscribe(self, contract, **kwargs):
         self.subscribed.append((contract, kwargs))
         if self.deliver is not None:

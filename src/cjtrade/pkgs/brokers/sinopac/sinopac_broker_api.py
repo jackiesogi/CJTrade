@@ -94,6 +94,10 @@ class SinopacBrokerAPI(BrokerAPIBase):
         self.db = None
 
         self.api = sj.Shioaji(simulation=self.simulation)
+        # Keep Solace session events off the console; demote them to DEBUG.
+        def _event_callback(resp_code, event_code, info, event):
+            log.debug("Solace event [%s]: %s (response=%s)", event_code, event, resp_code)
+        self.api.quote.set_event_callback(_event_callback)
 
         # TODO: Trade history for accurate tax calculation
         # self.trade_history_path = config.get('trade_history_path', '.sinopac_trade_history.json')

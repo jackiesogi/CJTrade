@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import subprocess
 from abc import ABC
@@ -299,12 +300,12 @@ class ListPositionsCommand(CommandBase):
                 total_val = df['market_value'].sum()
                 total_pnl = df['unrealized_pnl'].sum()
                 pnl_pct = (total_pnl / total_cost * 100) if total_cost != 0 else 0.0
-                out.info(f"\nTotal Cost: {total_cost:,.3f}")
-                out.info(f"Market Value: {total_val:,.3f}")
+                out.info(f"\ntotal_cost: {total_cost:,.3f}")
+                out.info(f"market_value: {total_val:,.3f}")
                 if pnl_pct >= 0:
-                    out.info(f"Total Unrealized PnL: \033[91m{total_pnl:,.3f} (+{pnl_pct:.2f}%)\033[0m")
+                    out.info(f"unrealized_pnl: \033[91m{total_pnl:,.3f} (+{pnl_pct:.2f}%)\033[0m")
                 else:
-                    out.info(f"Total Unrealized PnL: \033[92m{total_pnl:,.3f} ({pnl_pct:.2f}%)\033[0m")
+                    out.info(f"unrealized_pnl: \033[92m{total_pnl:,.3f} ({pnl_pct:.2f}%)\033[0m")
         else:
             # No positions - display empty table with header
             columns = ['symbol', 'quantity', 'avg_cost', 'current_price', 'market_value', 'unrealized_pnl']
@@ -969,8 +970,6 @@ def main():
     import sys
     import argparse
 
-    setup_logging()
-
     # Force line buffering for stdout and stderr to keep output in order
     # This prevents stderr (errors/warnings from yfinance) and stdout (our logs)
     # from appearing out of order
@@ -984,6 +983,11 @@ def main():
                         version=f"%(prog)s {cjtrade.__version__}")
     parser.add_argument("-B", "--broker", type=str, required=True)
     args, shell_argv = parser.parse_known_args()
+
+    if shell_argv:
+        setup_logging(level=logging.CRITICAL + 1)
+    else:
+        setup_logging(level=logging.INFO)
 
     exit_code = 0  # Default success
     # Load supported config files (recursive search for *.cjconf under directories)
@@ -1068,7 +1072,7 @@ def main():
             args = shell_argv[1:]
 
             cmd_line = f"{command} {' '.join(args)}".strip()
-            out.info(f"Executing: {cmd_line}")
+            # out.info(f"Executing: {cmd_line}")  # Comment-out this one for stable CLI operation
             success = process_command(cmd_line, client, config=config)
             if not success:
                 exit_code = 1
