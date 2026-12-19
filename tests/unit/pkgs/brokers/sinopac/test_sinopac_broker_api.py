@@ -55,7 +55,13 @@ def sample_order():
 @pytest.fixture
 def broker(tmp_db, monkeypatch):
     """SinopacBrokerAPI over a do-nothing Shioaji and a temp DB, pre-connected."""
-    monkeypatch.setattr(sj, "Shioaji", lambda **kw: types.SimpleNamespace())
+    monkeypatch.setattr(
+        sj,
+        "Shioaji",
+        lambda **kw: types.SimpleNamespace(
+            quote=types.SimpleNamespace(set_event_callback=lambda cb: None)
+        ),
+    )
     b = SinopacBrokerAPI(
         api_key="k", secret_key="s", ca_path="p", ca_passwd="pw"
     )
@@ -150,6 +156,7 @@ class _FakeShioaji:
         self.logged_out = False
         self.on_down = None
         self.balance_calls = 0
+        self.quote = types.SimpleNamespace(set_event_callback=lambda cb: None)
         _FakeShioaji.instances.append(self)
 
     def login(self, **kw):
