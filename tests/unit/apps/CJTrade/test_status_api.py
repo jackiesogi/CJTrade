@@ -20,6 +20,14 @@ from cjtrade.apps.CJTrade import config
 from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import protocol
 from cjtrade.apps.CJTrade import status_api
+from cjtrade.apps.CJTrade.sub_account import RunAccounts
+from cjtrade.apps.CJTrade.sub_account import SubAccount
+from cjtrade.pkgs.models.order import Order
+from cjtrade.pkgs.models.order import OrderAction
+from cjtrade.pkgs.models.order import OrderLot
+from cjtrade.pkgs.models.order import OrderType
+from cjtrade.pkgs.models.order import PriceType
+from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.risk import RiskGate
 from cjtrade.pkgs.risk import RiskLimits
 
@@ -152,6 +160,34 @@ class TestViews:
             "limits": {"max_notional_per_bot": 500.0, "max_orders_per_bar": 3,
                        "max_loss_pct": 0.25, "duplicate_window_bars": 3},
             "exposure": {"Bot_A": 200.25}}
+
+    def test_with_sub_accounts_the_exposure_is_theirs(self):
+        view = make_view()
+        sub = SubAccount("Bot_A", 1000)
+        view.accounts, view.bot_symbols = RunAccounts({"Bot_A": sub}), {"Bot_A": "2330"}
+        o = Order(product=Product("2330"), action=OrderAction.BUY, price=100.0, quantity=2,
+                  price_type=PriceType.LMT, order_type=OrderType.ROD,
+                  order_lot=OrderLot.IntraDayOdd)
+        sub.on_executed(o.id, o, 2, 200.0)
+        assert status_api._risk_block(view)["exposure"] == {"Bot_A": 220.0}
+
+    def test_each_bot_carries_its_sub_account_marked_at_its_last_close(self):
+        view = make_view()
+        sub = SubAccount("Bot_A", 1000, holdings={"2330": (2, 90.0)})
+        view.accounts, view.bot_symbols = RunAccounts({"Bot_A": sub}), {"Bot_A": "2330"}
+        last = bot_status("Bot_A", 3)
+        last.close = 95.0
+        view.registry.record(last, 3)
+        bots = status_api._bot_block(view)
+        assert bots["Bot_A"]["sub_account"]["equity"] == pytest.approx(1000 + 2 * 95.0)
+        assert bots["Bot_A"]["sub_account"]["start_value"] == 1180.0
+        assert bots["Bot_B"] is None
+
+    def test_a_bot_carries_its_strategys_name(self):
+        view = make_view()
+        view.bot_names = {"Bot_A": "Grid trading", "Bot_B": "Never spoke"}
+        bots = status_api._bot_block(view)
+        assert bots["Bot_A"]["name"] == "Grid trading" and bots["Bot_B"] is None
 
     def test_a_bot_that_never_reported_is_null_not_missing(self):
         bots = status_api._bot_block(make_view())

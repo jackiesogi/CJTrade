@@ -31,16 +31,35 @@ class TestLoadRoster:
     def test_an_empty_roster_path_means_the_built_in_roster(self):
         assert config.load_roster("") is None
 
-    def test_each_entry_becomes_a_tuple_with_its_extra_argv(self, tmp_path):
+    def test_each_entry_becomes_a_bot_spec_with_its_extra_argv(self, tmp_path):
         path = write_roster(tmp_path, [
             {"bot_id": "U1", "script": "bot_custom.py", "symbol": 2317,
              "extra": ["/s/strategy.py", 7]},
             {"bot_id": "B1", "script": "bot_b.py", "symbol": "2357", "extra": None},
         ])
         assert config.load_roster(path) == [
-            ("U1", "bot_custom.py", "2317", ("/s/strategy.py", "7")),
-            ("B1", "bot_b.py", "2357", ()),
+            config.BotSpec("U1", "bot_custom.py", "2317", ("/s/strategy.py", "7"), None, {}),
+            config.BotSpec("B1", "bot_b.py", "2357", (), None, {}),
         ]
+
+    def test_a_budget_and_holdings_are_read(self, tmp_path):
+        path = write_roster(tmp_path, [{"bot_id": "B1", "script": "bot_b.py", "symbol": "2357",
+                                        "budget": 200000, "holdings": {"2357": 1000}}])
+        [spec] = config.load_roster(path)
+        assert (spec.budget, spec.holdings) == (200_000.0, {"2357": 1000})
+
+    @pytest.mark.parametrize("field,value,match", [
+        ("budget", 0, "budget must be a positive"),
+        ("budget", "lots", "budget must be a positive"),
+        ("holdings", [1], "holdings must be an object"),
+        ("holdings", {"2357": -5}, "positive whole number"),
+        ("holdings", {"2357": 1.5}, "positive whole number"),
+    ])
+    def test_a_bad_budget_or_holding_is_refused(self, tmp_path, field, value, match):
+        path = write_roster(tmp_path, [{"bot_id": "B1", "script": "bot_b.py",
+                                        "symbol": "2357", field: value}])
+        with pytest.raises(ValueError, match=match):
+            config.load_roster(path)
 
     @pytest.mark.parametrize("payload", [{"bot_id": "B1"}, [], "\"bots\""])
     def test_a_roster_that_is_not_a_non_empty_list_is_refused(self, tmp_path, payload):
@@ -80,6 +99,49 @@ class TestLoadRoster:
         path = write_roster(tmp_path, "[{not json")
         with pytest.raises(json.JSONDecodeError):
             config.load_roster(path)
+
+
+def spec(bot_id, budget=None, holdings=None):
+    return config.BotSpec(bot_id, "bot_b.py", "2357", (), budget, holdings)
+
+
+class TestBotName:
+    def test_a_built_in_bot_has_its_strategys_name(self):
+        assert config.bot_name(config.BotSpec("Bot_B", "bot_b.py", "2357")) == "ADX regime switch"
+
+    def test_a_custom_bot_is_named_by_its_strategy_file(self):
+        spec = config.BotSpec("U1", "bot_custom.py", "2317", ("/s/grid_trading.py",))
+        assert config.bot_name(spec) == "grid_trading"
+
+
+class TestAssignBudgets:
+    def test_bots_without_a_budget_share_what_is_left(self):
+        assert config.assign_budgets([spec("A", 400), spec("B"), spec("C")], 1000) == \
+            {"A": 400, "B": 300, "C": 300}
+
+    def test_budgets_past_the_fund_are_refused(self):
+        with pytest.raises(ValueError, match="more than"):
+            config.assign_budgets([spec("A", 800), spec("B", 300)], 1000)
+
+    def test_explicit_budgets_may_leave_cash_unallocated(self):
+        assert config.assign_budgets([spec("A", 100)], 1000) == {"A": 100}
+
+
+class TestAssignHoldings:
+    HELD = {"2357": (1000, 85.0)}
+
+    def test_assigned_shares_take_the_accounts_cost(self):
+        assert config.assign_holdings([spec("A", holdings={"2357": 600}), spec("B")],
+                                      self.HELD) == {"A": {"2357": (600, 85.0)}, "B": {}}
+
+    def test_more_shares_than_the_account_holds_are_refused(self):
+        with pytest.raises(ValueError, match=r"2357 \(1200 assigned, 1000 held\)"):
+            config.assign_holdings([spec("A", holdings={"2357": 600}),
+                                    spec("B", holdings={"2357": 600})], self.HELD)
+
+    def test_a_symbol_the_account_does_not_hold_is_refused(self):
+        with pytest.raises(ValueError, match="0 held"):
+            config.assign_holdings([spec("A", holdings={"2330": 1})], self.HELD)
 
 
 class TestArenaxPort:

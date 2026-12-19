@@ -2,7 +2,7 @@
 
 Usage::
 
-    recorder = RunRecorder(session_id, initial_balance, basis=basis)
+    recorder = RunRecorder(session_id, initial_balance, accounts=accounts)
     recorder.observe(as_of, equity)
     print_run_report(recorder.build_result(client))
 """
@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cjtrade.apps.CJTrade.clocks import _at
-from cjtrade.apps.CJTrade.execution import RunBasis
+from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.analytics.evaluation.quantstats import BacktestReport
 from cjtrade.pkgs.brokers.account_client import AccountClient
@@ -43,12 +43,12 @@ class RunRecorder:
     """
 
     def __init__(self, session_id: str, initial_balance: float,
-                 journal_path: Path | None = None, basis: RunBasis | None = None):
+                 journal_path: Path | None = None, accounts: RunAccounts | None = None):
         self.session_id = session_id
         self.initial_balance = initial_balance
-        # The same basis the curve was sampled on, so the final numbers are
+        # The same SubAccounts the curve was sampled on, so the final numbers are
         # comparable with the initial balance and the curve.
-        self.basis = basis or RunBasis(initial_balance)
+        self.accounts = accounts or RunAccounts({}, unallocated=initial_balance)
         # Market time of the first bar, filled in by the first observe(). Not
         # datetime.now(): under replay that is the wall clock of the machine,
         # which has nothing to do with the period being replayed.
@@ -170,11 +170,11 @@ class RunRecorder:
         # Fills from the server for every backend, real included: arenaxd
         # records a real order's executions from Sinopac's listing, tagged
         # with this session, so the report, the live round trips and FinHub's
-        # fills page all read one history. The run's own ledger (RunBasis)
+        # fills page all read one history. The bots' SubAccounts
         # books the same executions for its risk checks.
         #
         # The server's record is the one with the broker's costs on it, but it
-        # is not the only one: a real run's RunBasis holds every execution the
+        # is not the only one: the SubAccounts hold every execution the
         # run saw. So when the server cannot be asked, or answers with less
         # than the run itself booked, the report is built from the ledger and
         # says so, rather than the whole report being lost. Two ways to get
@@ -183,7 +183,7 @@ class RunRecorder:
         # inside the same process, which forgets the orders it was tracking
         # without changing the identity the engine checks.
         fills = self._server_fills(client)
-        ledger = list(self.basis.fills)
+        ledger = list(self.accounts.fills)
         if ledger and (fills is None or self._short_of(fills, ledger)):
             log_report.warning(
                 "the server's fill history %s; the report uses this run's own "
@@ -200,10 +200,10 @@ class RunRecorder:
         # and a position list read a round-trip apart is not a state the
         # account was ever in.
         state = client.get_account_state()
-        final_equity = self.basis.equity(state)
+        final_equity = self.accounts.equity(state)
         return BacktestResult(
             initial_balance=self.initial_balance,
-            final_balance=self.basis.cash(state),
+            final_balance=self.accounts.cash(state),
             equity_curve=list(self.equity_curve),
             fill_history=fills,
             session_id=self.session_id,

@@ -39,8 +39,13 @@ strategy file written with `cjtrade.pkgs.strategy.authoring`:
 <!-- cjcheck: skip reason="a roster file, not a command" -->
 ```json
 [{"bot_id": "Bot_U", "script": "bot_custom.py", "symbol": "2357",
-  "extra": ["/absolute/path/to/my_strategy.py"]}]
+  "extra": ["/absolute/path/to/my_strategy.py"],
+  "budget": 200000, "holdings": {"2357": 1000}}]
 ```
+
+Each bot trades its own SubAccount (`sub_account.py`): its budget (optional;
+the rest of the fund is split evenly), its cash, and only the shares it
+bought or was assigned in `holdings` (optional, at the account's cost).
 
 While a run is in progress, `http://127.0.0.1:8898/status` serves its state,
 loopback only. When the run was started with `CJ_ENGINE_CONTROL_TOKEN` set

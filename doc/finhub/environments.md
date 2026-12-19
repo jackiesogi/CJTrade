@@ -83,8 +83,8 @@ before FinHub lets you start one:
 In the run form you also tick the confirmation box. **Fund** is the most the
 run may spend: the run uses the smaller of Fund and the account's cash at the
 moment it starts, and counts every bot's cash, the risk gate and the report
-against that. A real run can only sell shares it bought itself; shares you
-held before the run are invisible to its bots.
+against that. Each bot trades its own SubAccount, so it can only sell shares
+it bought itself; shares you held before the run are invisible to its bots.
 
 ## Who moves the clock {#who-moves-the-clock}
 

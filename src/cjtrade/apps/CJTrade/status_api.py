@@ -70,6 +70,7 @@ import os
 import time
 from dataclasses import asdict
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import is_dataclass
 from datetime import datetime
 from typing import Any
@@ -133,6 +134,9 @@ class EngineView:
     gate: Any                    # RiskGate -- halted, halt_reason, exposures
     account_client: Any          # only for its control_plane, in a thread
     bots: list[str]
+    accounts: Any = None         # RunAccounts -- each bot's SubAccount
+    bot_symbols: dict = field(default_factory=dict)
+    bot_names: dict = field(default_factory=dict)   # bot -> strategy name
     # The one thing here that is not read-only: `await stop_bot(bot_id, reason)`
     # stops a bot mid-run. Named on the view like everything else so the whole
     # surface the HTTP layer can reach stays written down in one place.
@@ -234,9 +238,9 @@ def _risk_block(view: EngineView) -> dict:
             "max_loss_pct": lim.max_loss_pct,
             "duplicate_window_bars": lim.duplicate_window_bars,
         },
-        # The property: every bot that has traded, read without writing to
-        # an object documented as not thread-safe.
-        "exposure": {k: round(v, 2) for k, v in gate.exposures.items()},
+        "exposure": ({b: round(a.exposure(), 2) for b, a in view.accounts.accounts.items()}
+                     if view.accounts is not None
+                     else {k: round(v, 2) for k, v in gate.exposures.items()}),
     }
 
 
@@ -249,9 +253,17 @@ def _bot_block(view: EngineView) -> dict:
     """
     latest = view.registry.latest
     stopped = getattr(view.registry, "stopped", {}) or {}
+    # Marked at each bot's last close, so no broker read is needed here.
+    prices = {view.bot_symbols[b]: s.close for b, s in latest.items()
+              if b in view.bot_symbols and getattr(s, "close", 0)}
     out = {}
     for bot_id in view.bots:
         status = _jsonable(latest.get(bot_id))
+        sub = view.accounts.of(bot_id) if view.accounts is not None else None
+        if sub is not None and status is not None:
+            status = dict(status, sub_account=sub.summary(prices))
+        if status is not None and bot_id in view.bot_names:
+            status = dict(status, name=view.bot_names[bot_id])
         if bot_id in stopped:
             # Reported alongside its last state rather than instead of it: a
             # bot that was switched off should still show what it was doing

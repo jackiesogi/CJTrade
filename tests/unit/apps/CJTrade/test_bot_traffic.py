@@ -14,10 +14,13 @@ from cjtrade.apps.CJTrade import execution
 from cjtrade.apps.CJTrade import feed
 from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import protocol
+from cjtrade.apps.CJTrade.sub_account import RunAccounts
+from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
+from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.order import OrderType
 from cjtrade.pkgs.models.order import PriceType
@@ -39,6 +42,21 @@ def order_intent(bot="Bot_A", qty=1):
                   order_type=OrderType.ROD, order_lot=OrderLot.Common,
                   created_at=T0)
     return protocol.OrderIntent(bot_id=bot, order=order)
+
+
+class FakeBroker:
+    """Fills every order at once and reports one account state."""
+
+    def place_order(self, order):
+        return OrderResult(status=OrderStatus.FILLED, message="ok", metadata={},
+                           linked_order=order.id)
+
+    def get_account_state(self):
+        return SimpleNamespace(balance=90.0, positions=[])
+
+
+def accounts(*bots):
+    return RunAccounts({b: SubAccount(b, 1_000_000) for b in bots})
 
 
 class FakePub:
@@ -191,7 +209,7 @@ class TestHandleBotMessages:
                         protocol.FeedStatus(market_open=True, reason="x",
                                             bars_served=0, sent_at=T0),
                         order_intent())
-        eng = execution.ExecutionEngine(None, initial_balance=100)
+        eng = execution.ExecutionEngine(FakeBroker(), accounts("Bot_A"))
         try:
             asyncio.run(fleet.handle_bot_messages(pull, pub, eng, reg, hub))
         except asyncio.CancelledError:
@@ -204,7 +222,8 @@ class TestHandleBotMessages:
 class TestPublishReport:
     def test_a_report_goes_out_on_its_bots_topic(self):
         pub = FakePub()
-        report = asyncio.run(execution.ExecutionEngine(None).execute(order_intent("Bot_Z")))
+        report = asyncio.run(execution.ExecutionEngine(FakeBroker(), accounts("Bot_Z")).execute(
+            order_intent("Bot_Z")))
         asyncio.run(fleet.publish_report(pub, report))
         [(topic, back)] = pub.sent
         assert topic == "Bot_Z" and back.event.order_id == report.event.order_id

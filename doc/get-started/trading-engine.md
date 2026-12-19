@@ -47,8 +47,9 @@ sequenceDiagram
 
 - Each strategy runs as a **bot** in its own process, on one symbol.
 - Bots never talk to the broker. They answer the main process, which checks
-  each order against the **risk gate** (per-bot capital budget, at most 3
-  orders per bar, a stop at a 25% account drawdown) before sending it.
+  each order against the bot's **SubAccount** (its own budget, cash and
+  shares) and the **risk gate** (at most 3 orders per bar, a stop at a 25%
+  drawdown of the run) before sending it.
 - The engine waits for every bot before advancing, so a replay produces the
   same orders on every run, at any speed.
 
@@ -200,8 +201,18 @@ in a *roster* file, `roster.json`:
 - `script`: `bot_custom.py`, the bot that runs a strategy file.
 - `symbol`: the traded stock; it must also be in `--watch-list`.
 - `extra`: the **absolute** path of the strategy file.
+- `budget` (optional): the bot's starting cash. Bots without one share what
+  is left of the run's money evenly.
+- `holdings` (optional): shares already in the account the bot may trade,
+  `{"2357": 1000}`, at the account's cost.
 
 Then add `--roster=roster.json` to the command in step 3.
+
+Each bot trades its own **SubAccount**: it can spend only its budget and
+sell only shares it bought or was given in `holdings`. Shares nobody was
+given are outside every bot, on every backend. The run's equity, kill switch
+and report are the sum of the SubAccounts, and on a simulated account the
+engine logs an error if the broker's cash or shares stop matching them.
 
 ## Other modes
 

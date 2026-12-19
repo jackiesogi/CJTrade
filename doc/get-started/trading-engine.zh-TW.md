@@ -43,7 +43,7 @@ sequenceDiagram
 ```
 
 - 每個策略以一個 **bot** 的形式在獨立的 process 中執行，只負責一檔股票。
-- bot 不直接和券商溝通，而是回應主程式；主程式讓每筆委託先通過**風控閘門**（每個 bot 的資金額度、每根 K 棒最多 3 筆委託、帳戶回撤 25% 即停止）才送出。
+- bot 不直接和券商溝通，而是回應主程式；主程式讓每筆委託先通過該 bot 的 **SubAccount**（自己的預算、現金與持股）和**風控閘門**（每根 K 棒最多 3 筆委託、run 回撤 25% 即停止）才送出。
 - 引擎等所有 bot 回應後才推進，因此不論重播速度多快，每次產生的委託都相同。
 
 執行哪些 bot 由 [`src/cjtrade/apps/CJTrade/config.py`](https://github.com/jackiesogi/CJTrade/blob/master/src/cjtrade/apps/CJTrade/config.py) 中的 `BOT_ROSTER` 決定。預設只有一個 bot `Bot_B`，以 ADX 盤勢切換策略交易 `2357`（華碩）。要換成自己的策略檔，見[執行你自己的策略](#run-your-own-strategy)。
@@ -178,8 +178,12 @@ Run be329ab8 — 13 fill(s), 9 round trip(s), net -76,768.08
 - `script`：`bot_custom.py`，即執行策略檔的 bot。
 - `symbol`：交易的股票；也必須列入 `--watch-list`。
 - `extra`：策略檔的**絕對**路徑。
+- `budget`（選填）：bot 的起始現金。沒有設定的 bot 平分 run 剩下的錢。
+- `holdings`（選填）：帳戶裡已有、交給這個 bot 操作的股票，例如 `{"2357": 1000}`，成本取帳戶的均價。
 
 然後在第 3 步的指令加上 `--roster=roster.json`。
+
+每個 bot 都在自己的 **SubAccount** 裡交易：只能花自己的預算，只能賣自己買進或由 `holdings` 交給它的股票。沒有分配出去的持股不屬於任何 bot，所有 backend 都一樣。run 的權益、停損開關和報告都是各 SubAccount 的加總；在模擬帳戶上，若券商的現金或持股和 SubAccount 對不起來，引擎會記一筆錯誤。
 
 ## 其他模式
 

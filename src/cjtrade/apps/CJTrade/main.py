@@ -62,12 +62,15 @@ from cjtrade.apps.CJTrade.clocks import _at
 from cjtrade.apps.CJTrade.clocks import build_clock
 from cjtrade.apps.CJTrade.clocks import ReplayClock
 from cjtrade.apps.CJTrade.config import arenax_port
+from cjtrade.apps.CJTrade.config import assign_budgets
+from cjtrade.apps.CJTrade.config import assign_holdings
+from cjtrade.apps.CJTrade.config import bot_name
 from cjtrade.apps.CJTrade.config import BOT_ROSTER
+from cjtrade.apps.CJTrade.config import BotSpec
 from cjtrade.apps.CJTrade.config import build_parser
 from cjtrade.apps.CJTrade.config import load_config
 from cjtrade.apps.CJTrade.config import load_roster
 from cjtrade.apps.CJTrade.execution import ExecutionEngine
-from cjtrade.apps.CJTrade.execution import RunBasis
 from cjtrade.apps.CJTrade.feed import EventHub
 from cjtrade.apps.CJTrade.fleet import await_bots
 from cjtrade.apps.CJTrade.fleet import BotRegistry
@@ -75,11 +78,14 @@ from cjtrade.apps.CJTrade.fleet import handle_bot_messages
 from cjtrade.apps.CJTrade.fleet import publish_report
 from cjtrade.apps.CJTrade.recorder import print_run_report
 from cjtrade.apps.CJTrade.recorder import RunRecorder
+from cjtrade.apps.CJTrade.sub_account import RunAccounts
+from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.brokers.account_client import BrokerType
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import setup_logging
+from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.risk import RiskGate
 from cjtrade.pkgs.risk import RiskLimits
 
@@ -131,6 +137,22 @@ STATUS_PORT = int(os.environ.get("CJ_ENGINE_STATUS_PORT", status_api.DEFAULT_STA
 
 
 ctx = zmq.asyncio.Context()
+
+
+def server_costs(client: AccountClient, backend: str) -> CostModel:
+    """The CostModel the server settles fills with, so the SubAccounts agree with it.
+
+    A real backend settles at Sinopac's prices; the default model stands in.
+    """
+    if backend == "real" or client.control_plane is None:
+        return CostModel()
+    try:
+        cfg = client.control_plane.get_config() or {}
+        discount = (cfg.get("settings", {}).get("commission_discount") or {}).get("value")
+    except Exception as e:
+        log.warning("server cost settings unreadable (%s); using the default costs", e)
+        return CostModel()
+    return CostModel(commission_discount=float(discount)) if discount else CostModel()
 
 
 async def main(args: argparse.Namespace | None = None):
@@ -212,70 +234,39 @@ async def main(args: argparse.Namespace | None = None):
         account_client.disconnect()
         return
 
-    # Pass the balance down: the bot keeps a local mirror for position sizing,
-    # and starting it at a different number than the broker would skew every
-    # decision it makes before its first order report comes back.
-    #
-    # The broker's balance, not cfg.initial_balance: the form's `fund` is what
-    # we *asked* for, and the backend is free to have something else -- a demo
-    # or paper account has whatever balance it has. Seeding from the form let
-    # the bot size a 208-share order against 1,000,000 while the broker held
-    # 100,000.
+    # Cash and holdings from ONE read, which must succeed: every later number
+    # is measured from it, and drift is checked against it.
+    try:
+        start = await asyncio.to_thread(account_client.get_account_state)
+    except Exception as e:
+        log.error("account unreadable at start, aborting: %s", e)
+        account_client.disconnect()
+        return
     if cfg.backend_mode == "real":
-        # A real account's cash is not this run's to spend in full: --fund is
-        # the most it may use, and the bots, the risk gate, the kill switch
-        # and the report all count against that (RunBasis). Less cash than
-        # --fund means the cash is the limit.
-        #
-        # Cash and holdings from ONE read, which must succeed: the baseline is
-        # what every later number is measured from, and a baseline taken from
-        # a failed or half-failed read would hide the run's own losses.
-        try:
-            start = await asyncio.to_thread(account_client.get_account_state)
-        except Exception as e:
-            log.error("real account unreadable at start, aborting: %s", e)
-            account_client.disconnect()
-            return
+        # Not all of a real account's cash is this run's: --fund is the most it
+        # may use, and less cash than --fund makes the cash the limit.
         bot_balance = min(start.balance, cfg.initial_balance)
-        basis = RunBasis(bot_balance, scoped=True)
         log.info("real account holds %.0f cash and %d position(s); this run "
                  "may use %.0f", start.balance, len(start.positions), bot_balance)
     else:
-        bot_balance = await asyncio.to_thread(account_client.get_balance)
-        basis = RunBasis(bot_balance)
-    if cfg.backend_mode != "real" and abs(bot_balance - cfg.initial_balance) > 1e-6:
-        # The engine cannot set the broker's cash; the server's starting
-        # balance is --initial-balance, which FinHub sets from the same fund.
-        log.warning("broker balance %.0f != requested fund=%.0f; bots size "
-                    "against the broker's. Start arenaxd with "
-                    "--initial-balance=%.0f to match", bot_balance,
-                    cfg.initial_balance, cfg.initial_balance)
-
+        # The broker's balance, not --fund: the backend may hold something else.
+        bot_balance = start.balance
+        if abs(bot_balance - cfg.initial_balance) > 1e-6:
+            log.warning("broker balance %.0f != requested fund=%.0f; the bots share "
+                        "the broker's. Start arenaxd with --initial-balance=%.0f to "
+                        "match", bot_balance, cfg.initial_balance, cfg.initial_balance)
+    costs = await asyncio.to_thread(server_costs, account_client, cfg.backend_mode)
     # Stamped on every order the bots place, so the server tags this run's
-    # fills with it and the end-of-run report can ask for exactly them. Without
-    # it, a second run against a server that was not restarted would inherit
-    # the first run's trades.
+    # fills with it and the end-of-run report can ask for exactly them.
     session_id = uuid.uuid4().hex
-    recorder = RunRecorder(
-        session_id=session_id, initial_balance=bot_balance,
-        journal_path=paths.reports_dir() / f"engine_{session_id[:8]}.equity.jsonl",
-        basis=basis)
     bot_registry = BotRegistry(history=BOT_STATUS_HISTORY)
-    # Wall clock, for the status API's uptime. Taken here rather than at the
-    # top of main() so it does not count the time the form spent waiting on
-    # someone to answer it.
+    # Wall clock, for the status API's uptime (not the form's wait).
     run_started_at = datetime.now()
     log.info("session %s", session_id)
-
-    # A bot whose symbol is not in the watch list would subscribe to a topic
-    # master never publishes, sit there until SILENCE_LIMIT_S and exit -- which
-    # in the log looks like a crash rather than a misconfiguration. Say so
-    # instead, before spawning anything.
     try:
         roster = load_roster(getattr(args, "roster", None)) or BOT_ROSTER
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        # Aborted rather than falling back: a caller that asked for a specific
-        # set of bots and silently got the built-in default would be a
+        # Aborted rather than falling back: the default roster would be a
         # successful run of the wrong thing.
         log.error("--roster unreadable: %s", exc)
         account_client.disconnect()
@@ -287,72 +278,86 @@ async def main(args: argparse.Namespace | None = None):
                   "bots you name, never the built-in ones")
         account_client.disconnect()
         return
+    specs = [BotSpec(*entry) for entry in roster]
     if roster is not BOT_ROSTER:
         log.info("roster from --roster: %s",
-                 ", ".join(f"{b}({s})" for b, _, s, _ in roster))
-
+                 ", ".join(f"{s.bot_id}({s.symbol})" for s in specs))
+    # A bot whose symbol nobody publishes would wait for bars and exit, which
+    # looks like a crash; say so instead and leave it out.
+    for spec in specs:
+        if spec.symbol not in cfg.symbols:
+            log.error("%s not started: its sym %s is not in the watch list "
+                      "(%s), it would never get a bar", spec.bot_id, spec.symbol,
+                      ",".join(cfg.symbols))
+    starting = [s for s in specs if s.symbol in cfg.symbols]
+    if not starting:
+        log.error("no bots started, aborting: roster trades %s, none in the "
+                  "watch list (%s)", ",".join(sorted({s.symbol for s in specs})),
+                  ",".join(cfg.symbols))
+        account_client.disconnect()
+        return
+    # One SubAccount per bot (#83). Budgets are split from what this run may
+    # use, over the bots that start; a bot holds no shares unless assigned.
+    try:
+        budgets = assign_budgets(starting, bot_balance)
+        holdings = assign_holdings(starting, {p.symbol: (p.quantity, p.avg_cost)
+                                              for p in start.positions})
+    except ValueError as exc:
+        log.error("roster refused: %s", exc)
+        account_client.disconnect()
+        return
+    accounts = RunAccounts(
+        {s.bot_id: SubAccount(s.bot_id, budgets[s.bot_id], costs, holdings[s.bot_id])
+         for s in starting},
+        unallocated=bot_balance - sum(budgets.values()))
+    run_start = sum(a.start_value for a in accounts.accounts.values()) + accounts.unallocated
+    for spec in starting:
+        assigned = holdings[spec.bot_id]
+        log.info("%s SubAccount: budget %s%s", spec.bot_id, f"{budgets[spec.bot_id]:,.0f}",
+                 "".join(f", {q} {sym} assigned" for sym, (q, _c) in assigned.items()))
+    recorder = RunRecorder(
+        session_id=session_id, initial_balance=run_start,
+        journal_path=paths.reports_dir() / f"engine_{session_id[:8]}.equity.jsonl",
+        accounts=accounts)
     procs: list[asyncio.subprocess.Process] = []
     # Each bot's secret for this run, checked on every order intent.
     bot_tokens: dict[str, str] = {}
     bots: list[str] = []
     bot_symbols: dict[str, str] = {}
-    for bot_id, script, symbol, extra in roster:
-        if symbol not in cfg.symbols:
-            log.error("%s not started: its sym %s is not in the watch list "
-                      "(%s), it would never get a bar", bot_id, symbol,
-                      ",".join(cfg.symbols))
-            continue
+    for spec in starting:
         # As a module, so the bot imports this package the same way the
-        # engine does, from a checkout or an installed wheel alike.
-        bot_tokens[bot_id] = secrets.token_urlsafe(32)
+        # engine does, from a checkout or an installed wheel alike. Its own
+        # budget in argv, so it sizes against what it may spend.
+        bot_tokens[spec.bot_id] = secrets.token_urlsafe(32)
         procs.append(await asyncio.create_subprocess_exec(
-            sys.executable, '-u', '-m', f"{__package__}.{Path(script).stem}",
-            bot_id, str(bot_balance), session_id, symbol, *extra,
-            env={**os.environ, protocol.BOT_TOKEN_ENV: bot_tokens[bot_id]}))
-        bots.append(bot_id)
-        bot_symbols[bot_id] = symbol
-        log.info("spawned %s (%s, %s%s)", bot_id, script, symbol,
-                 f", {' '.join(extra)}" if extra else "")
-    if not bots:
-        wanted = sorted({sym for _b, _s, sym, _e in roster})
-        log.error("no bots started, aborting: roster trades %s, none in the "
-                  "watch list (%s)", ",".join(wanted), ",".join(cfg.symbols))
-        account_client.disconnect()
-        return
+            sys.executable, '-u', '-m', f"{__package__}.{Path(spec.script).stem}",
+            spec.bot_id, str(budgets[spec.bot_id]), session_id, spec.symbol, *spec.extra,
+            env={**os.environ, protocol.BOT_TOKEN_ENV: bot_tokens[spec.bot_id]}))
+        bots.append(spec.bot_id)
+        bot_symbols[spec.bot_id] = spec.symbol
+        log.info("spawned %s (%s, %s%s)", spec.bot_id, spec.script, spec.symbol,
+                 f", {' '.join(spec.extra)}" if spec.extra else "")
     missing = await await_bots(pub_socket, pull_socket, bot_registry, bots,
                                BOT_HANDSHAKE_TIMEOUT_S)
     if missing:
         log.error("%s no answer within %.0fs: may miss the first bars, "
                   "replay not reproducible", ",".join(missing),
                   BOT_HANDSHAKE_TIMEOUT_S)
-
-    # Each bot's allocation is the account divided by the bots that started.
-    # With one bot that is the whole account and the budget never bites; with
-    # three each gets a third, which is the point: without an allocation every
-    # bot sizes against the full equity and N bots deploy N times the capital.
-    #
-    # Divided by what actually started, not by what the roster asked for, so a
-    # bot skipped for a symbol nobody publishes does not quietly hold back a
-    # share of the account nothing can spend.
     # Bar 0: bots are spawned before the hub exists, so no bar has been served.
     bot_registry.expect(bots, 0)
+    # The gate keeps the run-level controls; each bot's budget is its SubAccount.
     gate = RiskGate(
         RiskLimits(
-            max_notional_per_bot=bot_balance / len(bots),
             max_orders_per_bar=RISK_MAX_ORDERS_PER_BAR,
             max_loss_pct=RISK_MAX_LOSS_PCT,
             duplicate_window_bars=RISK_DUPLICATE_WINDOW_BARS,
         ),
-        initial_equity=bot_balance,
+        initial_equity=run_start,
     )
-    log_risk.info("per-bot allocation %s, max %d order(s)/bar, halt at -%s, "
-                  "duplicate window %d bar(s)", f"{bot_balance / len(bots):,.0f}",
-                  RISK_MAX_ORDERS_PER_BAR, f"{RISK_MAX_LOSS_PCT:.0%}",
-                  RISK_DUPLICATE_WINDOW_BARS)
-
-    engine = ExecutionEngine(account_client=account_client,
-                             initial_balance=cfg.initial_balance,
-                             gate=gate, basis=basis)
+    log_risk.info("max %d order(s)/bar, halt at -%s of %s, duplicate window %d "
+                  "bar(s)", RISK_MAX_ORDERS_PER_BAR, f"{RISK_MAX_LOSS_PCT:.0%}",
+                  f"{run_start:,.0f}", RISK_DUPLICATE_WINDOW_BARS)
+    engine = ExecutionEngine(account_client, accounts, gate=gate)
 
     async def stop_bot(bot_id: str, reason: str) -> dict:
         """Stop one bot without ending the run. The engine's only write path.
@@ -374,10 +379,8 @@ async def main(args: argparse.Namespace | None = None):
           what it holds are different decisions, and the second one sells at
           whatever price happens to be there. Whoever wants that has to ask
           for it.
-        * The other bots' risk budget is not widened. `max_notional_per_bot`
-          was divided by the roster at startup and it stays that way --
-          quietly giving the survivors more room because somebody switched a
-          bot off is the opposite of what pressing that button means.
+        * The other bots' budgets are not widened: the stopped bot keeps its
+          SubAccount, cash and shares included.
         """
         if bot_id not in bots:
             return {"ok": False,
@@ -465,6 +468,7 @@ async def main(args: argparse.Namespace | None = None):
     # Consecutive failed account reads. Lives out here so report_resolved_orders
     # can keep a count across bars.
     account_read_failures = 0
+    last_drift: list[str] = []
 
     async def report_resolved_orders(as_of: datetime | None) -> None:
         """Tell each bot about any of its resting orders that just resolved,
@@ -539,7 +543,19 @@ async def main(args: argparse.Namespace | None = None):
                      account_read_failures)
             account_read_failures = 0
 
-        equity = basis.equity(state)
+        equity = accounts.equity(state)
+        if cfg.backend_mode != "real":
+            # Nothing but this run trades a simulated account, so the broker
+            # and the SubAccounts must move together. Said when it changes.
+            nonlocal last_drift
+            drift = accounts.drift(start, state)
+            if drift != last_drift:
+                if drift:
+                    log_risk.error("%sSubAccounts disagree with the broker: %s",
+                                   _at(as_of), "; ".join(drift))
+                else:
+                    log_risk.info("%sSubAccounts agree with the broker again", _at(as_of))
+                last_drift = drift
         # Record before the gate looks at it: a bar that trips the kill switch
         # is the most interesting point on the curve, so it has to be on it.
         recorder.observe(as_of, equity)
@@ -609,7 +625,9 @@ async def main(args: argparse.Namespace | None = None):
                 session_id=session_id, started_at=run_started_at, cfg=cfg,
                 clock_name=clock_name, clock=clock, hub=hub, recorder=recorder,
                 registry=bot_registry, gate=gate, account_client=account_client,
-                bots=bots, stop_bot=stop_bot,
+                bots=bots, accounts=accounts, bot_symbols=bot_symbols,
+                bot_names={s.bot_id: bot_name(s) for s in starting},
+                stop_bot=stop_bot,
             ),
             STATUS_PORT,
         )

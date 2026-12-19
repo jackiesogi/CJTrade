@@ -10,6 +10,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from cjtrade.pkgs.ui.engine import FormEngine
 
@@ -28,14 +29,24 @@ from cjtrade.pkgs.ui.engine import FormEngine
 #
 # Only Bot_B ships enabled. The other two are one uncommented line away, and
 # the line is here rather than behind a flag because turning a bot on changes
-# the run in a way a flag would hide: the risk gate splits the account N ways
-# (RiskLimits.max_notional_per_bot, set in main.py), so adding a bot halves what
-# every existing bot may spend. Nothing about the engine stops you running all
-# three -- but the numbers from a one-bot run and a three-bot run are not
+# the run in a way a flag would hide: each bot gets its own SubAccount and the
+# fund is split between them, so adding a bot halves what every existing bot
+# may spend. The numbers from a one-bot run and a three-bot run are not
 # comparable, and that should be a deliberate edit.
 # `extra` is appended to the bot's argv. Only bot_custom.py uses it, to say
 # which strategy file to run; the three built-in bots carry their strategy in
 # the script itself and take nothing.
+class BotSpec(NamedTuple):
+    """One roster entry. `budget` None shares what is left of the fund evenly;
+    `holdings` assigns shares already in the account, ``{symbol: quantity}``."""
+    bot_id: str
+    script: str
+    symbol: str
+    extra: tuple[str, ...] = ()
+    budget: float | None = None
+    holdings: dict[str, int] | None = None
+
+
 BOT_ROSTER: list[tuple[str, str, str, tuple[str, ...]]] = [
     # (bot_id, script, symbol, extra argv)
     # ("Bot_C", "bot_c.py", "2317", ()),     # Bollinger mean reversion
@@ -47,18 +58,30 @@ BOT_ROSTER: list[tuple[str, str, str, tuple[str, ...]]] = [
 ]
 BOT_DIR = Path(__file__).resolve().parent
 
+# What a person calls each built-in bot; bot_custom.py is named by its file.
+BOT_NAMES = {"bot_a.py": "Monthly DCA", "bot_b.py": "ADX regime switch",
+             "bot_c.py": "Bollinger mean reversion"}
+
+
+def bot_name(spec: "BotSpec") -> str:
+    """The strategy's human name, for the status API and FinHub."""
+    if spec.script == "bot_custom.py" and spec.extra:
+        return Path(spec.extra[0]).stem
+    return BOT_NAMES.get(spec.script, spec.bot_id)
+
 # Where a caller can hand in a roster instead of using the one above.
 #
 #     --roster=/path/to/roster.json
 #
 #     [{"bot_id": "Bot_U1", "script": "bot_custom.py", "symbol": "2317",
-#       "extra": ["/path/to/strategy.py"]}]
+#       "extra": ["/path/to/strategy.py"],
+#       "budget": 200000, "holdings": {"2317": 1000}}]     # both optional
 #
 # A file rather than a flag per bot, because N bots in one flag is a quoting
 # problem and a roster is structured anyway. Read straight from argv rather
 # than through the form: the form asks a person questions, and this is one
 # process telling another what to run.
-def load_roster(path: str | None) -> list[tuple] | None:
+def load_roster(path: str | None) -> list[BotSpec] | None:
     """The roster in the file `--roster` named, or None to use BOT_ROSTER.
 
     Raises on a file that exists but cannot be used. A caller that asked for a
@@ -73,7 +96,7 @@ def load_roster(path: str | None) -> list[tuple] | None:
     if not isinstance(raw, list) or not raw:
         raise ValueError(f"{path} must hold a non-empty list of bots")
 
-    out: list[tuple] = []
+    out: list[BotSpec] = []
     seen: set[str] = set()
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
@@ -98,8 +121,66 @@ def load_roster(path: str | None) -> list[tuple] | None:
             raise ValueError(f"{path}[{i}] names {script!r}, which is not a "
                              f"bot script in {BOT_DIR}")
         extra = tuple(str(x) for x in (entry.get("extra") or ()))
-        out.append((bot_id, script, symbol, extra))
+        out.append(BotSpec(bot_id, script, symbol, extra,
+                           _budget(entry.get("budget"), f"{path}[{i}]"),
+                           _holdings(entry.get("holdings"), f"{path}[{i}]")))
     return out
+
+
+def _budget(raw, where: str) -> float | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not raw > 0:
+        raise ValueError(f"{where} budget must be a positive number, got {raw!r}")
+    return float(raw)
+
+
+def _holdings(raw, where: str) -> dict[str, int]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where} holdings must be an object of symbol: shares")
+    out = {}
+    for symbol, qty in raw.items():
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
+            raise ValueError(f"{where} holdings[{symbol!r}] must be a positive "
+                             f"whole number of shares, got {qty!r}")
+        out[str(symbol)] = qty
+    return out
+
+
+def assign_budgets(specs: list[BotSpec], fund: float) -> dict[str, float]:
+    """Each bot's budget: its own, or an even share of what the others left.
+
+    Raises when the budgets asked for exceed `fund`.
+    """
+    asked = sum(s.budget for s in specs if s.budget is not None)
+    if asked > fund + 1e-6:
+        raise ValueError(f"the roster's budgets add up to {asked:,.0f}, more than "
+                         f"the {fund:,.0f} this run may use")
+    rest = [s for s in specs if s.budget is None]
+    share = (fund - asked) / len(rest) if rest else 0.0
+    return {s.bot_id: s.budget if s.budget is not None else share for s in specs}
+
+
+def assign_holdings(specs: list[BotSpec], held: dict[str, tuple[int, float]]
+                    ) -> dict[str, dict[str, tuple[int, float]]]:
+    """Each bot's assigned shares with the account's cost, ``{bot: {symbol: (qty, cost)}}``.
+
+    `held` is the account's ``{symbol: (quantity, avg_cost)}``. Raises when
+    the bots are assigned more of a symbol than the account holds.
+    """
+    wanted: dict[str, int] = {}
+    for s in specs:
+        for symbol, qty in (s.holdings or {}).items():
+            wanted[symbol] = wanted.get(symbol, 0) + qty
+    short = [f"{sym} ({qty} assigned, {held.get(sym, (0, 0.0))[0]} held)"
+             for sym, qty in sorted(wanted.items()) if qty > held.get(sym, (0, 0.0))[0]]
+    if short:
+        raise ValueError("the roster assigns more shares than the account holds: "
+                         + ", ".join(short))
+    return {s.bot_id: {sym: (qty, held[sym][1]) for sym, qty in (s.holdings or {}).items()}
+            for s in specs}
 
 # The port each ArenaX backend listens on by default (its configs/*.cjsys).
 # ARENAX_PORT overrides it, which is how FinHub points a run at its broker.

@@ -367,7 +367,7 @@ function renderStatus(s, sup) {
     const stop = document.getElementById('sidebarStopBtn');
     stop.classList.toggle('hidden', !(sup && sup.busy));
 
-    renderBotCards(s.bots || {}, 'dashBotCards');
+    loadDashBots();
 }
 
 async function loadEquity() {
@@ -448,8 +448,7 @@ const HEADLINE_MONITORS = ['regime', 'volatility', 'signals_emitted',
  * empty between runs — so a strategy somebody had just written was invisible
  * until a run happened to be in flight. /api/v1/bots answers the question the
  * page is actually asking by putting the saved strategies and the live report
- * side by side. The dashboard still shows live bots only, through
- * renderBotCards below. */
+ * side by side. The dashboard shows the live ones, through loadDashBots. */
 async function loadBots() {
     let body;
     try { body = await api('/api/v1/bots'); }
@@ -560,11 +559,12 @@ function liveBotCard(b) {
                 <div class="bot-meta mono">${subtitle}</div>
             </div>
             <div class="bot-side">
-                <div class="bot-cash">${num(s.balance, 0)}</div>
+                ${s.sub_account ? '' : `<div class="bot-cash">${num(s.balance, 0)}</div>`}
                 ${badge}
                 ${control}
             </div>
         </div>
+        ${s.sub_account ? botPnl(s.sub_account) : ''}
         <div class="tiles">${tiles}</div>
         ${stopped ? `<p class="bot-warn">Stopped: ${esc(s.stopped_reason || 'by request')}. Its position was left alone.</p>` : ''}
         ${s.bars_dropped ? `<p class="bot-warn">${int(s.bars_dropped)} bar(s) dropped</p>` : ''}
@@ -670,17 +670,34 @@ async function restoreExamples() {
     }
 }
 
-/* The dashboard's live bots: the engine's report, keyed by bot id. */
-function renderBotCards(bots, containerId) {
-    const container = document.getElementById(containerId);
-    if (!container) return;
-    const ids = Object.keys(bots);
-    if (!ids.length) {
-        container.innerHTML = '<p class="muted">No bots reported.</p>';
-        return;
-    }
-    container.innerHTML = ids.map(id =>
-        liveBotCard({bot_id: id, name: id, kind: 'live', status: bots[id]})).join('');
+/* The dashboard's live bots: the bots page's cards, running ones only. */
+async function loadDashBots() {
+    let body;
+    try { body = await api('/api/v1/bots'); }
+    catch (e) { return; }
+    const live = (body.bots || []).filter(b => b.live);
+    document.getElementById('dashBotCards').innerHTML = live.length
+        ? live.map(liveBotCard).join('')
+        : '<p class="muted">No bots reported.</p>';
+}
+
+/* Realised and unrealised P&L from the bot's SubAccount, each as an amount
+ * and as a share of what the SubAccount started with. */
+function botPnl(sub) {
+    const base = sub.start_value || sub.budget;
+    const cell = (label, v) => `<div><div class="tile-label">${label}</div>
+        <div class="tile-value ${pnlClass(v)}">${signed(v, 0)}</div>
+        <div class="small ${pnlClass(v)}">${base ? `${signed(v / base * 100, 2)}%` : '—'}</div></div>`;
+    return `<div class="bot-pnl">
+        ${cell('Realised', sub.realised_pnl)}
+        ${cell('Unrealised', sub.unrealised_pnl)}
+        <div><div class="tile-label">Equity</div>
+             <div class="tile-value">${num(sub.equity, 0)}</div>
+             <div class="small muted">of ${num(base, 0)}</div></div>
+        <div><div class="tile-label">Cash</div>
+             <div class="tile-value">${num(sub.cash, 0)}</div>
+             <div class="small muted">${int(sub.fills)} fill(s)</div></div>
+    </div>`;
 }
 
 function openBotDetail(botId) {

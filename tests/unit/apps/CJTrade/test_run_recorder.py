@@ -12,11 +12,18 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from cjtrade.apps.CJTrade import execution
 from cjtrade.apps.CJTrade import recorder
+from cjtrade.apps.CJTrade.sub_account import RunAccounts
+from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.models.backtest import BacktestResult
+from cjtrade.pkgs.models.order import Order
+from cjtrade.pkgs.models.order import OrderAction
+from cjtrade.pkgs.models.order import OrderLot
+from cjtrade.pkgs.models.order import OrderType
+from cjtrade.pkgs.models.order import PriceType
 from cjtrade.pkgs.models.position import Position
+from cjtrade.pkgs.models.product import Product
 
 T0 = datetime(2026, 3, 2, 9, 1)
 
@@ -110,14 +117,15 @@ class TestBuildResult:
         fills = [{"time": "t", "symbol": "2330", "action": "BUY", "quantity": 1,
                   "price": 200.0}]
         ctrl = FakeControlPlane({"fill_history": fills})
-        rec = recorder.RunRecorder("s1", 1000)
+        rec, _ = real_recorder(("BUY", "2330", 1, 200.0), budget=1000)
         rec.observe(T0, 1000)
         res = rec.build_result(client(ctrl, 800.0, [
             Position("2330", 1, 200.0, 210.0, 210.0)]))
         assert ctrl.asked == ["s1"]
+        # The SubAccounts' cash, and their share marked at the account's price.
         assert (res.initial_balance, res.final_balance, res.final_equity,
                 res.fill_history, res.session_id, res.start_time) == \
-            (1000, 800.0, 1010.0, fills, "s1", T0.isoformat())
+            (1000, 780.0, 990.0, fills, "s1", T0.isoformat())
         assert res.equity_curve == rec.equity_curve
         assert res.equity_curve is not rec.equity_curve
 
@@ -125,32 +133,36 @@ class TestBuildResult:
 class Raises:
     def get_backtest_state(self, session_id):
         raise ConnectionError("arenaxd gone")
-def real_recorder(*executions):
-    """A real run's recorder, with the executions its ledger booked."""
-    basis = execution.RunBasis(10_000, scoped=True)
+def real_recorder(*executions, budget=10_000):
+    """A recorder over one bot's SubAccount, with the executions it booked."""
+    sub = SubAccount("Bot_A", budget)
     for action, symbol, qty, value in executions:
-        basis.record_execution(action, symbol, qty, value)
-    return recorder.RunRecorder("s1", 10_000, basis=basis), basis
+        o = Order(product=Product(symbol), action=OrderAction(action), price=value / qty,
+                  quantity=qty, price_type=PriceType.LMT, order_type=OrderType.ROD,
+                  order_lot=OrderLot.IntraDayOdd)
+        sub.on_executed(o.id, o, qty, value)
+    accounts = RunAccounts({"Bot_A": sub})
+    return recorder.RunRecorder("s1", budget, accounts=accounts), accounts
 class TestLedgerFallback:
     """The report survives a server that cannot say what this run traded."""
     def test_a_server_that_returns_nothing_falls_back_to_the_runs_ledger(self):
-        rec, basis = real_recorder(("BUY", "2317", 5, 1000.0))
+        rec, accounts = real_recorder(("BUY", "2317", 5, 1000.0))
         res = rec.build_result(client(FakeControlPlane(None), 8_000.0))
         assert res is not None
-        assert res.fill_history == basis.fills
-        assert res.final_balance == basis.cash(None)     # the ledger's own cash
+        assert res.fill_history == accounts.fills
+        assert res.final_balance == accounts.cash()     # the ledger's own cash
     def test_a_request_that_raises_falls_back_too(self):
-        rec, basis = real_recorder(("BUY", "2317", 5, 1000.0))
-        assert rec.build_result(client(Raises(), 8_000.0)).fill_history == basis.fills
+        rec, accounts = real_recorder(("BUY", "2317", 5, 1000.0))
+        assert rec.build_result(client(Raises(), 8_000.0)).fill_history == accounts.fills
     def test_a_server_that_recorded_less_than_the_run_booked_is_not_trusted(self):
         """An older arenaxd, or one whose backend restarted mid-run, answers
         with an empty or partial history and still passes the identity check."""
-        rec, basis = real_recorder(("BUY", "2317", 5, 1000.0),
+        rec, accounts = real_recorder(("BUY", "2317", 5, 1000.0),
                                    ("SELL", "2317", 5, 1010.0))
         partial = [{"symbol": "2317", "action": "BUY", "quantity": 5, "price": 200.0}]
         for served in ([], partial):
             res = rec.build_result(client(FakeControlPlane({"fill_history": served})))
-            assert res.fill_history == basis.fills
+            assert res.fill_history == accounts.fills
     def test_a_complete_server_history_wins_with_the_brokers_own_costs(self):
         rec, _ = real_recorder(("BUY", "2317", 5, 1000.0))
         served = [{"symbol": "2317", "action": "BUY", "quantity": 5, "price": 200.0,
