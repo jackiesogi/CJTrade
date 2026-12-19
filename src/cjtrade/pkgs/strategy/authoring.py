@@ -129,12 +129,26 @@ class Bar:
         The trading day's high up to this bar, not this bar's own.
     day_low : float
         The trading day's low up to this bar, not this bar's own.
+    volumes : sequence of int
+        Volumes seen so far, oldest first; the same length as `closes`.
+    day_open : float
+        Open of the trading day's first bar this bot received.
+    day_volume : int
+        The trading day's volume up to this bar, in lots.
+    vwap : float
+        The trading day's volume-weighted average price up to this bar,
+        weighted by each bar's (high + low + close) / 3.
+    prev_close : float or None
+        The previous trading day's last close; None on the first day.
+    daily_closes : sequence of float
+        The last close of every earlier trading day, oldest first; today is
+        not in it until the day is over.
 
     Warnings
     --------
     `day_high` / `day_low` are day-to-date extremes, built from the day's
     bars; use `high` / `low` for this bar's own range. History length in
-    `closes`, `highs` and `lows` is counted in bars.
+    `closes`, `highs` and `lows` is counted in bars, in `daily_closes` in days.
     """
     symbol: str
     time: datetime
@@ -150,6 +164,12 @@ class Bar:
     # so that nobody reads them as a bar range.
     day_high: float
     day_low: float
+    volumes: Sequence[int] = ()
+    day_open: float = 0.0
+    day_volume: int = 0
+    vwap: float = 0.0
+    prev_close: Optional[float] = None
+    daily_closes: Sequence[float] = ()
 
     def ago(self, n: int) -> Optional[float]:
         """The close `n` bars before this one. `ago(0)` is this bar.
@@ -181,30 +201,47 @@ class Bar:
 
 @dataclass(frozen=True)
 class Account:
-    """What this bot owns and may spend.
+    """What this bot owns and may spend: its SubAccount.
 
-    `shares`, `avg_cost` and `holding` describe THIS BOT's position, not the
-    whole account's. That distinction is the point: a strategy that sold
-    `whatever the account holds` would sell shares another bot bought, or a
-    long-term holding seeded into a paper account, and the chain that did so
-    had no provenance check anywhere. `cash` and `equity` are the account's,
-    because they genuinely are shared.
+    Everything here is THIS BOT's, not the whole brokerage account's. A
+    strategy that sold `whatever the account holds` would sell shares another
+    bot bought, or a long-term holding of yours.
 
     Parameters
     ----------
     cash : float
-        The account's available cash.
+        This bot's cash.
     equity : float
-        The account's equity.
+        This bot's cash plus its shares at the latest close.
     shares : int
-        Shares held by this bot.
+        Shares held by this bot in the bar's symbol.
     avg_cost : float
-        Average cost of this bot's shares.
+        Average cost of those shares.
+    budget : float
+        The cash this bot was given when the run started.
+    start_value : float
+        `budget` plus the shares it was assigned at start, at their cost.
+    initial_shares : int
+        Shares of the bar's symbol assigned to this bot at start.
+    pending : str or None
+        ``"BUY"`` or ``"SELL"`` while an order of this bot's in the symbol has
+        not filled, been cancelled or rejected; None otherwise.
+    entry_time : datetime or None
+        When the current position was opened by a fill; None when flat or
+        when the shares were assigned at start.
+    unrealised_pnl : float
+        `(latest close - avg_cost) * shares`, before costs.
     """
     cash: float
     equity: float
     shares: int
     avg_cost: float
+    budget: float = 0.0
+    start_value: float = 0.0
+    initial_shares: int = 0
+    pending: Optional[str] = None
+    entry_time: Optional[datetime] = None
+    unrealised_pnl: float = 0.0
 
     @property
     def holding(self) -> bool:
@@ -215,6 +252,16 @@ class Account:
     def market_value(self) -> float:
         """This bot's shares valued at `avg_cost` (not at the current price)."""
         return self.shares * self.avg_cost
+
+    @property
+    def pnl(self) -> float:
+        """`equity - start_value`: this bot's profit so far, after costs."""
+        return self.equity - self.start_value
+
+    @property
+    def pnl_pct(self) -> float:
+        """`pnl` as a fraction of `start_value` (0.05 = +5%); 0 without one."""
+        return self.pnl / self.start_value if self.start_value else 0.0
 
 
 @dataclass(frozen=True)

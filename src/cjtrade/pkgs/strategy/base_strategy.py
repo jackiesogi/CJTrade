@@ -100,6 +100,8 @@ class StrategyContext:
         0-based index of the current bar within the full kbar list.
     params : dict
         Strategy-specific parameters forwarded from the runner config.
+    pending : dict[symbol, str]
+        Action (``"BUY"`` / ``"SELL"``) of an order sent and not yet resolved.
     """
     timestamp: datetime
     balance: float
@@ -108,6 +110,7 @@ class StrategyContext:
     price_history: Dict[str, List[float]]
     bar_index: int = 0
     params: Dict[str, Any] = field(default_factory=dict)
+    pending: Dict[str, str] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
     # Convenience helpers

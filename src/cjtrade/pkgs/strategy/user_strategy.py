@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import math
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from typing import Callable
 from typing import Dict
@@ -347,10 +348,12 @@ def collect_params(source: str) -> List[dict]:
 # with three drifting summaries of the same API is how a reference goes stale.
 _CHEAT_SHEET = """What you can use here:
   bar      .close .open .high .low .volume .time .bars_seen .ago(n)
-           .closes .highs .lows  (history, oldest first, same length)
-           .day_high .day_low  (the DAY's extremes, not this bar's)
-  account  .cash .equity .shares .avg_cost .holding
-           shares and avg_cost are THIS strategy's, not the whole account's
+           .closes .highs .lows .volumes  (history, oldest first, same length)
+           .day_open .day_high .day_low .day_volume .vwap  (the DAY so far)
+           .prev_close .daily_closes  (earlier days' last closes)
+  account  .cash .equity .shares .avg_cost .holding .pending .entry_time
+           .budget .start_value .initial_shares .pnl .pnl_pct .unrealised_pnl
+           all of it is THIS strategy's SubAccount, not the whole account
   ta       .bb .sma .ema .rsi .macd .wma .highest .lowest .efficiency
            .adx .atr .stoch  (take bar.highs, bar.lows, bar.closes)
            each returns the latest value, or None until it has enough bars
@@ -726,26 +729,29 @@ class UserStrategy(BaseStrategy):
         self._errors = 0
         self._consecutive_errors = 0
         self._disabled_reason = ""
-        # Shares this bot bought and has not sold. Not the account's position:
-        # a strategy that sold the account's position would sell shares it
-        # never bought. Clamped against what master reports, so it can never
-        # ask to sell more than exists.
-        self._own_shares = 0
-        self._own_cost = 0.0
+        # symbol -> [shares, cost] this bot holds: what it was assigned at
+        # on_start, then its own fills. Never the whole account's position.
+        # Clamped against what master reports, so a sell never exceeds it.
+        self._own: Dict[str, list] = {}
+        self._initial: Dict[str, int] = {}
+        self._entered: Dict[str, datetime] = {}
+        self._last_close: Dict[str, float] = {}
+        self._symbol = ""
+        self._budget = 0.0
+        self._start_value = 0.0
         # What the last bar's plot() calls asked for. Only the latest bar:
         # accumulating the series here would grow without bound over a long
         # run, and the runner that samples it is the thing that keeps history.
         self.plotted: Dict[str, float] = {}
-        # symbol -> (session date, high so far, low so far), for bar.day_high
-        # and bar.day_low. Built from the bars themselves, so they mean the
-        # same under both runners: the trading engine and BacktestEngine both
-        # deliver real per-bar highs and lows now.
-        self._day_range: Dict[str, tuple] = {}
-        # symbol -> the highs and lows of the bars this bot has seen, for
-        # bar.highs and bar.lows. Appended once per bar, like the engine's
-        # close history.
+        # symbol -> [date, open, high, low, volume, typical price * volume]
+        # of the session so far, for bar.day_*, bar.vwap. Built from the bars.
+        self._day: Dict[str, list] = {}
+        # symbol -> [date, last close, closes of earlier sessions]
+        self._daily: Dict[str, list] = {}
+        # symbol -> per-bar highs, lows and volumes, as long as the closes.
         self._highs: Dict[str, List[float]] = {}
         self._lows: Dict[str, List[float]] = {}
+        self._volumes: Dict[str, List[int]] = {}
 
     def plots(self) -> Dict[str, float]:
         """See BaseStrategy.plots -- whatever plot() was called with."""
@@ -764,8 +770,18 @@ class UserStrategy(BaseStrategy):
             "risk__max_position_pct",
             ctx.params.get("risk_max_position_pct", self._max_pct)))
         authoring.state._reset()
-        self._day_range = {}
-        self._highs, self._lows = {}, {}
+        self._day, self._daily = {}, {}
+        self._highs, self._lows, self._volumes = {}, {}, {}
+        # What the run gave this bot: its cash, and any shares assigned to it.
+        self._own, self._initial, self._entered = {}, {}, {}
+        for p in ctx.positions:
+            qty = int(p.get("quantity") or 0)
+            if qty > 0:
+                self._own[p["symbol"]] = [qty, qty * float(p.get("avg_cost") or 0.0)]
+                self._initial[p["symbol"]] = qty
+        self._budget = float(ctx.balance)
+        self._start_value = self._budget + sum(c for _q, c in self._own.values())
+        self._last_close, self._symbol = {}, ""
         self._sink = authoring._Sink()
         self._sink.decision = "no bars yet"
         if self._init is None:
@@ -776,39 +792,51 @@ class UserStrategy(BaseStrategy):
             except Exception as exc:
                 self._note_error("init", exc)
 
-    def _day_extremes(self, bar) -> tuple:
-        """The session's high and low up to and including `bar`."""
+    def _session(self, bar) -> list:
+        """The session so far, `bar` included; see `_day` for the layout."""
         day = bar.timestamp.date()
-        seen = self._day_range.get(bar.symbol)
-        high, low = float(bar.high), float(bar.low)
-        if seen is not None and seen[0] == day:
-            high, low = max(seen[1], high), min(seen[2], low)
-        self._day_range[bar.symbol] = (day, high, low)
-        return high, low
+        high, low, close = float(bar.high), float(bar.low), float(bar.close)
+        volume = int(bar.volume or 0)
+        typical = (high + low + close) / 3 * volume
+        daily = self._daily.setdefault(bar.symbol, [day, close, []])
+        if daily[0] != day:
+            daily[2].append(daily[1])
+            daily[0] = day
+        daily[1] = close
+        seen = self._day.get(bar.symbol)
+        if seen is None or seen[0] != day:
+            seen = [day, float(bar.open), high, low, 0, 0.0]
+            self._day[bar.symbol] = seen
+        seen[2], seen[3] = max(seen[2], high), min(seen[3], low)
+        seen[4] += volume
+        seen[5] += typical
+        return seen
 
     @staticmethod
-    def _history(store: Dict[str, List[float]], symbol: str, value: float,
-                 closes) -> List[float]:
+    def _history(store: Dict[str, list], symbol: str, value, closes,
+                 fill=None) -> list:
         """`value` appended to this symbol's series, as long as `closes`.
 
         Every bar the engine delivers reaches on_bar, so the series grows with
         the close history. If the engine's history is longer (the bot joined
-        late), the missing front is filled with the closes so the lists stay
-        the same length and indicators never see a mismatch.
+        late), the missing front is filled with the closes (or `fill`) so the
+        lists stay the same length and indicators never see a mismatch.
         """
         series = store.setdefault(symbol, [])
         series.append(value)
         missing = len(closes) - len(series)
         if missing > 0:
-            series[:0] = [float(c) for c in closes[:missing]]
+            series[:0] = ([fill] * missing if fill is not None
+                          else [float(c) for c in closes[:missing]])
         return series
 
     def on_history(self, bars, ctx: StrategyContext) -> None:
-        """Seed bar.highs, bar.lows and the day's range; the user's code is not run."""
+        """Seed the bar histories and the day's figures; the user's code is not run."""
         for b in bars:
-            self._day_extremes(b)
+            self._session(b)
             self._highs.setdefault(b.symbol, []).append(float(b.high))
             self._lows.setdefault(b.symbol, []).append(float(b.low))
+            self._volumes.setdefault(b.symbol, []).append(int(b.volume or 0))
 
     def on_bar(self, bar, ctx: StrategyContext) -> List[Signal]:
         """Call the user's on_bar and turn its intents into sized signals.
@@ -830,16 +858,25 @@ class UserStrategy(BaseStrategy):
             return []
 
         closes = ctx.prices(bar.symbol)
-        account = self._account(ctx, bar)
-        day_high, day_low = self._day_extremes(bar)
+        self._symbol = bar.symbol
+        self._last_close[bar.symbol] = float(bar.close)
+        account = self._account(ctx, bar.symbol, clamp=True)
+        _day, day_open, day_high, day_low, day_volume, day_pv = self._session(bar)
+        earlier = self._daily[bar.symbol][2]
         highs = self._history(self._highs, bar.symbol, float(bar.high), closes)
         lows = self._history(self._lows, bar.symbol, float(bar.low), closes)
+        volumes = self._history(self._volumes, bar.symbol, int(bar.volume or 0),
+                                closes, fill=0)
         user_bar = authoring.Bar(
             symbol=bar.symbol, time=bar.timestamp, open=float(bar.open),
             high=float(bar.high), low=float(bar.low),
             close=float(bar.close), volume=int(bar.volume or 0),
             closes=closes, highs=highs, lows=lows,
             day_high=day_high, day_low=day_low,
+            volumes=volumes, day_open=day_open, day_volume=day_volume,
+            vwap=day_pv / day_volume if day_volume else float(bar.close),
+            prev_close=earlier[-1] if earlier else None,
+            daily_closes=earlier,
         )
 
         self._sink.plotted = {}
@@ -859,16 +896,21 @@ class UserStrategy(BaseStrategy):
         # Before the callback, so a strategy reading account.shares inside
         # on_fill sees the position the fill produced rather than the one
         # before it.
+        self._symbol = self._symbol or fill.symbol
+        book = self._own.setdefault(fill.symbol, [0, 0.0])
         if fill.action.upper() == "BUY":
-            self._own_shares += int(fill.quantity)
-            self._own_cost += fill.quantity * fill.price
+            if book[0] <= 0:
+                self._entered[fill.symbol] = fill.timestamp
+            book[0] += int(fill.quantity)
+            book[1] += fill.quantity * fill.price
         else:
-            sold = min(self._own_shares, int(fill.quantity))
-            if self._own_shares:
-                self._own_cost -= self._own_cost * (sold / self._own_shares)
-            self._own_shares -= sold
-            if self._own_shares <= 0:
-                self._own_shares, self._own_cost = 0, 0.0
+            sold = min(book[0], int(fill.quantity))
+            if book[0]:
+                book[1] -= book[1] * (sold / book[0])
+            book[0] -= sold
+            if book[0] <= 0:
+                book[0], book[1] = 0, 0.0
+                self._entered.pop(fill.symbol, None)
 
         if self._on_fill is None or self._disabled_reason:
             return
@@ -879,7 +921,7 @@ class UserStrategy(BaseStrategy):
                                    quantity=int(fill.quantity),
                                    price=float(fill.price), time=fill.timestamp,
                                    reason=fill.reason),
-                    self._account(ctx, None))
+                    self._account(ctx, fill.symbol))
             except Exception as exc:
                 self._note_error("on_fill", exc)
 
@@ -889,7 +931,7 @@ class UserStrategy(BaseStrategy):
             return
         with self._active():
             try:
-                self._on_end(self._account(ctx, None))
+                self._on_end(self._account(ctx, self._symbol))
             except Exception as exc:
                 self._note_error("on_end", exc)
 
@@ -900,12 +942,12 @@ class UserStrategy(BaseStrategy):
 
         A watched name that clashes with a built-in key is prefixed with `w_`.
         """
+        shares, cost = self._own.get(self._symbol, (0, 0.0))
         out: Dict[str, Any] = {
             "bars_seen": self._n_bars,
             "signals_emitted": self._n_signals,
-            "own_shares": self._own_shares,
-            "own_avg_cost": (round(self._own_cost / self._own_shares, 2)
-                             if self._own_shares else 0.0),
+            "own_shares": shares,
+            "own_avg_cost": round(cost / shares, 2) if shares else 0.0,
             "last_decision": self._sink.decision,
         }
         if self._errors:
@@ -938,16 +980,22 @@ class UserStrategy(BaseStrategy):
     def _active(self):
         return self._Active(self._sink)
 
-    def _account(self, ctx: StrategyContext, bar) -> authoring.Account:
-        held = ctx.position_qty(bar.symbol) if bar is not None else None
+    def _account(self, ctx: StrategyContext, symbol: str,
+                 clamp: bool = False) -> authoring.Account:
+        shares, cost = self._own.get(symbol, (0, 0.0))
+        avg_cost = cost / shares if shares else 0.0
         # Clamped, so `sell()` can never ask for more than the broker holds --
         # the mirror and this counter can disagree after a manual trade or a
         # restart, and the broker's number is the one that can be filled.
-        own = self._own_shares if held is None else min(self._own_shares, held)
+        own = min(shares, ctx.position_qty(symbol)) if clamp else shares
+        price = self._last_close.get(symbol, avg_cost)
         return authoring.Account(
-            cash=ctx.balance, equity=ctx.equity, shares=own,
-            avg_cost=(self._own_cost / self._own_shares
-                      if self._own_shares else 0.0),
+            cash=ctx.balance, equity=ctx.equity, shares=own, avg_cost=avg_cost,
+            budget=self._budget, start_value=self._start_value,
+            initial_shares=self._initial.get(symbol, 0),
+            pending=ctx.pending.get(symbol),
+            entry_time=self._entered.get(symbol) if own else None,
+            unrealised_pnl=(price - avg_cost) * own,
         )
 
     def _to_signals(self, returned, bar, account) -> List[Signal]:

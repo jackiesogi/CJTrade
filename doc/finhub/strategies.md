@@ -98,6 +98,11 @@ of arguments.
 | `bar.closes` | list of float | every close since the run began, **oldest first**, including this one: `bar.closes[-1] == bar.close` |
 | `bar.highs`, `bar.lows` | list of float | the same for highs and lows; always as long as `closes` |
 | `bar.day_high`, `bar.day_low` | float | the trading day's high and low so far, from the bars this bot has received; not this bar's |
+| `bar.volumes` | list of int | the same for volumes, in lots |
+| `bar.day_open`, `bar.day_volume` | float, int | the trading day's first open and its volume so far |
+| `bar.vwap` | float | the trading day's volume-weighted average price so far, by `(high + low + close) / 3` |
+| `bar.prev_close` | float or None | the previous trading day's last close; `None` on the first day |
+| `bar.daily_closes` | list of float | the last close of every earlier trading day, oldest first; today joins it tomorrow |
 | `bar.bars_seen` | int | `len(bar.closes)` |
 | `bar.ago(n)` | float or None | the close `n` bars ago; `ago(0)` is this bar, `None` while history is shorter |
 
@@ -113,23 +118,30 @@ with a level lower than the day's real high.
 
 | Name | Type | Meaning |
 |---|---|---|
-| `account.cash` | float | cash available to this bot (see below) |
-| `account.equity` | float | that cash plus the market value of what the bot's account holds |
-| `account.shares` | int | shares **this bot** bought and still holds |
+| `account.cash` | float | this bot's cash |
+| `account.equity` | float | that cash plus this bot's shares at the latest close |
+| `account.shares` | int | shares **this bot** holds: those it was assigned at start plus what it bought, less what it sold |
 | `account.avg_cost` | float | the average cost of those shares |
 | `account.holding` | bool | `shares > 0` |
 | `account.market_value` | float | `shares * avg_cost`, at cost rather than the current price |
+| `account.budget` | float | the cash this bot was given when the run started |
+| `account.start_value` | float | `budget` plus the assigned shares at their cost |
+| `account.initial_shares` | int | shares assigned to this bot at start |
+| `account.pnl`, `account.pnl_pct` | float | `equity - start_value`, and that as a fraction of `start_value` |
+| `account.unrealised_pnl` | float | `(latest close - avg_cost) * shares`, before costs |
+| `account.pending` | str or None | `"BUY"` or `"SELL"` while one of this bot's orders has not resolved |
+| `account.entry_time` | datetime or None | when a fill opened the current position; `None` when flat or for assigned shares |
 
-`shares`, `avg_cost` and `holding` are this bot's own, never the whole
-account's: a bot cannot sell shares another bot bought, or that you hold.
-`cash` and `equity` are what the engine reports to the bot: in demo, backtest
-and paper, the simulated account's cash, which every bot and your manual
-trades share; in a real run, the run's own budget.
+Everything in `account` is this bot's SubAccount, never the whole brokerage
+account: a bot cannot sell shares another bot bought, or that you hold and
+did not assign to it. Its budget is its share of the run's fund, so size
+with `account.budget` or `account.cash` rather than a number written into
+the strategy, and the same file works whatever the bot is given.
 
-`cash` and `equity` change when this bot hears about one of its own
-orders. When another bot trades, or you trade by hand, this bot's `cash` and
-`equity` stay at their last value until its own next order report, so treat
-them as a recent figure, not the account's current one.
+`cash` changes when this bot hears about one of its own orders; a resting
+buy is not deducted until it fills. While `pending` is set, a new `buy()` or
+`sell()` in the same symbol is skipped, so `pending` is how a strategy tells
+"waiting for my order" from "nothing to do".
 
 `account` is a snapshot. Assigning to it changes nothing; to remember a
 value, use `state`.

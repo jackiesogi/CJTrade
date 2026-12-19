@@ -304,6 +304,106 @@ class TestWhoseSharesTheseAre:
         assert s.monitors()["cost"] == pytest.approx(110.0)
 
 
+class TestWhatTheRunGaveThisBot:
+    """The SubAccount a bot starts from is in `account`, not hard-coded."""
+
+    SHOW = ("def on_bar(bar, account):\n"
+            "    watch(budget=account.budget, start=account.start_value,\n"
+            "          initial=account.initial_shares, shares=account.shares,\n"
+            "          pending=account.pending, entered=account.entry_time,\n"
+            "          pnl=account.pnl, pct=account.pnl_pct,\n"
+            "          unrealised=account.unrealised_pnl)\n"
+            "    return hold()\n")
+
+    def _started(self, body, *, cash=40_000.0, qty=0):
+        s = us.load(PREAMBLE + body)
+        s.on_start(_ctx([], cash=cash, qty=qty))
+        return s
+
+    def test_the_budget_is_the_cash_the_bot_started_with(self):
+        s = self._started(self.SHOW, cash=40_000.0)
+        s.on_bar(_bar(100.0), _ctx([100.0], cash=40_000.0, equity=40_000.0))
+        m = s.monitors()
+        assert (m["budget"], m["start"], m["initial"]) == (40_000.0, 40_000.0, 0)
+
+    def test_assigned_shares_count_towards_the_start_and_can_be_sold(self):
+        s = self._started("def on_bar(bar, account):\n    return sell()\n", qty=300)
+        got = s.on_bar(_bar(100.0), _ctx([100.0], cash=40_000.0, qty=300))
+        assert [(g.action, g.quantity) for g in got] == [("SELL", 300)]
+        assert s._start_value == 40_000.0 + 300 * 100.0
+
+    def test_assigned_shares_have_no_entry_time(self):
+        s = self._started(self.SHOW, qty=300)
+        s.on_bar(_bar(100.0), _ctx([100.0], qty=300))
+        assert (s.monitors()["initial"], s.monitors()["entered"]) == (300, None)
+
+    def test_a_fill_that_opens_a_position_sets_the_entry_time(self):
+        s = self._started(self.SHOW)
+        s.on_fill(Fill(symbol=SYM, action="BUY", quantity=10, price=100.0,
+                       timestamp=T0), _ctx([100.0], qty=10))
+        s.on_bar(_bar(110.0, 1), _ctx([100.0, 110.0], qty=10))
+        assert s.monitors()["entered"] == str(T0)
+        assert s.monitors()["unrealised"] == pytest.approx(100.0)
+
+    def test_pnl_is_equity_against_the_start(self):
+        s = self._started(self.SHOW, cash=40_000.0)
+        s.on_bar(_bar(100.0), _ctx([100.0], cash=40_000.0, equity=42_000.0))
+        assert s.monitors()["pnl"] == pytest.approx(2_000.0)
+        assert s.monitors()["pct"] == pytest.approx(0.05)
+
+    def test_an_order_in_flight_is_pending(self):
+        s = self._started(self.SHOW)
+        ctx = _ctx([100.0])
+        ctx.pending = {SYM: "BUY"}
+        s.on_bar(_bar(100.0), ctx)
+        assert s.monitors()["pending"] == "BUY"
+
+
+class TestDayFigures:
+    """Session figures built from the bars, so a strategy need not rebuild them."""
+
+    SHOW = ("def on_bar(bar, account):\n"
+            "    watch(open=bar.day_open, vol=bar.day_volume, vwap=bar.vwap,\n"
+            "          prev=bar.prev_close, days=len(bar.daily_closes),\n"
+            "          vols=len(bar.volumes))\n"
+            "    return hold()\n")
+
+    def _feed(self, s, bars):
+        prices = []
+        for b in bars:
+            prices.append(b.close)
+            s.on_bar(b, _ctx(prices))
+
+    def _k(self, at, close, volume):
+        return Kbar(symbol=SYM, timestamp=at, open=close, high=close,
+                    low=close, close=close, volume=volume)
+
+    def test_the_day_so_far_is_summed_from_its_bars(self):
+        s = _loaded(self.SHOW)
+        self._feed(s, [self._k(T0, 100.0, 10), self._k(T0 + timedelta(minutes=1), 110.0, 30)])
+        m = s.monitors()
+        assert (m["open"], m["vol"], m["vols"]) == (100.0, 40, 2)
+        assert m["vwap"] == pytest.approx((100.0 * 10 + 110.0 * 30) / 40)
+
+    def test_a_new_day_starts_over_and_remembers_yesterday_close(self):
+        s = _loaded(self.SHOW)
+        next_day = T0 + timedelta(days=1)
+        self._feed(s, [self._k(T0, 100.0, 10), self._k(T0 + timedelta(minutes=1), 105.0, 10),
+                       self._k(next_day, 120.0, 5)])
+        m = s.monitors()
+        assert (m["open"], m["vol"], m["prev"], m["days"]) == (120.0, 5, 105.0, 1)
+
+    def test_there_is_no_previous_close_on_the_first_day(self):
+        s = _loaded(self.SHOW)
+        self._feed(s, [self._k(T0, 100.0, 10)])
+        assert (s.monitors()["prev"], s.monitors()["days"]) == (None, 0)
+
+    def test_a_bar_with_no_volume_leaves_vwap_at_the_close(self):
+        s = _loaded(self.SHOW)
+        self._feed(s, [self._k(T0, 100.0, 0)])
+        assert s.monitors()["vwap"] == 100.0
+
+
 class TestObservation:
 
     def test_watched_values_reach_monitors(self):

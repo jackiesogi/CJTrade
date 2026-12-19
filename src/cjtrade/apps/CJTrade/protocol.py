@@ -45,6 +45,7 @@ the way back, so an OrderAction comes back an OrderAction and not the bare
 string msgpack would otherwise hand you. Kbar is a plain class rather than a
 dataclass, so it has a tag of its own.
 """
+import json
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import fields
@@ -109,6 +110,21 @@ FEED_SYNC_REASON = "waiting for every bot"
 # How master hands each bot its secret at spawn: in the environment, not in
 # argv, which every process on the machine can read through ps.
 BOT_TOKEN_ENV = "CJ_BOT_TOKEN"
+
+# The shares assigned to a bot's SubAccount, as JSON {symbol: [qty, avg_cost]}.
+BOT_HOLDINGS_ENV = "CJ_BOT_HOLDINGS"
+
+
+def encode_holdings(holdings: dict) -> str:
+    """``{symbol: (qty, avg_cost)}`` as the BOT_HOLDINGS_ENV value."""
+    return json.dumps({s: [int(q), float(c)] for s, (q, c) in holdings.items()})
+
+
+def decode_holdings(text: str | None) -> dict[str, tuple[int, float]]:
+    """The BOT_HOLDINGS_ENV value back as ``{symbol: (qty, avg_cost)}``; {} when unset."""
+    if not text:
+        return {}
+    return {s: (int(q), float(c)) for s, (q, c) in json.loads(text).items()}
 
 
 def price_feed_address(port: int = DEFAULT_PRICE_FEED_PORT) -> str:
