@@ -238,7 +238,8 @@ class SubAccount:
         value = sum(p.market_value for p in positions)
         equity = cash + value
         return {
-            "budget": round(self.budget, 2), "cash": round(cash, 2),
+            "budget": round(self.budget, 2), "start_value": round(self.start_value, 2),
+            "cash": round(cash, 2),
             "reserved": round(reserved, 2), "equity": round(equity, 2),
             "pnl": round(equity - self.start_value, 2),
             "realised_pnl": round(realised, 2),

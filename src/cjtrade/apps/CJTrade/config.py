@@ -58,6 +58,17 @@ BOT_ROSTER: list[tuple[str, str, str, tuple[str, ...]]] = [
 ]
 BOT_DIR = Path(__file__).resolve().parent
 
+# What a person calls each built-in bot; bot_custom.py is named by its file.
+BOT_NAMES = {"bot_a.py": "Monthly DCA", "bot_b.py": "ADX regime switch",
+             "bot_c.py": "Bollinger mean reversion"}
+
+
+def bot_name(spec: "BotSpec") -> str:
+    """The strategy's human name, for the status API and FinHub."""
+    if spec.script == "bot_custom.py" and spec.extra:
+        return Path(spec.extra[0]).stem
+    return BOT_NAMES.get(spec.script, spec.bot_id)
+
 # Where a caller can hand in a roster instead of using the one above.
 #
 #     --roster=/path/to/roster.json

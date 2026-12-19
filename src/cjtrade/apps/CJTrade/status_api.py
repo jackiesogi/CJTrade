@@ -136,6 +136,7 @@ class EngineView:
     bots: list[str]
     accounts: Any = None         # RunAccounts -- each bot's SubAccount
     bot_symbols: dict = field(default_factory=dict)
+    bot_names: dict = field(default_factory=dict)   # bot -> strategy name
     # The one thing here that is not read-only: `await stop_bot(bot_id, reason)`
     # stops a bot mid-run. Named on the view like everything else so the whole
     # surface the HTTP layer can reach stays written down in one place.
@@ -261,6 +262,8 @@ def _bot_block(view: EngineView) -> dict:
         sub = view.accounts.of(bot_id) if view.accounts is not None else None
         if sub is not None and status is not None:
             status = dict(status, sub_account=sub.summary(prices))
+        if status is not None and bot_id in view.bot_names:
+            status = dict(status, name=view.bot_names[bot_id])
         if bot_id in stopped:
             # Reported alongside its last state rather than instead of it: a
             # bot that was switched off should still show what it was doing

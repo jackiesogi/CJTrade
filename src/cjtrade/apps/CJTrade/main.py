@@ -64,6 +64,7 @@ from cjtrade.apps.CJTrade.clocks import ReplayClock
 from cjtrade.apps.CJTrade.config import arenax_port
 from cjtrade.apps.CJTrade.config import assign_budgets
 from cjtrade.apps.CJTrade.config import assign_holdings
+from cjtrade.apps.CJTrade.config import bot_name
 from cjtrade.apps.CJTrade.config import BOT_ROSTER
 from cjtrade.apps.CJTrade.config import BotSpec
 from cjtrade.apps.CJTrade.config import build_parser
@@ -625,6 +626,7 @@ async def main(args: argparse.Namespace | None = None):
                 clock_name=clock_name, clock=clock, hub=hub, recorder=recorder,
                 registry=bot_registry, gate=gate, account_client=account_client,
                 bots=bots, accounts=accounts, bot_symbols=bot_symbols,
+                bot_names={s.bot_id: bot_name(s) for s in starting},
                 stop_bot=stop_bot,
             ),
             STATUS_PORT,

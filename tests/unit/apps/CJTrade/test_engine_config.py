@@ -105,6 +105,15 @@ def spec(bot_id, budget=None, holdings=None):
     return config.BotSpec(bot_id, "bot_b.py", "2357", (), budget, holdings)
 
 
+class TestBotName:
+    def test_a_built_in_bot_has_its_strategys_name(self):
+        assert config.bot_name(config.BotSpec("Bot_B", "bot_b.py", "2357")) == "ADX regime switch"
+
+    def test_a_custom_bot_is_named_by_its_strategy_file(self):
+        spec = config.BotSpec("U1", "bot_custom.py", "2317", ("/s/grid_trading.py",))
+        assert config.bot_name(spec) == "grid_trading"
+
+
 class TestAssignBudgets:
     def test_bots_without_a_budget_share_what_is_left(self):
         assert config.assign_budgets([spec("A", 400), spec("B"), spec("C")], 1000) == \

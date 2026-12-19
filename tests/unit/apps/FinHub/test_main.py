@@ -1139,6 +1139,15 @@ def test_a_live_bot_with_no_strategy_of_yours_is_still_listed(
     assert entry["strategy_id"] is None
 
 
+def test_a_built_in_bot_is_named_by_the_engine_not_by_its_id(
+        client, authed, monkeypatch):
+    _fake_live(monkeypatch, {"Bot_B": {"bar_index": 1, "balance": 1.0, "monitors": {},
+                                       "name": "ADX regime switch"}})
+    body = client.get("/api/v1/bots", headers=authed).json()
+    entry = next(b for b in body["bots"] if b["bot_id"] == "Bot_B")
+    assert entry["name"] == "ADX regime switch"
+
+
 def test_a_live_bot_is_matched_to_the_strategy_it_is_running(
         client, authed, fake_checker, monkeypatch):
     created = _new_strategy(client, authed, name="Running one", symbol="2317")

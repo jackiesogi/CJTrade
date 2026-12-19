@@ -180,7 +180,14 @@ class TestViews:
         view.registry.record(last, 3)
         bots = status_api._bot_block(view)
         assert bots["Bot_A"]["sub_account"]["equity"] == pytest.approx(1000 + 2 * 95.0)
+        assert bots["Bot_A"]["sub_account"]["start_value"] == 1180.0
         assert bots["Bot_B"] is None
+
+    def test_a_bot_carries_its_strategys_name(self):
+        view = make_view()
+        view.bot_names = {"Bot_A": "Grid trading", "Bot_B": "Never spoke"}
+        bots = status_api._bot_block(view)
+        assert bots["Bot_A"]["name"] == "Grid trading" and bots["Bot_B"] is None
 
     def test_a_bot_that_never_reported_is_null_not_missing(self):
         bots = status_api._bot_block(make_view())
