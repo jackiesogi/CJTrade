@@ -504,7 +504,7 @@ def _bot_row(bot_id: Optional[str], status: Optional[dict], *,
         # strategy being renamed or deleted.
         "name": (slot.strategy if slot and slot.strategy
                  else (status or {}).get("name") or bot_id),
-        "symbol": (slot.symbol if slot else ""),
+        "symbol": (slot.symbol if slot else (status or {}).get("symbol", "")),
         "live": True,
         # Not a strategy of ours: no flag to report, nothing here switches it off.
         "enabled": None,
