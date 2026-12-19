@@ -749,3 +749,20 @@ class TestClockHandBack:
         mw.resume_time_progress = refuse
         r = run(clock=clocks.ReplayClock(mw, stamps(3)))()
         assert r.reports            # the report was still produced
+
+
+class TestCli:
+    def test_the_engine_prints_its_banner_before_it_starts(self, monkeypatch, capfd):
+        started = []
+
+        async def fake_main(args):
+            started.append(args)
+        monkeypatch.setattr(engine, "main", fake_main)
+        engine.cli(["--watch-list=2330"])
+        out = capfd.readouterr().out
+        assert engine.ENGINE_BANNER.splitlines()[0] in out and len(started) == 1
+
+    def test_help_prints_no_banner(self, capfd):
+        with pytest.raises(SystemExit):
+            engine.cli(["--help"])
+        assert engine.ENGINE_BANNER.splitlines()[0] not in capfd.readouterr().out

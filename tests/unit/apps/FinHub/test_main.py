@@ -635,23 +635,6 @@ def test_a_real_run_attaches_to_the_server_and_starts_only_the_engine(tmp_path):
     assert spawned[0][2] is not None     # always with a roster
 
 
-def test_the_engine_log_opens_with_its_banner_under_the_start_line(tmp_path, monkeypatch):
-    from cjtrade.apps.FinHub.clients import RunSupervisor
-    from types import SimpleNamespace as NS
-    from cjtrade.apps.FinHub.clients import supervisor
-    monkeypatch.setattr(supervisor.subprocess, "Popen", lambda *a, **k: NS(pid=1))
-    sup = RunSupervisor(log_dir=tmp_path)
-    sup._log_path = tmp_path / "run.log"
-    sup._spawn("engine", ["cjtrade", "--x"], {})
-    sup._spawn("broker", ["arenaxd"], {})
-    lines = sup._log_path.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, l in enumerate(lines) if l.startswith("===== engine started"))
-    banner = supervisor.ENGINE_BANNER.splitlines()
-    assert lines[start + 1:start + 1 + len(banner)] == banner
-    assert lines[start + 1 + len(banner)] == "$ cjtrade --x"
-    assert lines.count(banner[0]) == 1          # the broker gets none
-
-
 def test_finhub_never_spawns_a_real_broker(tmp_path):
     from cjtrade.apps.FinHub.clients import RunSupervisor
     sup = RunSupervisor(log_dir=tmp_path)
