@@ -460,8 +460,10 @@ input:focus, select:focus, textarea:focus {
 .bot-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
 .bot-note { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 12px; line-height: 1.45; }
 .bot-warn { margin-top: 8px; color: var(--warn); font-size: 12px; }
-.bot-pnl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px;
-           padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--rule); }
+.bot-note.bad-text { color: var(--bad); }
+.bot-pnl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 10px; }
+.bot-pnl > div { min-width: 0; }
+.bot-pnl .tile-value, .bot-pnl .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-pnl .tile-value { font-variant-numeric: tabular-nums; }
 
 .list-item {
