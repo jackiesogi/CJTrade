@@ -86,6 +86,9 @@
     --btn-hover:    var(--hover);
     color-scheme: light;
     --sidebar-rail: 56px;   /* collapsed: icons only */
+    --banner: 0px;          /* the real-money banner, when shown */
+    --real-bg:     #f8ddd3;
+    --real-stripe: rgba(194, 49, 15, 0.24);
 }
 
 * { box-sizing: border-box; }
@@ -136,9 +139,27 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 .brand-name { font-size: 18px; line-height: 28px; font-weight: 800; letter-spacing: -0.025em; color: var(--ink); }
 .brand-sub { font-size: 10px; line-height: 16px; font-weight: 500; color: var(--brand-sub); }
 
+/* ── real-money banner ──────────────────────────────────────────────────────
+ * Shown whenever FinHub talks to a real ArenaX backend: orders move the
+ * real brokerage account. Not dismissible on purpose. */
+:root.real-money { --banner: 28px; }
+.real-banner {
+    position: sticky; top: 0; z-index: 41;
+    height: var(--banner); overflow: hidden;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 0 16px;
+    background: var(--real-bg) repeating-linear-gradient(45deg,
+        transparent 0 10px, var(--real-stripe) 10px 20px);
+    border-bottom: 1px solid var(--bad-rule);
+    color: var(--bad); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.real-banner .muted { font-weight: 500; }
+:root:not(.real-money) .real-banner { display: none; }
+@media (max-width: 639px) { .real-banner .muted { display: none; } }
+
 /* ── top bar ─────────────────────────────────────────────────────────────── */
 .topbar {
-    position: sticky; top: 0; z-index: 40;
+    position: sticky; top: var(--banner); z-index: 40;
     height: var(--topbar);
     background: var(--panel);
     border-bottom: 1px solid var(--rule);
@@ -155,7 +176,7 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 .clock { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 
 /* ── shell ───────────────────────────────────────────────────────────────── */
-.shell { display: flex; height: calc(100vh - var(--topbar)); }
+.shell { display: flex; height: calc(100vh - var(--topbar) - var(--banner)); }
 .main { flex: 1; min-width: 0; overflow-y: auto; }
 
 .sidebar {
@@ -239,7 +260,7 @@ h1, h2, h3, h4, p, dl, dd, ul { margin: 0; }
 }
 @media (max-width: 1023px) {
     .sidebar {
-        position: fixed; top: var(--topbar); bottom: 0; left: 0;
+        position: fixed; top: calc(var(--topbar) + var(--banner)); bottom: 0; left: 0;
         z-index: 30; max-width: 86vw;
         transform: translateX(-100%);
         transition: transform 180ms ease-out;
@@ -584,6 +605,8 @@ input:focus, select:focus, textarea:focus {
     --chart-price: #7a8390;
     --chart-price-fill: rgba(122, 131, 144, 0.12);
     --warn-lamp: #e0a443;
+    --real-bg:     var(--bad-bg);
+    --real-stripe: rgba(255, 107, 90, 0.18);
     --accent:       #2f81f7;   /* tech blue */
     --accent-hover: #4c94f8;
     --on-accent:    #ffffff;
