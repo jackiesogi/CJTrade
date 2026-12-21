@@ -261,9 +261,20 @@ function setLamp(id, state) {
     if (el) el.className = `lamp ${['up', 'warn', 'down'].includes(state) ? state : 'down'}`;
 }
 
+/* The real-money banner: on while the broker FinHub talks to, or the run in
+ * flight, is a real backend. Either alone is enough. */
+const realSeen = {broker: false, run: false};
+function markReal(source, isReal) {
+    realSeen[source] = !!isReal;
+    document.documentElement.classList.toggle('real-money', realSeen.broker || realSeen.run);
+}
+
 async function loadBrokerLamp() {
     try {
         const body = await api('/api/v1/broker/health');
+        // Only a reachable server says what it is; an unreachable one keeps
+        // the last answer rather than hiding the warning.
+        if (body.available) markReal('broker', body.backend === 'real');
         if (!body.available) { setLamp('lampBroker', 'down'); return; }
         setLamp('lampBroker',
                 body.data_readiness === 'all_set' ? 'up' : 'warn');
@@ -278,11 +289,13 @@ async function loadStatus() {
     if (!body.available) {
         setLamp('lampEngine', 'down');
         lastStatus = null;
+        markReal('run', false);
         renderNoRun(body.supervisor);
         return;
     }
     setLamp('lampEngine', 'up');
     lastStatus = body.status;
+    markReal('run', ((body.status || {}).config || {}).backend_mode === 'real');
     renderStatus(body.status, body.supervisor);
 }
 
