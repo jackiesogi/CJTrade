@@ -694,6 +694,37 @@ async def broker_fills(session_id: Optional[str] = None,
     return await _broker_call(broker_client.fills(session_id=session_id))
 
 
+@app.get("/api/v1/positions/{symbol}/history", tags=["Broker"])
+async def position_history(symbol: str,
+                           begin: str = "2000-01-01", end: str = "2100-01-01",
+                           current_user: models.User = Depends(get_current_user)):
+    """A position's executed buy/sell legs, with source, and a reconciliation.
+
+    The legs are what the broker can report; the reconciliation compares their
+    net quantity against the current holding, and flags any shortfall (entry
+    legs from before the broker's window, or trades placed outside CJTrade) as
+    source unknown.
+    """
+    code = symbol.strip().upper()
+    records = await _broker_call(broker_client.history(begin, end, symbol=code))
+    account = await _broker_call(broker_client.account())
+    held = 0
+    for p in account.get("positions") or []:
+        if str(p.get("symbol")) == code:
+            held = int(p.get("quantity") or 0)
+            break
+    net = sum(r["quantity"] if r["action"] == "BUY" else -r["quantity"]
+              for r in records)
+    unaccounted = held - net
+    recon = {"current_quantity": held, "net_from_history": net,
+             "unaccounted_quantity": unaccounted}
+    if unaccounted:
+        recon["note"] = (
+            "部分數量無交易明細，來源不明 (older than the broker's window, "
+            "or placed outside CJTrade)")
+    return {"symbol": code, "records": records, "reconciliation": recon}
+
+
 @app.get("/api/v1/broker/snapshot", tags=["Broker"])
 async def broker_snapshot(symbols: str,
                           current_user: models.User = Depends(get_current_user)):

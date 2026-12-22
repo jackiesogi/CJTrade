@@ -18,6 +18,9 @@ let kbarsChart = null;
 let selectedRunId = null;
 let openBotId = null;
 let lastStatus = null;
+/* Positions page: the symbol whose history is expanded inline, its cached rows,
+ * and the fetched history (null while loading). */
+let posState = { symbol: null, positions: [], history: null };
 
 /* ── auth & transport ─────────────────────────────────────────────────────── */
 
@@ -1149,6 +1152,19 @@ async function loadAccount() {
     upnlEl.textContent = signed(upnl);
     upnlEl.className = `stat-value ${pnlClass(upnl)}`;
 
+    posState.positions = positions;
+    if (!positions.length) {
+        posState.symbol = null;
+    } else if (!positions.some(p => String(p.symbol) === posState.symbol)) {
+        posState.symbol = null;              // the open one is gone (sold out)
+    }
+    renderPositions();
+}
+
+/* Row per position; click one to expand its trade history inline below it. */
+function renderPositions() {
+    const tbody = document.getElementById('positionsTable');
+    const positions = posState.positions;
     if (!positions.length) {
         emptyRow(tbody, 7, 'No positions. Buy something from Manual Trade, or start a run.');
         return;
@@ -1156,7 +1172,9 @@ async function loadAccount() {
     tbody.innerHTML = positions.map(p => {
         const base = (p.avg_cost || 0) * (p.quantity || 0);
         const ret = base ? (p.unrealized_pnl / base) * 100 : null;
-        return `<tr>
+        const sym = String(p.symbol);
+        const open = posState.symbol === sym;
+        return `<tr class="clickable${open ? ' selected' : ''}" onclick="selectPosition('${esc(sym)}')">
             <td class="mono strong">${esc(p.symbol)}</td>
             <td class="r num">${int(p.quantity)}</td>
             <td class="r num hide-md">${num(p.avg_cost)}</td>
@@ -1164,8 +1182,57 @@ async function loadAccount() {
             <td class="r num">${num(p.market_value)}</td>
             <td class="r num ${pnlClass(p.unrealized_pnl)}">${signed(p.unrealized_pnl)}</td>
             <td class="r num hide-sm ${pnlClass(ret)}">${ret === null ? '—' : signed(ret) + '%'}</td>
-        </tr>`;
+        </tr>${open ? positionDetailRow() : ''}`;
     }).join('');
+}
+
+/* The expanded row under the selected position: its buy/sell legs + reconcile. */
+function positionDetailRow() {
+    let inner;
+    if (posState.history === null) {
+        inner = `<p class="muted">Loading trade history…</p>`;
+    } else {
+        const recs = posState.history.records || [];
+        const recon = posState.history.reconciliation || {};
+        const rows = recs.length ? recs.map(r => `<tr>
+            <td class="num muted">${esc(r.timestamp || '—')}</td>
+            <td class="${r.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(r.action)}</td>
+            <td class="r num">${int(r.quantity)}</td>
+            <td class="r num">${num(r.price)}</td>
+            <td class="r num hide-sm">${num(r.fee)}</td>
+            <td class="r num hide-sm">${num(r.tax)}</td>
+            <td class="r num ${pnlClass(r.pnl)}">${r.pnl === null || r.pnl === undefined ? '—' : signed(r.pnl)}</td>
+            <td><span class="src-badge src-${esc(r.source)}">${esc(r.source)}</span></td>
+        </tr>`).join('') : `<tr><td colspan="8" class="muted">No recorded legs in range.</td></tr>`;
+        const note = recon.unaccounted_quantity
+            ? `<p class="recon-note">⚠ ${int(recon.unaccounted_quantity)} 股無明細，來源不明 — `
+              + `holding ${int(recon.current_quantity)}, history nets ${int(recon.net_from_history)}.</p>`
+            : '';
+        inner = `<table class="tbl sub-tbl"><thead><tr>
+            <th>Time</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th>
+            <th class="r hide-sm">Fee</th><th class="r hide-sm">Tax</th>
+            <th class="r">P&amp;L</th><th>Source</th></tr></thead>
+            <tbody>${rows}</tbody></table>${note}`;
+    }
+    return `<tr class="pos-detail"><td colspan="7"><div class="pos-detail-body">${inner}</div></td></tr>`;
+}
+
+async function selectPosition(symbol) {
+    if (posState.symbol === symbol) {        // toggle closed
+        posState.symbol = null;
+        posState.history = null;
+        renderPositions();
+        return;
+    }
+    posState.symbol = symbol;
+    posState.history = null;
+    renderPositions();                       // shows "Loading…"
+    try {
+        posState.history = await api(`/api/v1/positions/${encodeURIComponent(symbol)}/history`);
+    } catch (e) {
+        posState.history = { records: [], reconciliation: {}, error: e.message };
+    }
+    if (posState.symbol === symbol) renderPositions();   // still the open one
 }
 
 /* An order's state as a status dot: done is green, resting is amber, and the

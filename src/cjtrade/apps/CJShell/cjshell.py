@@ -133,7 +133,10 @@ class BuyCommand(CommandBase):
         intraday_odd = bool(int(args[3])) if len(args) > 3 else True
 
         out.info(f"Buying {quantity} shares of {symbol} at {price} (intraday_odd={intraday_odd})")
-        order_result = client.buy_stock(symbol, quantity=quantity, price=price, intraday_odd=intraday_odd)
+        # A shell order is a person's manual order (手動單).
+        order_result = client.buy_stock(symbol, quantity=quantity, price=price,
+                                        intraday_odd=intraday_odd,
+                                        opt_field={"source": "manual"})
         out.info(f"Order result: {order_result}")
 
 
@@ -153,7 +156,10 @@ class SellCommand(CommandBase):
         intraday_odd = bool(int(args[3])) if len(args) > 3 else True
 
         out.info(f"Selling {quantity} shares of {symbol} at {price} (intraday_odd={intraday_odd})")
-        order_result = client.sell_stock(symbol, quantity=quantity, price=price, intraday_odd=intraday_odd)
+        # A shell order is a person's manual order (手動單).
+        order_result = client.sell_stock(symbol, quantity=quantity, price=price,
+                                         intraday_odd=intraday_odd,
+                                         opt_field={"source": "manual"})
         out.info(f"Order result: {order_result}")
 
 

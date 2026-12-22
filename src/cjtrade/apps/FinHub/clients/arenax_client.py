@@ -24,6 +24,7 @@ from typing import Optional
 
 import httpx
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.models.order import source_of
 
 from ._segments import ORDER_ID
 from ._segments import segment
@@ -145,6 +146,47 @@ class ArenaXClient:
             "final_balance": body.get("final_balance", 0.0),
             "fill_history": history,
         }
+
+    async def history(self, begin: str, end: str,
+                      symbol: Optional[str] = None) -> list:
+        """Executed legs as history rows (one per fill), with source attribution.
+
+        Each row: symbol, action, quantity (unsigned), price, timestamp, fee,
+        tax, source and ref. A dated leg outside [begin, end] is dropped; an
+        undated seed (a live-sync holding) is kept. With `symbol`, only that
+        symbol's legs. This is the ArenaX counterpart of
+        ``AccountClient.get_history``.
+        """
+        body = await self._request("GET", "/api/v1/account/fills")
+        rows = []
+        for f in body.get("fill_history") or []:
+            if symbol and str(f.get("symbol")) != str(symbol):
+                continue
+            raw = f.get("time")
+            day = None
+            if isinstance(raw, str):
+                try:
+                    day = datetime.fromisoformat(raw).date().isoformat()
+                except ValueError:
+                    day = None
+            if day is not None and not (begin <= day <= end):
+                continue
+            qty = int(f.get("quantity") or 0)
+            action = f.get("action") or ("BUY" if qty >= 0 else "SELL")
+            rows.append({
+                "symbol": f.get("symbol", ""),
+                "action": str(action),
+                "quantity": abs(qty),
+                "price": float(f.get("price") or 0.0),
+                "timestamp": raw if day is not None else None,
+                "fee": float(f.get("commission") or 0.0),
+                "tax": float(f.get("tax") or 0.0),
+                "source": source_of({"source": f.get("source"),
+                                     "bot_id": f.get("bot_id")}),
+                "ref": str(f.get("id") or f.get("order_id") or ""),
+            })
+        rows.sort(key=lambda r: (r["timestamp"] or ""))
+        return rows
 
     # ── orders  (shell: buy, sell, cancel) ────────────────────────────────────
 
