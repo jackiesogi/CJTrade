@@ -481,6 +481,23 @@ class TestDrift:
         assert not any("SubAccounts disagree" in m for m in caplog.messages)
 
 
+class TestDriftBaseline:
+    def test_an_account_updated_in_place_still_drifts_from_its_start(self, run, caplog):
+        """AccountClient returns one state object and updates it on every read."""
+        account = FakeAccount(states=[1000, 1000, 900, 900])
+        shared = SimpleNamespace(balance=0, positions=[])
+        read = account.get_account_state
+
+        def in_place():
+            fresh = read()
+            shared.balance, shared.positions = fresh.balance, fresh.positions
+            return shared
+        account.get_account_state = in_place
+        run(bars=4, account=account)()
+        lines = [m for m in caplog.messages if "SubAccounts disagree" in m]
+        assert len(lines) == 1 and "cash moved -100.00" in lines[0]
+
+
 class TestQuietBots:
     def test_a_bot_that_never_answers_the_handshake_does_not_stop_the_run(self, run):
         wire = FakeWire({"Bot_A": "2330", "Bot_B": "2330"}, handshakes={"Bot_A"},

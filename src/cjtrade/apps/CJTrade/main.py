@@ -45,6 +45,7 @@ Pick one with CLOCK below.
 """
 import argparse
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -257,7 +258,9 @@ async def main(args: argparse.Namespace | None = None):
     # Cash and holdings from ONE read, which must succeed: every later number
     # is measured from it, and drift is checked against it.
     try:
-        start = await asyncio.to_thread(account_client.get_account_state)
+        # A copy: the client updates one state object in place on every read,
+        # and drift is measured from this one.
+        start = copy.deepcopy(await asyncio.to_thread(account_client.get_account_state))
     except Exception as e:
         log.error("account unreadable at start, aborting: %s", e)
         account_client.disconnect()
