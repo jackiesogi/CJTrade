@@ -191,3 +191,24 @@ class TestWarmupOption:
     def test_a_negative_count_is_refused(self):
         with pytest.raises(SystemExit):
             config.build_parser().parse_args(["--warmup-bars=-1"])
+
+
+class TestDecisionLog:
+    def test_a_decision_is_logged_only_when_it_changes(self):
+        seen, last = [], None
+        for d in ["warming up", "warming up", "buy: touch", "buy: touch", "hold"]:
+            changed = bot_runner.decision_changed({"last_decision": d}, last)
+            if changed is not None:
+                seen.append(changed)
+                last = changed
+        assert seen == ["warming up", "buy: touch", "hold"]
+
+    def test_numbers_alone_do_not_count_as_a_change(self):
+        assert bot_runner.decision_changed(
+            {"last_decision": "warming up: 4 of 19 bars"}, "warming up: 3 of 19 bars") is None
+        assert bot_runner.decision_changed(
+            {"last_decision": "NEUTRAL (strength=25.0): price 424.50"},
+            "TREND (strength=42.9): price 424.00") == "NEUTRAL (strength=25.0): price 424.50"
+
+    def test_no_decision_logs_nothing(self):
+        assert bot_runner.decision_changed({}, None) is None

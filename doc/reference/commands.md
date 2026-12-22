@@ -79,8 +79,9 @@ ignored. See
 | `--roster=FILE` | `BOT_ROSTER` | a JSON list of `{"bot_id", "script", "symbol", "extra"}` |
 | `--warmup-bars=N` | 300 | closed 1m bars from before the run each bot gets as history; `0` starts cold |
 
-Writes `engine_<session>.pkl` (the result), `.html` (the report) and
-`.equity.jsonl` to the reports folder. Status page while running:
+Writes `engine_<session>.pkl` (the result), `.html` (the report),
+`.equity.jsonl` and `.bots.json` (each bot's SubAccount at the end: P&L,
+fills, signals) to the reports folder. Status page while running:
 <http://127.0.0.1:8898/status>.
 
 ## `preload-prices` {#preload-prices}
