@@ -12,6 +12,7 @@ FinHub — see clients/__init__.py for why that is the whole design and not a
 detail.
 """
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,7 @@ from cjtrade.apps.FinHub.clients.supervisor import REAL_MODE
 from cjtrade.apps.FinHub.config import settings
 from cjtrade.apps.FinHub.database import engine as db_engine
 from cjtrade.apps.FinHub.database import get_db
+from cjtrade.pkgs import paths
 from cjtrade.pkgs.logger import get_logger
 from fastapi import Depends
 from fastapi import FastAPI
@@ -149,6 +151,7 @@ def _ensure_schema() -> None:
         ("runs", "interval"): "VARCHAR NOT NULL DEFAULT '1m'",
         # Null on older rows: their market time was never recorded.
         ("manual_orders", "market_time"): "VARCHAR",
+        ("runs", "bot_results"): "TEXT",
     }
 
     inspector = inspect(db_engine)
@@ -300,6 +303,20 @@ def _finalise_run(run: models.Run, status: dict, trips: dict,
     run.fills = trips.get("fills")
     run.round_trips = trips.get("closed")
     run.win_rate = trips.get("win_rate_pct")
+    if run.session_id and run.bot_results is None:
+        run.bot_results = _read_bot_results(run.session_id)
+
+
+def _read_bot_results(session_id: str) -> Optional[str]:
+    """The engine's per-bot results file for a session, as JSON text, or None."""
+    path = paths.reports_dir() / f"engine_{session_id[:8]}.bots.json"
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if body.get("session_id") != session_id or not isinstance(body.get("bots"), list):
+        return None
+    return json.dumps(body["bots"])
 
 
 def _audit(db: Session, user: models.User, action: str, target: str = "",
@@ -1004,6 +1021,44 @@ async def stop_run(run_id: int, db: Session = Depends(get_db),
     _audit(db, current_user, "STOP_RUN", str(run_id), str(result))
     db.commit()
     return result
+
+
+# Not DELETE /runs/{id}: that stops the run in flight.
+@app.post("/api/v1/runs/{run_id}/remove", status_code=204, tags=["Runs"])
+def remove_run(run_id: int, db: Session = Depends(get_db),
+               current_user: models.User = Depends(get_current_user)):
+    """Remove a run from the list. Its log, strategy files and reports stay on disk.
+
+    A run still in flight is refused: stop it first.
+    """
+    run = db.get(models.Run, run_id)
+    if run is None or run.owner_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    if run.ended_at is None or (supervisor.engine_alive and supervisor.run_id == run_id):
+        raise HTTPException(status_code=409, detail="This run is still in flight; stop it first.")
+    target = f"run {run.id} ({run.mode} {run.symbols}, {run.status})"
+    db.delete(run)
+    _audit(db, current_user, "DELETE_RUN", str(run_id), target)
+    db.commit()
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/runs/{run_id}/bots", tags=["Runs"])
+def run_bots(run_id: int, db: Session = Depends(get_db),
+             current_user: models.User = Depends(get_current_user)):
+    """Each bot's result for a finished run: its SubAccount at the end."""
+    run = db.get(models.Run, run_id)
+    if run is None or run.owner_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    raw = run.bot_results
+    if raw is None and run.ended_at is not None and run.session_id:
+        # A run that ended before FinHub saw the file; it may be there now.
+        raw = _read_bot_results(run.session_id)
+        if raw is not None:
+            run.bot_results = raw
+            db.commit()
+    return {"run_id": run.id, "available": raw is not None,
+            "bots": json.loads(raw) if raw else []}
 
 
 @app.get("/api/v1/runs/{run_id}/log", response_class=PlainTextResponse,

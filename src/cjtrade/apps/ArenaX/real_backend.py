@@ -175,6 +175,7 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
             "tax": round(tax, 2),
             "time": datetime.now().isoformat(),
             "session_id": (order.opt_field or {}).get("session_id"),
+            "bot_id": (order.opt_field or {}).get("bot_id"),
         })
         log.info("order %s executed %d @ %.4f", order.id, quantity, value / quantity)
 

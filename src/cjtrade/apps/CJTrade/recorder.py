@@ -245,3 +245,44 @@ def print_run_report(result: BacktestResult, open_browser: bool = True) -> None:
                            title=f"Trading engine — {sid}")
     except Exception as e:
         log_report.warning("no HTML tearsheet: %s", e)
+
+
+# ── per-bot results ─────────────────────────────────────────────────────────
+
+def bot_results(accounts: RunAccounts, latest: dict, names: dict, symbols: dict,
+                stopped: dict) -> list[dict]:
+    """One row per bot: its SubAccount at the end, marked at its last close."""
+    prices = {symbols[b]: s.close for b, s in latest.items()
+              if b in symbols and getattr(s, "close", 0)}
+    rows = []
+    for bot_id, sub in accounts.accounts.items():
+        status = latest.get(bot_id)
+        mon = (getattr(status, "monitors", None) or {}) if status else {}
+        row = {"bot_id": bot_id, "name": names.get(bot_id, bot_id),
+               "symbol": symbols.get(bot_id, ""),
+               "bars_seen": getattr(status, "bars_seen", 0) if status else 0,
+               "signals": mon.get("signals_emitted"),
+               "stopped": stopped.get(bot_id)}
+        row.update(sub.summary(prices))
+        rows.append(row)
+    return rows
+
+
+def write_bot_results(session_id: str, rows: list[dict]) -> Path | None:
+    """Log one line per bot and save the rows as ``engine_<sid>.bots.json``."""
+    for r in rows:
+        log_report.info(
+            "bot %s (%s, %s): pnl=%.2f realised=%.2f unrealised=%.2f equity=%.2f "
+            "start=%.2f fills=%d round_trips=%d signals=%s",
+            r["bot_id"], r["name"], r["symbol"], r["pnl"], r["realised_pnl"],
+            r["unrealised_pnl"], r["equity"], r["start_value"], r["fills"],
+            r["round_trips"], "-" if r["signals"] is None else r["signals"])
+    path = paths.reports_dir() / f"engine_{session_id[:8]}.bots.json"
+    try:
+        path.write_text(json.dumps({"session_id": session_id, "bots": rows}, indent=2),
+                        encoding="utf-8")
+    except OSError as e:
+        log_report.warning("per-bot results not saved: %s", e)
+        return None
+    log_report.info("per-bot results: %s", path)
+    return path

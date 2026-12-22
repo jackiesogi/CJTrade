@@ -7,9 +7,11 @@ constants in clients/arenax_client.py and are asserted here so a careless edit
 to them fails something.
 """
 import asyncio
+import json
 import os
 import tempfile
 import uuid
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1665,3 +1667,91 @@ def test_strategy_and_engine_bots_are_rows_of_the_same_shape():
 def test_an_engine_bot_with_no_slot_is_named_by_its_id():
     row = main._bot_row("Bot_Z", None)
     assert (row["name"], row["symbol"]) == ("Bot_Z", "")
+
+
+# ── per-bot results ─────────────────────────────────────────────────────────
+
+def _finished_run(client, authed, session_id):
+    me = client.get("/api/v1/auth/me", headers=authed).json()
+    with _Session() as db:
+        run = main.models.Run(owner_id=me["id"], status="finished", symbols="2330",
+                              mode="backtest", session_id=session_id,
+                              ended_at=datetime.utcnow())
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        return run.id
+
+
+def _write_bots_file(session_id, bots):
+    from cjtrade.pkgs import paths
+    path = paths.reports_dir() / f"engine_{session_id[:8]}.bots.json"
+    path.write_text(json.dumps({"session_id": session_id, "bots": bots}), encoding="utf-8")
+
+
+def test_a_finished_runs_bots_come_from_the_engines_results_file(client, authed):
+    sid = uuid.uuid4().hex
+    _write_bots_file(sid, [{"bot_id": "Bot_U1", "name": "Grid", "pnl": 12.5}])
+    run_id = _finished_run(client, authed, sid)
+    body = client.get(f"/api/v1/runs/{run_id}/bots", headers=authed).json()
+    assert body["available"] is True and body["bots"][0]["name"] == "Grid"
+    with _Session() as db:                       # kept on the row once read
+        assert json.loads(db.get(main.models.Run, run_id).bot_results)[0]["pnl"] == 12.5
+
+
+def test_a_results_file_from_another_session_is_not_taken(client, authed):
+    sid = uuid.uuid4().hex
+    _write_bots_file(sid[:8] + "f" * 24, [{"bot_id": "X"}])    # same 8-char stem
+    run_id = _finished_run(client, authed, sid)
+    assert client.get(f"/api/v1/runs/{run_id}/bots", headers=authed).json() == \
+        {"run_id": run_id, "available": False, "bots": []}
+
+
+def test_finalising_a_run_stores_its_bot_results():
+    sid = uuid.uuid4().hex
+    _write_bots_file(sid, [{"bot_id": "B", "pnl": -3.0}])
+    run = main.models.Run(status="running", session_id=sid)
+    main._finalise_run(run, {}, {}, 0, "")
+    assert json.loads(run.bot_results) == [{"bot_id": "B", "pnl": -3.0}]
+
+
+# ── deleting a run ──────────────────────────────────────────────────────────
+
+def test_deleting_a_finished_run_removes_it_and_keeps_its_log(client, authed, tmp_path):
+    log = tmp_path / "run.log"
+    log.write_text("[INF] hello\n")
+    run_id = _finished_run(client, authed, uuid.uuid4().hex)
+    with _Session() as db:
+        db.get(main.models.Run, run_id).log_path = str(log)
+        db.add(main.models.BotSlot(run_id=run_id, bot_id="B", strategy="s", symbol="2330"))
+        db.commit()
+    resp = client.post(f"/api/v1/runs/{run_id}/remove", headers=authed)
+    assert resp.status_code == 204, resp.text
+    assert client.get(f"/api/v1/runs/{run_id}", headers=authed).status_code == 404
+    assert log.read_text() == "[INF] hello\n"
+    with _Session() as db:
+        assert db.query(main.models.BotSlot).filter_by(run_id=run_id).count() == 0
+        assert db.query(main.models.AuditLog).filter_by(action="DELETE_RUN", target=str(run_id)).count() == 1
+
+
+def test_a_run_still_in_flight_cannot_be_deleted(client, authed):
+    me = client.get("/api/v1/auth/me", headers=authed).json()
+    with _Session() as db:
+        run = main.models.Run(owner_id=me["id"], status="running", symbols="2330", mode="backtest")
+        db.add(run)
+        db.commit()
+        run_id = run.id
+    assert client.post(f"/api/v1/runs/{run_id}/remove", headers=authed).status_code == 409
+
+
+def test_someone_elses_run_is_not_found(client, authed):
+    with _Session() as db:
+        other = main.models.User(username=f"other_{uuid.uuid4().hex[:8]}",
+                                 email=f"{uuid.uuid4().hex[:8]}@x.io", hashed_password="x")
+        db.add(other)
+        db.commit()
+        run = main.models.Run(owner_id=other.id, status="finished", ended_at=datetime.utcnow())
+        db.add(run)
+        db.commit()
+        run_id = run.id
+    assert client.post(f"/api/v1/runs/{run_id}/remove", headers=authed).status_code == 404

@@ -38,6 +38,7 @@ the same type, with the same meaning, that BacktestEngine feeds a strategy, so
 a strategy cannot tell the two runners apart.
 """
 import os
+import re
 import signal
 import sys
 import time
@@ -196,6 +197,24 @@ def warm_up(strategy: BaseStrategy, bars: list[Kbar], price_history: dict,
     return len(bars)
 
 
+_NUMBER = re.compile(r"-?\d+(?:[.,]\d+)*")
+
+
+def decision_changed(monitors: dict, last: str | None) -> str | None:
+    """The strategy's last_decision when its wording differs from `last`, else None.
+
+    Numbers are ignored in the comparison, so "warming up: 3 of 19 bars" and
+    a price that moves inside the same hold are one line, not one per bar.
+    """
+    now = monitors.get("last_decision") if monitors else None
+    if not now:
+        return None
+    now = str(now)
+    if last is not None and _NUMBER.sub("#", now) == _NUMBER.sub("#", last):
+        return None
+    return now
+
+
 def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
     """Turn a strategy Signal into the Order master should place.
 
@@ -314,6 +333,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
     silent_since: float | None = None
     feed_held = False            # master has told us the market is shut
     warmed = False               # a PriceHistory was taken (once, before bar 0)
+    last_decision: str | None = None
     # Set when master tells this bot to stop, so the last log line says who
     # ended the run rather than leaving it looking like a crash.
     stopped_by: str | None = None
@@ -516,6 +536,11 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
 
             # After the signals, so the status reflects the orders this bar
             # produced rather than the state just before them.
+            monitors = strategy.monitors()
+            changed = decision_changed(monitors, last_decision)
+            if changed is not None:
+                log.info("%s%s", _at(bar.timestamp), changed)
+                last_decision = changed
             push_socket.send(protocol.encode(BotStatus(
                 bot_id=bot_id,
                 seq=last_seq,
@@ -526,7 +551,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                 bars_dropped=bars_dropped,
                 inflight={s: f.order_id[:8] for s, f in inflight.items()},
                 balance=ledger.balance,
-                monitors=protocol.wire_safe(strategy.monitors()),
+                monitors=protocol.wire_safe(monitors),
                 # The price this bar, always, whatever the strategy chose to
                 # expose. A chart of indicator values with no price to read
                 # them against is not a chart, and this is the only process

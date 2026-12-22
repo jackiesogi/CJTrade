@@ -76,8 +76,10 @@ from cjtrade.apps.CJTrade.fleet import await_bots
 from cjtrade.apps.CJTrade.fleet import BotRegistry
 from cjtrade.apps.CJTrade.fleet import handle_bot_messages
 from cjtrade.apps.CJTrade.fleet import publish_report
+from cjtrade.apps.CJTrade.recorder import bot_results
 from cjtrade.apps.CJTrade.recorder import print_run_report
 from cjtrade.apps.CJTrade.recorder import RunRecorder
+from cjtrade.apps.CJTrade.recorder import write_bot_results
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs import paths
@@ -714,6 +716,13 @@ async def main(args: argparse.Namespace | None = None):
         # going, and the fill count alone would not show that.
         for bot_id in bots:
             log_bots.info("%s", bot_registry.summary_line(bot_id))
+        # Each bot's own result, kept after the run (#83's SubAccounts).
+        try:
+            write_bot_results(session_id, bot_results(
+                accounts, bot_registry.latest, {s.bot_id: bot_name(s) for s in starting},
+                bot_symbols, dict(getattr(bot_registry, "stopped", {}) or {})))
+        except Exception as e:
+            log_report.error("per-bot results failed: %s", e)
         log.info("engine terminated")
 
         # After the bots are gone so the report is not interleaved with their

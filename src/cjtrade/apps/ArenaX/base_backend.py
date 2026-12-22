@@ -1118,6 +1118,8 @@ class ArenaX_BackendBase:
                 # Propagate session_id from the order so the client can
                 # filter fill_history by session after the backtest ends.
                 "session_id": order.opt_field.get("session_id") if order.opt_field else None,
+                # Which bot placed it, so a report can be split per bot.
+                "bot_id": order.opt_field.get("bot_id") if order.opt_field else None,
             })
             log.info("order filled: %s", order.id, extra=at(fill_time))
 

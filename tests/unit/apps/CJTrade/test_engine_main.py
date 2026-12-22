@@ -8,6 +8,7 @@ are a few lines in FakeWire that answer the feed the way bot_runner does.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from datetime import timedelta
 from types import SimpleNamespace
@@ -425,6 +426,9 @@ class TestReplayRun:
             (r.view.session_id, fills, 1000.0)
         journal = paths.reports_dir() / f"engine_{r.view.session_id[:8]}.equity.jsonl"
         assert len(recorder.RunRecorder.read_journal(journal)) == 3
+        bots = json.loads((paths.reports_dir()
+                           / f"engine_{r.view.session_id[:8]}.bots.json").read_text())
+        assert [b["bot_id"] for b in bots["bots"]] == ["Bot_A"]
 
     def test_every_bot_is_terminated_and_the_broker_disconnected_at_the_end(self, run):
         r = run()()

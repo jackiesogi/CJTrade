@@ -949,7 +949,10 @@ async function loadRuns() {
     try { runs = await api('/api/v1/runs?limit=100'); }
     catch (e) { emptyRow(tbody, 9, e.message); return; }
     if (!runs.length) { emptyRow(tbody, 9, 'No runs yet. Press “New Run”.'); return; }
-    tbody.innerHTML = runs.map(r => `<tr class="clickable" onclick="selectRun(${r.id})">
+    tbody.innerHTML = runs.map(r => {
+        const done = !!r.ended_at;
+        const errorLines = (r.error || '').split('\n');
+        return `<tr class="clickable" onclick="selectRun(${r.id})">
         <td class="num strong">${r.id}</td>
         <td><span class="status ${RUN_STATUS[r.status] || 'idle'}">${esc(r.status)}</span></td>
         <td>${esc(r.mode)}</td>
@@ -958,14 +961,64 @@ async function loadRuns() {
         <td class="hide-md r num">${int(r.bars_served)}</td>
         <td class="r num ${pnlClass(r.pnl)}">${signed(r.pnl)}</td>
         <td class="hide-lg muted num">${shortTime(r.started_at)}</td>
-        <td class="r muted">Log</td>
-    </tr>${r.error ? `<tr class="row-error"><td colspan="9">${esc(r.error)}</td></tr>` : ''}`).join('');
+        <td class="r nowrap">${done
+            ? `<button class="btn sm quiet" title="Remove from this list; its log stays on disk"
+                 onclick="deleteRun(${r.id}, event)">Delete</button>` : ''}</td>
+    </tr>${r.error ? `<tr class="row-error"><td colspan="9"><details onclick="event.stopPropagation()">`
+        + `<summary>${esc(errorLines[errorLines.length - 1])}</summary>`
+        + `<div class="row-error-body">${esc(r.error)}</div></details></td></tr>` : ''}`;
+    }).join('');
+}
+async function deleteRun(runId, event) {
+    event.stopPropagation();          // not also select it
+    if (!confirm(`Remove run ${runId} from the list?\n\nIts log and report files stay on disk.`)) return;
+    try {
+        await api(`/api/v1/runs/${runId}/remove`, {method: 'POST'});
+    } catch (e) { toast(e.message, 'error'); return; }
+    if (selectedRunId === runId) {
+        selectedRunId = null;
+        document.getElementById('runLog').textContent = 'Pick a run above.';
+        document.getElementById('logTitle').textContent = 'Run log';
+        document.getElementById('runBotsPanel').classList.add('hidden');
+    }
+    toast(`Run ${runId} removed`);
+    loadRuns();
 }
 
 function selectRun(runId) {
     selectedRunId = runId;
     document.getElementById('logTitle').textContent = `Run ${runId} log`;
     loadRunLog();
+    loadRunBots();
+}
+/* Each bot's result for the selected run, kept after the run ends. */
+async function loadRunBots() {
+    const panel = document.getElementById('runBotsPanel');
+    const tbody = document.getElementById('runBotsTable');
+    let body;
+    try { body = await api(`/api/v1/runs/${selectedRunId}/bots`); }
+    catch (e) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    document.getElementById('runBotsTitle').textContent = `Bots in run ${selectedRunId}`;
+    if (!body.available) {
+        emptyRow(tbody, 8, 'No per-bot results: the run is still going, or it ended before the engine saved them.');
+        return;
+    }
+    const pct = (v, base) => base ? `<div class="small ${pnlClass(v)}">${signed(v / base * 100, 2)}%</div>` : '';
+    tbody.innerHTML = body.bots.map(b => {
+        const base = b.start_value || b.budget;
+        return `<tr>
+            <td><div class="strong">${esc(b.name || b.bot_id)}</div>
+                <div class="small muted mono">${esc(b.symbol)}${b.stopped ? ' · stopped' : ''}</div></td>
+            <td class="r num ${pnlClass(b.realised_pnl)}">${signed(b.realised_pnl, 0)}${pct(b.realised_pnl, base)}</td>
+            <td class="r num ${pnlClass(b.unrealised_pnl)}">${signed(b.unrealised_pnl, 0)}${pct(b.unrealised_pnl, base)}</td>
+            <td class="r num strong ${pnlClass(b.pnl)}">${signed(b.pnl, 0)}${pct(b.pnl, base)}</td>
+            <td class="r num hide-md">${num(b.equity, 0)}<div class="small muted">of ${num(base, 0)}</div></td>
+            <td class="r num hide-md">${b.signals === null || b.signals === undefined ? '—' : int(b.signals)}</td>
+            <td class="r num">${int(b.fills)}</td>
+            <td class="r num hide-md">${int(b.round_trips)}</td>
+        </tr>`;
+    }).join('') || '<tr><td colspan="8" class="tbl-empty">No bots in this run.</td></tr>';
 }
 
 async function loadRunLog() {

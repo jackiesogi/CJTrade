@@ -91,6 +91,13 @@ class TestApplyFill:
         assert fill["time"] == FILL_TIME.isoformat()
         assert fill["quantity"] == 20        # positive for BUY
 
+    def test_records_the_bot_that_placed_it(self):
+        b = _backend()
+        o = _order(opt={"session_id": "sess-1", "bot_id": "Bot_C"})
+        b.account_state.orders_committed.append(o)
+        b._apply_fill(o, 240.0, FILL_TIME)
+        assert b.account_state.fill_history[0]["bot_id"] == "Bot_C"
+
     def test_sell_is_recorded_with_a_negative_quantity(self):
         b = _backend()
         o = _order(action=OrderAction.SELL)

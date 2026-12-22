@@ -97,6 +97,8 @@ class Run(Base):
     round_trips = Column(Integer, nullable=True)
     win_rate = Column(Float, nullable=True)
     halt_reason = Column(String, nullable=True)
+    # Each bot's SubAccount at the end, as the engine saved it (JSON list).
+    bot_results = Column(Text, nullable=True)
 
     owner = relationship("User", back_populates="runs")
     bot_slots = relationship("BotSlot", back_populates="run",

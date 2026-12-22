@@ -69,8 +69,8 @@ arenaxd [--backend=demo|backtest|paper|real] [--data=SPEC] [--start-date=YYYY-MM
 | `--roster=FILE` | `BOT_ROSTER` | `{"bot_id", "script", "symbol", "extra"}` 組成的 JSON list |
 | `--warmup-bars=N` | 300 | 開跑前先給每個 bot 的歷史 1m K線數量；`0` 代表不預熱 |
 
-會在報告資料夾寫出 `engine_<session>.pkl`（結果）、`.html`（報告）和
-`.equity.jsonl`。執行期間的狀態頁：
+會在報告資料夾寫出 `engine_<session>.pkl`（結果）、`.html`（報告）、
+`.equity.jsonl` 和 `.bots.json`（每個 bot 結束時的 SubAccount：損益、成交、訊號數）。執行期間的狀態頁：
 <http://127.0.0.1:8898/status>。
 
 ## `preload-prices` {#preload-prices}

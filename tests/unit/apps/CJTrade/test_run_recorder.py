@@ -239,3 +239,31 @@ class TestPrintRunReport:
         res.save = lambda path: (_ for _ in ()).throw(OSError("read-only"))
         recorder.print_run_report(res, open_browser=False)
         assert FakeReport.made[0].calls[-1][0] == "html"
+
+
+class TestBotResults:
+    def test_each_bot_is_marked_at_its_last_close_with_its_name_and_signals(self):
+        _rec, accounts = real_recorder(("BUY", "2317", 10, 1000.0))
+        latest = {"Bot_A": SimpleNamespace(close=110.0, bars_seen=42,
+                                           monitors={"signals_emitted": 3})}
+        [row] = recorder.bot_results(accounts, latest, {"Bot_A": "Grid"},
+                                     {"Bot_A": "2317"}, {})
+        assert (row["name"], row["symbol"], row["bars_seen"], row["signals"]) == \
+            ("Grid", "2317", 42, 3)
+        assert row["equity"] == pytest.approx(10_000 - 1_020 + 1_100)
+        assert row["unrealised_pnl"] == pytest.approx(1_100 - 1_020)
+
+    def test_a_bot_that_never_reported_is_still_listed(self):
+        _rec, accounts = real_recorder()
+        stopped = {"Bot_A": "by request"}
+        [row] = recorder.bot_results(accounts, {}, {}, {"Bot_A": "2317"}, stopped)
+        assert (row["name"], row["signals"], row["stopped"]) == ("Bot_A", None, "by request")
+
+    def test_the_results_are_saved_beside_the_report(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CJTRADE_HOME", str(tmp_path))
+        _rec, accounts = real_recorder()
+        rows = recorder.bot_results(accounts, {}, {}, {}, {})
+        path = recorder.write_bot_results("abcdef0123456789", rows)
+        assert path.name == "engine_abcdef01.bots.json"
+        body = json.loads(path.read_text())
+        assert body["session_id"] == "abcdef0123456789" and body["bots"][0]["bot_id"] == "Bot_A"
