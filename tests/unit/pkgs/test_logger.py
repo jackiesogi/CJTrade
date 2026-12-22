@@ -1,9 +1,8 @@
 """The log prefix: a fixed-width level, then the time as one ISO field, then the name."""
 import logging
-
-import pytest
 from datetime import datetime
 
+import pytest
 from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import Formatter
 from cjtrade.pkgs.logger import level_tag
