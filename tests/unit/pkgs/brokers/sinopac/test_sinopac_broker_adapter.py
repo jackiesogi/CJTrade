@@ -916,3 +916,87 @@ class TestShioajiOrderCallback:
         self.fire(broker, sj.OrderState.StockOrder, self.order_msg("Cancel"))
         assert len(events) == 1
         assert order_status_in_db(broker.db, "cj1") == "CANCELLED"
+
+
+# ── get_history: deep trade history (offline mapping only) ─────────────────────
+# WARNING: the live Sinopac path is unverified; these tests pin the mapping
+# from the documented shioaji shapes, not the real field names.
+
+class TestGetHistory:
+    def _today_trade(self):
+        t = sj_trade(code="2330")
+        t.order.action = sj.Action.Buy
+        t.status.deals = [
+            NS(seq="d1", price=500.0, quantity=2, datetime=datetime(2026, 1, 5, 9, 30)),
+            NS(seq="d2", price=501.0, quantity=1, datetime=datetime(2026, 1, 5, 9, 31)),
+        ]
+        return t
+
+    def _realised(self, broker):
+        parent = NS(id=77, code="2317", quantity=3, price=110.0, pnl=900.0,
+                    date="2026-01-04", seqno="s1")
+        legs = [
+            NS(code="2317", quantity=3, price=100.0, fee=20.0, tax=0.0,
+               date="2026-01-02", trade_type="Buy", dseq="b1"),
+            NS(code="2317", quantity=3, price=110.0, fee=20.0, tax=30.0,
+               date="2026-01-04", trade_type="Sell", dseq="s1"),
+        ]
+        broker.api.list_profit_loss = lambda account, begin, end: [parent]
+        broker.api.list_profit_loss_detail = lambda account, did: legs
+
+    def test_not_connected_raises(self, offline):
+        with pytest.raises(ConnectionError):
+            offline.get_history("2026-01-01", "2026-01-05")
+
+    def test_combines_today_deals_and_realised_legs(self, broker):
+        broker.api.trades = [self._today_trade()]
+        self._realised(broker)
+        recs = broker.get_history("2026-01-01", "2026-01-05")
+        assert len(recs) == 4                       # 2 deals + 2 realised legs
+        assert all(r.source == "unknown" for r in recs)
+        # Sorted ascending: buy 01-02, sell 01-04, then the two 01-05 deals.
+        assert [r.timestamp.date().isoformat() for r in recs] == [
+            "2026-01-02", "2026-01-04", "2026-01-05", "2026-01-05"]
+
+    def test_detail_legs_carry_side_fee_tax_and_realised_pnl(self, broker):
+        broker.api.trades = []
+        self._realised(broker)
+        recs = {r.ref: r for r in broker.get_history("2026-01-01", "2026-01-05")}
+        buy, sell = recs["b1"], recs["s1"]
+        assert buy.action == "BUY" and buy.pnl is None
+        assert sell.action == "SELL" and sell.pnl == 900.0
+        assert sell.fee == 20.0 and sell.tax == 30.0
+
+    def test_todays_deal_action_is_uppercased(self, broker):
+        broker.api.trades = [self._today_trade()]
+        broker.api.list_profit_loss = lambda *a: []
+        recs = broker.get_history("2026-01-05", "2026-01-05")
+        assert {r.action for r in recs} == {"BUY"}
+
+    def test_a_round_trip_without_detail_becomes_one_sell_leg(self, broker):
+        broker.api.trades = []
+        parent = NS(id=5, code="2454", quantity=1, price=900.0, pnl=50.0,
+                    date="2026-01-03", seqno="x1")
+        broker.api.list_profit_loss = lambda account, begin, end: [parent]
+
+        def boom(account, did):
+            raise RuntimeError("detail unavailable")
+        broker.api.list_profit_loss_detail = boom
+
+        recs = broker.get_history("2026-01-01", "2026-01-05")
+        assert len(recs) == 1
+        assert recs[0].action == "SELL" and recs[0].pnl == 50.0
+
+    def test_same_day_close_is_not_double_counted(self, broker):
+        # A realised SELL identical to a today deal is deduped to one.
+        t = sj_trade(code="2330")
+        t.order.action = sj.Action.Sell
+        t.status.deals = [NS(seq="d1", price=510.0, quantity=2,
+                             datetime=datetime(2026, 1, 5, 11, 0))]
+        broker.api.trades = [t]
+        parent = NS(id=9, code="2330", quantity=2, price=510.0, pnl=20.0,
+                    date="2026-01-05", seqno="z1")
+        broker.api.list_profit_loss = lambda account, begin, end: [parent]
+        broker.api.list_profit_loss_detail = lambda account, did: []
+        recs = broker.get_history("2026-01-05", "2026-01-05")
+        assert len(recs) == 1                       # deduped

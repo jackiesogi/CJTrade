@@ -35,6 +35,43 @@ from cjtrade.pkgs.models.trade import *
 log = get_logger("brokers.sinopac")
 
 
+def _attr(obj, name: str, default=None):
+    """Read `name` from a shioaji object or a dict, with a fallback."""
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def _parse_sinopac_date(val):
+    """A shioaji history date ('YYYY-MM-DD' or datetime) as a naive datetime."""
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val
+    text = str(val)
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            return datetime.strptime(text, "%Y-%m-%d")
+        except ValueError:
+            return None
+
+
+def _parse_sinopac_ts(val):
+    """A deal timestamp (datetime, or epoch seconds) as a naive datetime."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val
+    try:
+        # shioaji stamps deals in Taipei; fromtimestamp keeps the local wall
+        # clock, which is Taipei on a TW machine. No timezone conversion.
+        return datetime.fromtimestamp(float(val))
+    except (ValueError, TypeError, OSError):
+        return None
+
+
 def _is_session_lost(e: Exception) -> bool:
     """True when shioaji failed because its session is gone, not the request."""
     if isinstance(e, getattr(sj, "AuthError", ())):
@@ -922,6 +959,134 @@ class SinopacBrokerAPI(BrokerAPIBase):
             # TODO: Consider raising exception/error here
             log.error("list_orders failed: %s", e)
             return []
+
+
+    # ── trade history (deep, unlike list_orders) ───────────────────────────
+    #
+    # WARNING: not verified against a live Sinopac account. The shioaji field
+    # names below follow the documented shapes (sinotrade.github.io); confirm
+    # them on a real account. Sinopac caps history at ~3 months and returns no
+    # order source, so every leg is tagged 'unknown'; recording source at order
+    # time (into the mirror) is an application-layer follow-up.
+
+    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
+        """Executed legs between `begin` and `end` (YYYY-MM-DD), from Sinopac.
+
+        Combines today's deals (``list_trades``) with realised round-trips
+        (``list_profit_loss`` + ``list_profit_loss_detail``) in the window.
+        Entry legs of positions still open from before the window, and trades
+        placed outside CJTrade, are not recoverable here.
+
+        Returns
+        -------
+        List[TradeRecord]
+
+        Warnings
+        --------
+        Makes network calls to Sinopac (帳務 group, 25 calls / 5 s).
+        """
+        if not self._connected:
+            raise ConnectionError("Not connected to broker")
+
+        records: List[TradeRecord] = []
+        try:
+            records.extend(self._today_fills())
+        except Exception as e:  # noqa: BLE001
+            log.error("get_history: today's fills failed: %s", e)
+        try:
+            records.extend(self._realised_legs(begin, end))
+        except Exception as e:  # noqa: BLE001
+            log.error("get_history: realised legs failed: %s", e)
+
+        # A same-day close can show up both as today's deal and as a realised
+        # leg; keep the first seen (today's deal) for each identical leg.
+        seen, deduped = set(), []
+        for r in records:
+            day = r.timestamp.date().isoformat() if r.timestamp else ""
+            key = (r.symbol, r.action, r.quantity, round(r.price, 4), day)
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(r)
+        deduped.sort(key=lambda r: (r.timestamp or datetime.min))
+        return deduped
+
+    def _today_fills(self) -> List[TradeRecord]:
+        """Today's executions, one TradeRecord per deal."""
+        def fetch(api):
+            api.update_status()
+            return api.list_trades()
+
+        out: List[TradeRecord] = []
+        for trade in self._call(fetch) or []:
+            action = _attr(_attr(trade, "order"), "action")
+            action = str(_attr(action, "value", action) or "N/A").upper()
+            code = str(_attr(_attr(trade, "contract"), "code", "") or "")
+            deals = list(_attr(_attr(trade, "status"), "deals") or [])
+            for d in deals:
+                ts = _parse_sinopac_ts(_attr(d, "datetime") or _attr(d, "ts"))
+                out.append(TradeRecord(
+                    symbol=code,
+                    action=action,
+                    quantity=int(_attr(d, "quantity", 0) or 0),
+                    price=float(_attr(d, "price", 0.0) or 0.0),
+                    timestamp=ts,
+                    source=OrderSource.UNKNOWN.value,
+                    ref=str(_attr(d, "seq", "") or ""),
+                ))
+        return out
+
+    def _realised_legs(self, begin: str, end: str) -> List[TradeRecord]:
+        """Realised round-trips in the window, expanded to buy/sell legs."""
+        account = _attr(self.api, "stock_account")
+        rows = self._call(
+            lambda api: api.list_profit_loss(account, begin, end)) or []
+
+        out: List[TradeRecord] = []
+        for r in rows:
+            code = str(_attr(r, "code", "") or "")
+            detail_id = _attr(r, "id")
+            legs = []
+            if detail_id is not None:
+                try:
+                    legs = self._call(lambda api: api.list_profit_loss_detail(
+                        account, detail_id)) or []
+                except Exception as e:  # noqa: BLE001
+                    log.warning("profit_loss_detail %s failed: %s", detail_id, e)
+            if legs:
+                out.extend(self._leg_from_detail(code, lg, r) for lg in legs)
+            else:
+                # No detail: the round-trip itself, as one realised SELL leg.
+                out.append(TradeRecord(
+                    symbol=code,
+                    action="SELL",
+                    quantity=int(_attr(r, "quantity", 0) or 0),
+                    price=float(_attr(r, "price", 0.0) or 0.0),
+                    timestamp=_parse_sinopac_date(_attr(r, "date")),
+                    pnl=float(_attr(r, "pnl", 0.0) or 0.0),
+                    source=OrderSource.UNKNOWN.value,
+                    ref=str(_attr(r, "seqno", "") or detail_id or ""),
+                ))
+        return out
+
+    @staticmethod
+    def _leg_from_detail(code: str, lg, parent) -> TradeRecord:
+        """One TradeRecord from a profit_loss_detail leg; pnl on the sell side."""
+        tt = str(_attr(lg, "trade_type", "") or "").lower()
+        action = "SELL" if tt.startswith("s") else "BUY"
+        pnl = float(_attr(parent, "pnl", 0.0) or 0.0) if action == "SELL" else None
+        return TradeRecord(
+            symbol=str(_attr(lg, "code", code) or code),
+            action=action,
+            quantity=int(_attr(lg, "quantity", 0) or 0),
+            price=float(_attr(lg, "price", 0.0) or 0.0),
+            timestamp=_parse_sinopac_date(_attr(lg, "date")),
+            fee=float(_attr(lg, "fee", 0.0) or 0.0),
+            tax=float(_attr(lg, "tax", 0.0) or 0.0),
+            pnl=pnl,
+            source=OrderSource.UNKNOWN.value,
+            ref=str(_attr(lg, "dseq", "") or ""),
+        )
 
 
     def is_market_open(self) -> bool:
