@@ -25,6 +25,7 @@ from typing import Dict
 from typing import List
 
 import numpy
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
@@ -156,8 +157,8 @@ class SupportResistanceStrategy(BaseStrategy):
             qty = ctx.calc_qty(price, self._max_position_pct)
             if qty > 0:
                 log.info(
-                    f"@{ts_str} BUY {bar.symbol} px={price:.2f} "
-                    f"(near support={support:.2f})"
+                    f"BUY {bar.symbol} px={price:.2f} "
+                    f"(near support={support:.2f})", extra=at(ts_str)
                 )
                 signals.append(Signal(
                     action="BUY",
@@ -177,8 +178,8 @@ class SupportResistanceStrategy(BaseStrategy):
             if qty > 0:
                 self._resistance_broken[bar.symbol] = True
                 log.info(
-                    f"@{ts_str} BUY {bar.symbol} px={price:.2f} "
-                    f"(resistance breakout, R={resistance:.2f})"
+                    f"BUY {bar.symbol} px={price:.2f} "
+                    f"(resistance breakout, R={resistance:.2f})", extra=at(ts_str)
                 )
                 signals.append(Signal(
                     action="BUY",
@@ -195,8 +196,8 @@ class SupportResistanceStrategy(BaseStrategy):
             ctx.has_position(bar.symbol)):
             qty = ctx.position_qty(bar.symbol)
             log.info(
-                f"@{ts_str} SELL {bar.symbol} px={price:.2f} "
-                f"(near resistance={resistance:.2f})"
+                f"SELL {bar.symbol} px={price:.2f} "
+                f"(near resistance={resistance:.2f})", extra=at(ts_str)
             )
             signals.append(Signal(
                 action="SELL",
@@ -218,13 +219,13 @@ class SupportResistanceStrategy(BaseStrategy):
         """Log fills for debugging."""
         if fill.action.upper() == "BUY":
             log.debug(
-                f"@{fill.timestamp:%Y-%m-%d %H:%M} BUY filled {fill.symbol} px={fill.price:.2f} "
-                f"qty={fill.quantity}"
+                f"BUY filled {fill.symbol} px={fill.price:.2f} "
+                f"qty={fill.quantity}", extra=at(fill.timestamp)
             )
         elif fill.action.upper() == "SELL":
             log.debug(
-                f"@{fill.timestamp:%Y-%m-%d %H:%M} SELL filled {fill.symbol} px={fill.price:.2f} "
-                f"qty={fill.quantity}"
+                f"SELL filled {fill.symbol} px={fill.price:.2f} "
+                f"qty={fill.quantity}", extra=at(fill.timestamp)
             )
 
     def on_end(self, ctx: StrategyContext) -> None:

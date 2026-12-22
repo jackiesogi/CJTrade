@@ -17,6 +17,7 @@ from typing import List
 
 import numpy as np
 from cjtrade.pkgs.analytics.technical import *
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
@@ -221,7 +222,7 @@ class BollingerStrategy(BaseStrategy):
                 self._n_signals += 1
                 self._last_reason = (f"BUY {qty} @ {price:.2f} on lower-band "
                                      f"touch (lower={lower:.2f})")
-                log.info(f"@{ts_str} BUY {bar.symbol} qty={qty} px={price:.2f} (BB lower={lower:.2f})")
+                log.info(f"BUY {bar.symbol} qty={qty} px={price:.2f} (BB lower={lower:.2f})", extra=at(ts_str))
                 return [type("Signal", (), {
                     "action": "BUY", "symbol": bar.symbol,
                     "quantity": qty, "price": price,
@@ -239,7 +240,7 @@ class BollingerStrategy(BaseStrategy):
             self._n_signals += 1
             self._last_reason = (f"SELL {qty} @ {price:.2f} on upper-band "
                                  f"touch (upper={upper:.2f})")
-            log.info(f"@{ts_str} SELL {bar.symbol} qty={qty} px={price:.2f} (BB upper={upper:.2f})")
+            log.info(f"SELL {bar.symbol} qty={qty} px={price:.2f} (BB upper={upper:.2f})", extra=at(ts_str))
             return [type("Signal", (), {
                 "action": "SELL", "symbol": bar.symbol,
                 "quantity": qty, "price": price,

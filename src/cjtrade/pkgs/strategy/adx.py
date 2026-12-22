@@ -48,6 +48,7 @@ from typing import Any
 from typing import Dict
 from typing import List
 
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
@@ -473,7 +474,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
 
     def on_fill(self, fill: Fill, ctx: StrategyContext) -> None:
         """Called after a fill is executed."""
-        log.info(f"@{fill.timestamp:%Y-%m-%d %H:%M} {fill.action} filled {fill.symbol} qty={fill.quantity} px={fill.price}")
+        log.info(f"{fill.action} filled {fill.symbol} qty={fill.quantity} px={fill.price}", extra=at(fill.timestamp))
 
     def on_end(self, ctx: StrategyContext) -> None:
         """Called at end of backtest."""

@@ -18,6 +18,7 @@ from cjtrade.apps.ArenaX.time_in_force import TIFContext
 from cjtrade.apps.ArenaX.trading_calendar import TradingCalendar
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.account_client import AccountClient
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata.base import closed
@@ -392,8 +393,7 @@ class ArenaX_BackendBase:
         bars = self.data.get_kbars(symbol, start_dt, end_dt, interval)
         now = self._clock()
         bars = closed(bars, interval, now)
-        log.debug("@%s kbars %s n=%d (source=%s)", f"{now:%Y-%m-%d %H:%M}",
-                  symbol, len(bars), self.market_data.name)
+        log.debug("kbars %s n=%d (source=%s)", symbol, len(bars), self.market_data.name, extra=at(now))
         return bars
 
     def _clock(self) -> datetime:
@@ -927,10 +927,9 @@ class ArenaX_BackendBase:
                 # reservation in the same step.
                 self.cancel_order(order.id)
                 cancelled.append(order.id)
-                log_tif.info("@%s %s %s cancelled: %s", f"{now:%Y-%m-%d %H:%M}",
-                             order.order_type.value, order.id, decision.reason)
+                log_tif.info("%s %s cancelled: %s", order.order_type.value, order.id, decision.reason, extra=at(now))
             except Exception as exc:
-                log_tif.error("@%s cancel %s failed: %s", f"{now:%Y-%m-%d %H:%M}", order.id, exc)
+                log_tif.error("cancel %s failed: %s", order.id, exc, extra=at(now))
         return cancelled
 
     # ── Reservation ───────────────────────────────────────────────────────────
@@ -1120,7 +1119,7 @@ class ArenaX_BackendBase:
                 # filter fill_history by session after the backtest ends.
                 "session_id": order.opt_field.get("session_id") if order.opt_field else None,
             })
-            log.info("@%s order filled: %s", f"{fill_time:%Y-%m-%d %H:%M}", order.id)
+            log.info("order filled: %s", order.id, extra=at(fill_time))
 
             self._reconstruct_positions_from_history()
             return True

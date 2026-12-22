@@ -4,6 +4,7 @@ from typing import List
 import plotly.graph_objects as go
 from cjtrade.pkgs.chart._chart_base import KbarChartBase
 from cjtrade.pkgs.chart.models.kbar_data import KbarData
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.product import Product
 from plotly.subplots import make_subplots
@@ -191,8 +192,8 @@ class PlotlyKbarChart(KbarChartBase):
             self.kbar_data = []
 
         self.kbar_data.append(kbar)
-        log.debug("@%s o=%s h=%s l=%s c=%s v=%s", kbar.timestamp, kbar.open, kbar.high,
-                  kbar.low, kbar.close, kbar.volume)
+        log.debug("o=%s h=%s l=%s c=%s v=%s", kbar.open, kbar.high,
+                  kbar.low, kbar.close, kbar.volume, extra=at(kbar.timestamp))
 
         # Create chart if this is the first data
         if len(self.kbar_data) == 1:

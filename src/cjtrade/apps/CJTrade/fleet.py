@@ -11,11 +11,11 @@ from collections import deque
 from datetime import datetime
 
 from cjtrade.apps.CJTrade import protocol
-from cjtrade.apps.CJTrade.clocks import _at
 from cjtrade.apps.CJTrade.execution import ExecutionEngine
 from cjtrade.apps.CJTrade.feed import EventHub
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.protocol import OrderReport
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -25,10 +25,10 @@ log_risk = get_logger("engine.risk")
 async def publish_report(pub_socket, report: OrderReport) -> None:
     """Send an OrderReport to its bot. Topic is the bot id."""
     ev = report.event
-    log.info("%s%s %s %s x%d/%d px=%s for %s (%s) balance=%.0f",
-             _at(ev.timestamp), ev.new_status.value, ev.action.value,
+    log.info("%s %s %s x%d/%d px=%s for %s (%s) balance=%.0f",
+             ev.new_status.value, ev.action.value,
              ev.symbol, ev.filled_quantity, ev.quantity, ev.price,
-             report.bot_id, ev.message, report.balance)
+             report.bot_id, ev.message, report.balance, extra=at(ev.timestamp))
     await pub_socket.send_multipart(
         [report.bot_id.encode('utf-8'), protocol.encode(report)]
     )
@@ -246,13 +246,13 @@ async def handle_bot_messages(pull_socket, pub_socket, engine: ExecutionEngine,
                 # open to every local process, and an intent with a known
                 # bot_id would otherwise trade as that bot.
                 if tokens is not None and not _intent_is_authentic(msg, tokens):
-                    log_risk.warning("%sdropped an order intent claiming to be %s: "
+                    log_risk.warning("dropped an order intent claiming to be %s: "
                                      "it does not carry that bot's token",
-                                     _at(hub.market_time), msg.bot_id)
+                                     msg.bot_id, extra=at(hub.market_time))
                     continue
                 await publish_report(pub_socket, await engine.execute(msg))
                 continue
-            log.warning("%signoring unexpected msg %s on intent socket",
-                        _at(hub.market_time), type(msg).__name__)
+            log.warning("ignoring unexpected msg %s on intent socket",
+                        type(msg).__name__, extra=at(hub.market_time))
         except Exception as e:
-            log.info("%sbot msg handling failed: %s", _at(hub.market_time), e)
+            log.info("bot msg handling failed: %s", e, extra=at(hub.market_time))

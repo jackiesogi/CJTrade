@@ -35,6 +35,7 @@ from typing import Dict
 from typing import List
 from typing import Optional
 
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.backtest import BacktestResult
 from cjtrade.pkgs.models.cost import CostModel
@@ -115,8 +116,8 @@ class _SimAccount:
         adj_price, notional, commission, tax = self._cost_model.buy_total(price, qty, symbol)
         cost = round(notional + commission, 0)
         if cost > self.balance:
-            log.debug(f"@{timestamp:%Y-%m-%d %H:%M} BUY {symbol} rejected: "
-                      f"balance {self.balance:,.0f} < cost {cost:,.0f}")
+            log.debug(f"BUY {symbol} rejected: "
+                      f"balance {self.balance:,.0f} < cost {cost:,.0f}", extra=at(timestamp))
             return None
 
         self.balance -= cost
@@ -145,7 +146,7 @@ class _SimAccount:
         """
         pos = self._positions.get(symbol)
         if not pos or pos["quantity"] < qty or qty <= 0:
-            log.debug(f"@{timestamp:%Y-%m-%d %H:%M} SELL {symbol} rejected: no/short position")
+            log.debug(f"SELL {symbol} rejected: no/short position", extra=at(timestamp))
             return None
         adj_price, notional, commission, tax = self._cost_model.sell_total(price, qty, symbol)
         proceeds = round(notional - commission - tax, 0)

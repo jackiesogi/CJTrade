@@ -13,6 +13,7 @@ from apiflask import APIFlask
 from cjtrade.apps.ArenaX.server_config import _describe_account
 from cjtrade.apps.ArenaX.server_config import _redact_secrets
 from cjtrade.apps.ArenaX.server_config import external_config
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.logger import kv
 from cjtrade.pkgs.logger import one_line
@@ -541,8 +542,8 @@ def create_app(server) -> APIFlask:
         try:
             order = _order_from_payload(payload)
             result = server.backend.place_order(order)
-            log.info("@%s order %s %s %s.%s x%d px=%s %s/%s/%s opt={%s} -> %s",
-                     f"{order.created_at:%Y-%m-%d %H:%M}", order.id,
+            log.info("order %s %s %s.%s x%d px=%s %s/%s/%s opt={%s} -> %s",
+                     order.id,
                      order.action.value, order.product.symbol, order.product.exchange,
                      order.quantity, order.price, order.price_type.value,
                      order.order_type.value, order.order_lot.value,
@@ -552,7 +553,7 @@ def create_app(server) -> APIFlask:
                       # different one says something.
                       + (f" linked={result.linked_order}"
                          if result.linked_order and result.linked_order != order.id else "")
-                      if result else None))
+                      if result else None), extra=at(order.created_at))
             return jsonify({"ok":True, "result": result.to_dict() if result else None}), 200
         except Exception as e:
             log.exception("place_order failed: %s", e)

@@ -7,6 +7,7 @@ from typing import List
 from typing import Optional
 
 from cjtrade.pkgs.db.db_base import *
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import *
@@ -653,9 +654,9 @@ def insert_new_order_to_db(conn: SqliteDatabaseConnection = None,
              order.quantity, created_at_str)
         )
         conn.commit()
-        log.debug("@%s order %s inserted", created_at_str[:16], order.id)
+        log.debug("order %s inserted", order.id, extra=at(created_at_str[:16]))
     except Exception as e:
-        log.error("@%s insert order %s failed: %s", created_at_str[:16], order.id, e)
+        log.error("insert order %s failed: %s", order.id, e, extra=at(created_at_str[:16]))
 
 
 def insert_new_order_to_db_legacy(conn: SqliteDatabaseConnection = None, order: Order = None):
@@ -686,9 +687,9 @@ def insert_new_order_to_db_legacy(conn: SqliteDatabaseConnection = None, order: 
              created_at_str)
         )
         conn.commit()
-        log.debug("@%s order %s inserted", created_at_str[:16], order.id)
+        log.debug("order %s inserted", order.id, extra=at(created_at_str[:16]))
     except Exception as e:
-        log.error("@%s insert order %s failed: %s", created_at_str[:16], order.id, e)
+        log.error("insert order %s failed: %s", order.id, e, extra=at(created_at_str[:16]))
 
 def update_order_status_to_db(conn: SqliteDatabaseConnection, oid: str, status: str,
                               updated_at: Optional[datetime] = None):
@@ -724,9 +725,9 @@ def update_order_status_to_db(conn: SqliteDatabaseConnection, oid: str, status: 
             (status, updated_at_str, oid)
         )
         conn.commit()
-        log.debug("@%s order %s status -> %s", updated_at_str[:16], oid, status)
+        log.debug("order %s status -> %s", oid, status, extra=at(updated_at_str[:16]))
     except Exception as e:
-        log.error("@%s update order %s status failed: %s", updated_at_str[:16], oid, e)
+        log.error("update order %s status failed: %s", oid, e, extra=at(updated_at_str[:16]))
 
 
 # Simple test code

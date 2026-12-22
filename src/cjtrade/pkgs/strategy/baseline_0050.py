@@ -37,6 +37,7 @@ from datetime import timedelta
 from typing import Dict
 from typing import List
 
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
@@ -143,15 +144,15 @@ class BaselineStrategy(BaseStrategy):
         )
         ts_str = bar.timestamp.strftime("%Y-%m-%d %H:%M:%S")
         log.info(
-            f"@{ts_str} BUY {bar.symbol} qty={qty} px={price:.2f} "
-            f"(monthly_amount=NT${self._monthly_amount:,.0f})"
+            f"BUY {bar.symbol} qty={qty} px={price:.2f} "
+            f"(monthly_amount=NT${self._monthly_amount:,.0f})", extra=at(ts_str)
         )
         return [sig]
 
     def on_fill(self, fill: Fill, ctx: StrategyContext) -> None:
         """Log fills for debugging."""
         if fill.action.upper() == "BUY":
-            log.debug(f"@{fill.timestamp:%Y-%m-%d %H:%M} BUY filled {fill.symbol} px={fill.price:.2f}")
+            log.debug(f"BUY filled {fill.symbol} px={fill.price:.2f}", extra=at(fill.timestamp))
 
     def on_end(self, ctx: StrategyContext) -> None:
         """Called at end of backtest."""

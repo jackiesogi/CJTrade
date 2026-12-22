@@ -78,3 +78,12 @@ def pytest_make_parametrize_id(config, val, argname):
             # as the ID before 9.2, so existing test IDs do not change.
             return str(getattr(val, "value", val))
     return None
+
+
+@pytest.fixture(autouse=True)
+def _wall_clock_logs():
+    """Each test starts with log lines on the wall clock; a replay set elsewhere does not leak."""
+    from cjtrade.pkgs.logger import set_market_clock
+    set_market_clock(None)
+    yield
+    set_market_clock(None)

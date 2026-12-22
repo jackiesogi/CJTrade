@@ -29,6 +29,7 @@ from datetime import datetime
 from typing import Dict
 from typing import List
 
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
@@ -181,8 +182,8 @@ class DonchianBreakoutStrategy(BaseStrategy):
                 self._entry_price[symbol] = close
                 self._peak[symbol] = close
                 log.info(
-                    f"@{ts_str} BUY {symbol} qty={qty} px={close:.2f} "
-                    f"(Donchian breakout above {donchian_high:.2f})"
+                    f"BUY {symbol} qty={qty} px={close:.2f} "
+                    f"(Donchian breakout above {donchian_high:.2f})", extra=at(ts_str)
                 )
                 signals.append(Signal(
                     action="BUY",
@@ -208,9 +209,9 @@ class DonchianBreakoutStrategy(BaseStrategy):
             if self._trailing_stop_pct > 0 and close < trailing_stop_level:
                 qty = ctx.position_qty(symbol)
                 log.info(
-                    f"@{ts_str} SELL {symbol} qty={qty} px={close:.2f} "
+                    f"SELL {symbol} qty={qty} px={close:.2f} "
                     f"(trailing stop {self._trailing_stop_pct*100:.2f}% "
-                    f"below peak {peak:.2f}, entry was {entry_price:.2f})"
+                    f"below peak {peak:.2f}, entry was {entry_price:.2f})", extra=at(ts_str)
                 )
                 signals.append(Signal(
                     action="SELL",
@@ -239,8 +240,8 @@ class DonchianBreakoutStrategy(BaseStrategy):
         if is_below_breakout and ctx.has_position(symbol):
             qty = ctx.position_qty(symbol)
             log.info(
-                f"@{ts_str} SELL {symbol} qty={qty} px={close:.2f} "
-                f"(Donchian breakout below {donchian_low:.2f})"
+                f"SELL {symbol} qty={qty} px={close:.2f} "
+                f"(Donchian breakout below {donchian_low:.2f})", extra=at(ts_str)
             )
             signals.append(Signal(
                 action="SELL",
@@ -264,7 +265,7 @@ class DonchianBreakoutStrategy(BaseStrategy):
 
     def on_fill(self, fill: Fill, ctx: StrategyContext) -> None:
         """Called after a fill is executed."""
-        log.info(f"@{fill.timestamp:%Y-%m-%d %H:%M} {fill.action} filled {fill.symbol} qty={fill.quantity} px={fill.price}")
+        log.info(f"{fill.action} filled {fill.symbol} qty={fill.quantity} px={fill.price}", extra=at(fill.timestamp))
 
     def on_end(self, ctx: StrategyContext) -> None:
         """Called at end of backtest."""

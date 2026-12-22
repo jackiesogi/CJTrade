@@ -258,10 +258,12 @@ sources and the simulated clock for ArenaX's kbars route. Do not add a
 **No print(); log through `cjtrade.pkgs.logger`.** `log = get_logger("brokers.sinopac")`,
 named for the path below `pkgs/` (or below `apps/`; the trading engine is
 `engine.*`, bots `bot.<id>`). Lines read
-`[INF][2026-11-25 15:41:29] brokers.sinopac: message`; the level is always three
-letters (`DBG`, `INF`, `WRN`, `ERR`, `CRT`) so every line lines up. A tag such as `[Clock]`
-is a logger name (`engine.clock`), never repeated in the message. Simulated
-time goes in the message as `@2025-09-01 09:05`. A command's result (a shell
+`[INF] 2026-11-25T15:41:29 brokers.sinopac: message`; the level is always three
+letters (`DBG`, `INF`, `WRN`, `ERR`, `CRT`) so every line lines up, and the time
+is one ISO field, so `awk` sees level, time and name as `$1 $2 $3`. A tag such as
+`[Clock]` is a logger name (`engine.clock`), never repeated in the message. The
+time is the market's once a replay starts (`set_market_clock`); never write a
+time into a message, pass `extra=at(ts)` for a line about another moment. A command's result (a shell
 reply, a report, a table) is program output: `get_console(...)`, bare on
 stdout. Only entry points call `setup_logging()`; `CJTRADE_LOG_LEVEL=DEBUG`
 overrides the level.

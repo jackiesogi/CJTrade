@@ -10,11 +10,11 @@ import time
 from datetime import datetime
 
 from cjtrade.apps.CJTrade import protocol
-from cjtrade.apps.CJTrade.clocks import _at
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.protocol import OrderReport
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.pkgs.brokers.account_client import AccountClient
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.event import OrderEvent
 from cjtrade.pkgs.models.order import Order
@@ -161,10 +161,10 @@ class ExecutionEngine:
                       else f"{intent.bot_id} has no SubAccount in this run")
         if reason is None:
             return None
-        log_risk.warning("%srefused %s %s x%d px=%s for %s: %s",
-                         _at(order.created_at), order.action.value,
+        log_risk.warning("refused %s %s x%d px=%s for %s: %s",
+                         order.action.value,
                          order.product.symbol, order.quantity, order.price,
-                         intent.bot_id, reason)
+                         intent.bot_id, reason, extra=at(order.created_at))
         return await self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
 
     def _book(self, order_id: str, order: Order, filled: tuple[int, float],
@@ -207,8 +207,8 @@ class ExecutionEngine:
     async def _track_uncertain(self, intent: OrderIntent, order_id: str, why: str) -> OrderReport:
         """Keep an order whose outcome is unknown tracked, budget reserved."""
         order = intent.order
-        log.error("%sorder %s outcome unknown, keeping it tracked: %s",
-                  _at(order.created_at), order_id[:8], why)
+        log.error("order %s outcome unknown, keeping it tracked: %s",
+                  order_id[:8], why, extra=at(order.created_at))
         self._open[order_id] = (intent.bot_id, order)
         self._uncertain.add(order_id)
         if self.gate is not None:
@@ -349,7 +349,7 @@ class ExecutionEngine:
         try:
             trades = await asyncio.to_thread(self.client.list_orders)
         except Exception as e:
-            log.warning("%sorder status refresh failed: %s", _at(as_of), e)
+            log.warning("order status refresh failed: %s", e, extra=at(as_of))
             return []
 
         reports = []
@@ -405,8 +405,8 @@ class ExecutionEngine:
                     # Established now: the broker never had it, so nothing
                     # was spent and its reservation goes back.
                     self._note_outcome(order_id, OrderStatus.UNKNOWN)
-                log.warning("%sorder %s no longer listed by broker, "
-                            "reporting UNKNOWN", _at(as_of), order_id[:8])
+                log.warning("order %s no longer listed by broker, "
+                            "reporting UNKNOWN", order_id[:8], extra=at(as_of))
                 reports.append(await self._broker_report(
                     OrderIntent(bot_id=bot_id, order=order),
                     OrderStatus.UNKNOWN, 0,
@@ -444,8 +444,7 @@ class ExecutionEngine:
             try:
                 result = await asyncio.to_thread(self.client.cancel_order, order_id)
             except Exception as e:
-                log.warning("%scancel %s failed: %s", _at(as_of),
-                            order_id[:8], e)
+                log.warning("cancel %s failed: %s", order_id[:8], e, extra=at(as_of))
                 continue
             # Report whatever the broker said rather than assuming CANCELLED:
             # a cancel races the matcher, and "already filled" comes back as a
@@ -463,8 +462,8 @@ class ExecutionEngine:
                 # booked below: other bots trade while that listing is read.
                 settled.append((order_id, bot_id, order, status, message))
             else:
-                log.warning("%scancel %s answered %s; capital stays reserved",
-                            _at(as_of), order_id[:8], status.value)
+                log.warning("cancel %s answered %s; capital stays reserved",
+                            order_id[:8], status.value, extra=at(as_of))
                 reports.append(await self._broker_report(
                     OrderIntent(bot_id=bot_id, order=order), status, 0, message,
                     timestamp=as_of,
@@ -493,9 +492,9 @@ class ExecutionEngine:
         leftover = [oid for oid, (bid, _) in self._open.items()
                     if only_bot is None or bid == only_bot]
         if leftover:
-            log.error("%s%d order(s) still live at broker, or cancelled but not "
-                      "yet reconciled: %s", _at(as_of), len(leftover),
-                      ", ".join(i[:8] for i in leftover))
+            log.error("%d order(s) still live at broker, or cancelled but not "
+                      "yet reconciled: %s", len(leftover),
+                      ", ".join(i[:8] for i in leftover), extra=at(as_of))
         return reports
 
     async def _book_from_listing(self, orders: list[tuple[str, Order]],
@@ -510,8 +509,8 @@ class ExecutionEngine:
         try:
             trades = {t.id: t for t in await asyncio.to_thread(self.client.list_orders) or []}
         except Exception as e:
-            log.error("%sexecutions of %d cancelled order(s) could not be read; "
-                      "they stay tracked until a refresh can: %s", _at(as_of), len(orders), e)
+            log.error("executions of %d cancelled order(s) could not be read; "
+                      "they stay tracked until a refresh can: %s", len(orders), e, extra=at(as_of))
             return set()
         found = set()
         for order_id, order in orders:
@@ -523,8 +522,8 @@ class ExecutionEngine:
                 order, trade, _as_status(trade.status)), as_of)
         missing = len(orders) - len(found)
         if missing:
-            log.error("%s%d cancelled order(s) not in the listing; they stay tracked "
-                      "until a refresh finds them", _at(as_of), missing)
+            log.error("%d cancelled order(s) not in the listing; they stay tracked "
+                      "until a refresh finds them", missing, extra=at(as_of))
         return found
 
     def _filled_qty(self, order: Order, status: OrderStatus) -> int:
@@ -539,9 +538,8 @@ class ExecutionEngine:
         if status == OrderStatus.FILLED:
             return order.quantity
         if status == OrderStatus.PARTIAL:
-            log.warning("%sorder %s PARTIAL: fill qty unreadable, bot told 0 "
-                        "filled until it completes", _at(order.created_at),
-                        order.id[:8])
+            log.warning("order %s PARTIAL: fill qty unreadable, bot told 0 "
+                        "filled until it completes", order.id[:8], extra=at(order.created_at))
         return 0
 
     async def _broker_report(self, intent: OrderIntent, status: OrderStatus,
