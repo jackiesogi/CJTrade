@@ -555,7 +555,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
             monitors = strategy.monitors()
             changed = decision_changed(monitors, last_decision)
             if changed is not None:
-                log.info("%s%s", _at(bar.timestamp), changed)
+                log.info("%s", changed)      # the bar's time is the line's
                 last_decision = changed
             push_socket.send(protocol.encode(BotStatus(
                 bot_id=bot_id,
