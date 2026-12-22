@@ -1057,8 +1057,12 @@ def run_bots(run_id: int, db: Session = Depends(get_db),
         if raw is not None:
             run.bot_results = raw
             db.commit()
-    return {"run_id": run.id, "available": raw is not None,
-            "bots": json.loads(raw) if raw else []}
+    bots = json.loads(raw) if raw else []
+    # The engine only knows the script's file name (strategy-14).
+    names = {slot.bot_id: slot.strategy for slot in run.bot_slots if slot.strategy}
+    for bot in bots:
+        bot["name"] = names.get(bot.get("bot_id")) or bot.get("name")
+    return {"run_id": run.id, "available": raw is not None, "bots": bots}
 
 
 @app.get("/api/v1/runs/{run_id}/log", response_class=PlainTextResponse,
