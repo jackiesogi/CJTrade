@@ -10,10 +10,14 @@ Quick usage
 
 Renderer strings
 ----------------
-"cli"    — interactive terminal prompts
-"zenity" — GTK dialogs via the ``zenity`` binary
+"cli"        — terminal prompts, arrow-key menus with the default selected
+"legacy-cli" — plain-text terminal prompts, choices by number (no colour)
+"zenity"     — GTK dialogs via the ``zenity`` binary
 "web"    — local HTML form opened in the browser
-"auto"   — zenity if available, else cli
+"auto"       — zenity if available, else cli
+
+``CJTRADE_FORM_RENDERER`` overrides a renderer given by name, e.g.
+``CJTRADE_FORM_RENDERER=legacy-cli`` on a terminal the arrow keys do not work in.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ from typing import Callable
 from cjtrade.pkgs.logger import get_console
 
 from .base_renderer import FormRenderer
-from .renderers.cli import form_console
+from .renderers.legacy_cli import form_console
 from .schema import FormSchema
 from .user_state import UserState
 
@@ -44,7 +48,8 @@ class FormEngine:
         TOML schema as a string; its state file is named "inline". Give
         exactly one of `schema_path` and `toml_str`.
     renderer : str or FormRenderer, optional
-        ``"cli"`` | ``"zenity"`` | ``"web"`` | ``"auto"`` | a :class:`FormRenderer` instance.
+        ``"cli"`` | ``"legacy-cli"`` | ``"zenity"`` | ``"web"`` | ``"auto"`` |
+        a :class:`FormRenderer` instance.
     web_port : int, optional
         Port for the WebRenderer (default 9876).
 
@@ -335,11 +340,15 @@ class FormEngine:
     def _resolve(renderer: str | FormRenderer, web_port: int) -> FormRenderer:
         if isinstance(renderer, FormRenderer):
             return renderer
+        renderer = os.environ.get("CJTRADE_FORM_RENDERER", "").strip() or renderer
 
         match renderer:
             case "cli":
                 from .renderers.cli import CLIRenderer
                 return CLIRenderer()
+            case "legacy-cli":
+                from .renderers.legacy_cli import LegacyCLIRenderer
+                return LegacyCLIRenderer()
             case "zenity":
                 from .renderers.zenity import ZenityRenderer
                 return ZenityRenderer()
@@ -355,5 +364,5 @@ class FormEngine:
             case _:
                 raise ValueError(
                     f"Unknown renderer '{renderer}'. "
-                    "Choose from: cli, zenity, web, auto"
+                    "Choose from: cli, legacy-cli, zenity, web, auto"
                 )
