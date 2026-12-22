@@ -1713,3 +1713,45 @@ def test_finalising_a_run_stores_its_bot_results():
     run = main.models.Run(status="running", session_id=sid)
     main._finalise_run(run, {}, {}, 0, "")
     assert json.loads(run.bot_results) == [{"bot_id": "B", "pnl": -3.0}]
+
+
+# ── deleting a run ──────────────────────────────────────────────────────────
+
+def test_deleting_a_finished_run_removes_it_and_keeps_its_log(client, authed, tmp_path):
+    log = tmp_path / "run.log"
+    log.write_text("[INF] hello\n")
+    run_id = _finished_run(client, authed, uuid.uuid4().hex)
+    with _Session() as db:
+        db.get(main.models.Run, run_id).log_path = str(log)
+        db.add(main.models.BotSlot(run_id=run_id, bot_id="B", strategy="s", symbol="2330"))
+        db.commit()
+    resp = client.post(f"/api/v1/runs/{run_id}/remove", headers=authed)
+    assert resp.status_code == 204, resp.text
+    assert client.get(f"/api/v1/runs/{run_id}", headers=authed).status_code == 404
+    assert log.read_text() == "[INF] hello\n"
+    with _Session() as db:
+        assert db.query(main.models.BotSlot).filter_by(run_id=run_id).count() == 0
+        assert db.query(main.models.AuditLog).filter_by(action="DELETE_RUN", target=str(run_id)).count() == 1
+
+
+def test_a_run_still_in_flight_cannot_be_deleted(client, authed):
+    me = client.get("/api/v1/auth/me", headers=authed).json()
+    with _Session() as db:
+        run = main.models.Run(owner_id=me["id"], status="running", symbols="2330", mode="backtest")
+        db.add(run)
+        db.commit()
+        run_id = run.id
+    assert client.post(f"/api/v1/runs/{run_id}/remove", headers=authed).status_code == 409
+
+
+def test_someone_elses_run_is_not_found(client, authed):
+    with _Session() as db:
+        other = main.models.User(username=f"other_{uuid.uuid4().hex[:8]}",
+                                 email=f"{uuid.uuid4().hex[:8]}@x.io", hashed_password="x")
+        db.add(other)
+        db.commit()
+        run = main.models.Run(owner_id=other.id, status="finished", ended_at=datetime.utcnow())
+        db.add(run)
+        db.commit()
+        run_id = run.id
+    assert client.post(f"/api/v1/runs/{run_id}/remove", headers=authed).status_code == 404

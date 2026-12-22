@@ -347,6 +347,9 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .clickable { cursor: pointer; }
 .row-error td { background: var(--bad-bg); color: var(--bad); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 .row-error:hover td { background: var(--bad-bg) !important; }
+.row-error td { white-space: normal; }
+.row-error summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-error-body { margin-top: 4px; white-space: pre-wrap; }
 
 /* ── status: a tinted chip ───────────────────────────────────────────────────
  * A word on a pale ground in its own colour, with the same 3px corners as the

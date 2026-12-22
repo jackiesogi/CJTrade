@@ -949,7 +949,10 @@ async function loadRuns() {
     try { runs = await api('/api/v1/runs?limit=100'); }
     catch (e) { emptyRow(tbody, 9, e.message); return; }
     if (!runs.length) { emptyRow(tbody, 9, 'No runs yet. Press “New Run”.'); return; }
-    tbody.innerHTML = runs.map(r => `<tr class="clickable" onclick="selectRun(${r.id})">
+    tbody.innerHTML = runs.map(r => {
+        const done = !!r.ended_at;
+        const errorLines = (r.error || '').split('\n');
+        return `<tr class="clickable" onclick="selectRun(${r.id})">
         <td class="num strong">${r.id}</td>
         <td><span class="status ${RUN_STATUS[r.status] || 'idle'}">${esc(r.status)}</span></td>
         <td>${esc(r.mode)}</td>
@@ -958,8 +961,28 @@ async function loadRuns() {
         <td class="hide-md r num">${int(r.bars_served)}</td>
         <td class="r num ${pnlClass(r.pnl)}">${signed(r.pnl)}</td>
         <td class="hide-lg muted num">${shortTime(r.started_at)}</td>
-        <td class="r muted">Log</td>
-    </tr>${r.error ? `<tr class="row-error"><td colspan="9">${esc(r.error)}</td></tr>` : ''}`).join('');
+        <td class="r nowrap">${done
+            ? `<button class="btn sm quiet" title="Remove from this list; its log stays on disk"
+                 onclick="deleteRun(${r.id}, event)">Delete</button>` : ''}</td>
+    </tr>${r.error ? `<tr class="row-error"><td colspan="9"><details onclick="event.stopPropagation()">`
+        + `<summary>${esc(errorLines[errorLines.length - 1])}</summary>`
+        + `<div class="row-error-body">${esc(r.error)}</div></details></td></tr>` : ''}`;
+    }).join('');
+}
+async function deleteRun(runId, event) {
+    event.stopPropagation();          // not also select it
+    if (!confirm(`Remove run ${runId} from the list?\n\nIts log and report files stay on disk.`)) return;
+    try {
+        await api(`/api/v1/runs/${runId}/remove`, {method: 'POST'});
+    } catch (e) { toast(e.message, 'error'); return; }
+    if (selectedRunId === runId) {
+        selectedRunId = null;
+        document.getElementById('runLog').textContent = 'Pick a run above.';
+        document.getElementById('logTitle').textContent = 'Run log';
+        document.getElementById('runBotsPanel').classList.add('hidden');
+    }
+    toast(`Run ${runId} removed`);
+    loadRuns();
 }
 
 function selectRun(runId) {

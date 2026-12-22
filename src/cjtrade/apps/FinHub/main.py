@@ -1023,6 +1023,26 @@ async def stop_run(run_id: int, db: Session = Depends(get_db),
     return result
 
 
+# Not DELETE /runs/{id}: that stops the run in flight.
+@app.post("/api/v1/runs/{run_id}/remove", status_code=204, tags=["Runs"])
+def remove_run(run_id: int, db: Session = Depends(get_db),
+               current_user: models.User = Depends(get_current_user)):
+    """Remove a run from the list. Its log, strategy files and reports stay on disk.
+
+    A run still in flight is refused: stop it first.
+    """
+    run = db.get(models.Run, run_id)
+    if run is None or run.owner_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    if run.ended_at is None or (supervisor.engine_alive and supervisor.run_id == run_id):
+        raise HTTPException(status_code=409, detail="This run is still in flight; stop it first.")
+    target = f"run {run.id} ({run.mode} {run.symbols}, {run.status})"
+    db.delete(run)
+    _audit(db, current_user, "DELETE_RUN", str(run_id), target)
+    db.commit()
+    return Response(status_code=204)
+
+
 @app.get("/api/v1/runs/{run_id}/bots", tags=["Runs"])
 def run_bots(run_id: int, db: Session = Depends(get_db),
              current_user: models.User = Depends(get_current_user)):
