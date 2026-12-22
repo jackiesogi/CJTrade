@@ -357,6 +357,9 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .tbl tbody tr.clickable.selected > td { background: var(--hover); }
 .tbl tbody tr.clickable.selected > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .run-detail > td { padding: 0; }
+/* A table column grows to fit its widest cell, scrolling or not, so a long log
+ * line or error would stretch every column. These take the table's width. */
+.run-detail-body, .row-error details { contain: inline-size; }
 .run-detail:hover > td { background: var(--bg); }
 .run-detail-body {
     padding: 12px 16px 16px; background: var(--bg);
