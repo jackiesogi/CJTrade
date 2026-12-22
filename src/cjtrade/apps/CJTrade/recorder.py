@@ -10,11 +10,11 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from cjtrade.apps.CJTrade.clocks import _at
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.analytics.evaluation.quantstats import BacktestReport
 from cjtrade.pkgs.brokers.account_client import AccountClient
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.backtest import BacktestResult
 
@@ -96,8 +96,8 @@ class RunRecorder:
                 # line_buffering=1 above, so this reaches the OS on the newline.
                 self._journal.write(json.dumps(sample) + "\n")
             except OSError as e:
-                log_report.warning("%sequity journal write failed, dropping "
-                                   "it: %s", _at(stamp), e)
+                log_report.warning("equity journal write failed, dropping "
+                                   "it: %s", e, extra=at(stamp))
                 self._journal = None
 
     def close(self) -> None:

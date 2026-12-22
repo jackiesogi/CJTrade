@@ -123,14 +123,15 @@ uv run cjtrade --broker=arenax --backend=backtest --watch-list=2357 --fund=10000
 Expected output (shortened):
 
 ```text
-[INF][...] engine: broker=arenax backend=backtest clock=replay symbols=2357 fund=1000000 days=5
-[INF][...] engine.clock: replay: 961 bars, 2026-11-03 09:01:00 .. 2026-11-06 13:25:00, flat out (no pacing)
-[INF][...] engine: spawned Bot_B (bot_b.py, 2357)
-[INF][...] bot.Bot_B: started (2357) strategy=ADX_Adaptive
-[INF][...] engine: @2026-11-03 09:34 FILLED BUY 2357 x218/218 px=915.0 for Bot_B (resolved on refresh) balance=800246
-[INF][...] engine: @2026-11-03 10:04 FILLED SELL 2357 x218/218 px=908.0 for Bot_B (resolved on refresh) balance=997314
+[INF] ... engine: broker=arenax backend=backtest clock=replay symbols=2357 fund=1000000 days=5
+[INF] ... engine.clock: replay: 961 bars, 2026-11-03 09:01:00 .. 2026-11-06 13:25:00, flat out (no pacing)
+[INF] ... engine: spawned Bot_B (bot_b.py, 2357)
+[INF] ... bot.Bot_B: started (2357) strategy=ADX_Adaptive
+[INF] ... engine: Let's take the time machine back to 2026-11-03 09:01 🚀
+[INF] 2026-11-03T09:34:00 engine: FILLED BUY 2357 x218/218 px=915.0 for Bot_B (resolved on refresh) balance=800246
+[INF] 2026-11-03T10:04:00 engine: FILLED SELL 2357 x218/218 px=908.0 for Bot_B (resolved on refresh) balance=997314
 ...
-[INF][...] engine: replay done: 960 bars in 12.6s (76 bars/s)
+[INF] 2026-11-06T13:25:00 engine: replay done: 960 bars in 12.6s (76 bars/s)
 ==================================================
   Backtest Summary
 ==================================================
@@ -139,7 +140,7 @@ Expected output (shortened):
   Max drawdown : -7.21%
   Round trips  : 9  (win 0 / loss 9,  win rate 0.0%)
   ...
-[INF][...] engine.report: result saved: .../reports/engine_be329ab8.pkl
+[INF] ... engine.report: result saved: .../reports/engine_be329ab8.pkl
 HTML saved -> .../reports/engine_be329ab8.html
 ```
 

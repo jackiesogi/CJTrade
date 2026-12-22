@@ -18,7 +18,9 @@ from cjtrade.apps.CJTrade import protocol
 from cjtrade.apps.CJTrade.clocks import BAR_INTERVAL_SEC
 from cjtrade.apps.CJTrade.protocol import PriceUpdate
 from cjtrade.pkgs.brokers.account_client import AccountClient
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.logger import set_market_clock
 from cjtrade.pkgs.models.kbar import Kbar
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -89,9 +91,9 @@ class EventHub:
         await self.pub_socket.send_multipart(
             [bar.symbol.encode('utf-8'), protocol.encode(update)]
         )
-        log_feed.debug("@%s %s O=%s H=%s L=%s C=%s V=%s seq=%d",
-                       f"{bar.timestamp:%Y-%m-%d %H:%M}", bar.symbol, bar.open,
-                       bar.high, bar.low, bar.close, bar.volume, update.seq)
+        log_feed.debug("%s O=%s H=%s L=%s C=%s V=%s seq=%d",
+                       bar.symbol, bar.open,
+                       bar.high, bar.low, bar.close, bar.volume, update.seq, extra=at(bar.timestamp))
 
     def _market_now(self) -> datetime:
         """Market time this round. The replay clock's own when it has one.
@@ -151,17 +153,16 @@ class EventHub:
             try:
                 bars = await asyncio.to_thread(self._history_bars, symbol, now, count)
             except Exception as e:
-                log.warning("@%s warm-up %s: no history (%s), starting cold",
-                            f"{now:%Y-%m-%d %H:%M}", symbol, e)
+                log.warning("warm-up %s: no history (%s), starting cold",
+                            symbol, e, extra=at(now))
                 bars = []
             await self.pub_socket.send_multipart([
                 symbol.encode('utf-8'),
                 protocol.encode(protocol.PriceHistory(symbol=symbol, bars=bars))])
             sent[symbol] = len(bars)
             if bars:
-                log.info("@%s warm-up %s: %d bar(s) %s .. %s", f"{now:%Y-%m-%d %H:%M}",
-                         symbol, len(bars), f"{bars[0].timestamp:%Y-%m-%d %H:%M}",
-                         f"{bars[-1].timestamp:%Y-%m-%d %H:%M}")
+                log.info("warm-up %s: %d bar(s) %s .. %s", symbol, len(bars), f"{bars[0].timestamp:%Y-%m-%d %H:%M}",
+                         f"{bars[-1].timestamp:%Y-%m-%d %H:%M}", extra=at(now))
         return sent
 
     def _bar_mock(self, symbol: str, now: datetime) -> Kbar:
@@ -228,6 +229,7 @@ class EventHub:
                 await self.clock.sleep(BAR_INTERVAL_SEC)
                 continue
             self.market_time = now
+            set_market_clock(now)        # every log line from here carries it
 
             # sorted(), not list(): fixed symbol order per bar, so a multi-symbol
             # run is reproducible instead of following set iteration order.
@@ -239,8 +241,8 @@ class EventHub:
                 except Exception as e:
                     # Nothing is lost: the next round asks again from the last
                     # bar that was published.
-                    log.warning("@%s kbars %s failed: %s",
-                                f"{now:%Y-%m-%d %H:%M}", symbol, e)
+                    log.warning("kbars %s failed: %s",
+                                symbol, e, extra=at(now))
                     continue
                 if not bars:
                     quiet.append(symbol)
@@ -261,8 +263,8 @@ class EventHub:
 
             self.bars += 1
             if self.bars % 500 == 0:
-                log.info("@%s %d bars served",
-                         f"{self.market_time:%Y-%m-%d %H:%M}", self.bars)
+                log.info("%d bars served",
+                         self.bars, extra=at(self.market_time))
 
             # Check resting orders here rather than in a task of its own: a
             # separate task would run on wall-clock time and could land

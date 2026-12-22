@@ -12,15 +12,11 @@ from datetime import timedelta
 
 from cjtrade.apps.CJTrade.config import EngineConfig
 from cjtrade.pkgs.brokers.account_client import AccountClient
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log_clock = get_logger("engine.clock")
-
-def _at(ts: datetime | None) -> str:
-    """``"@YYYY-MM-DD HH:MM "`` for a simulated moment, to open a log message;
-    empty when the moment is unknown."""
-    return f"@{ts:%Y-%m-%d %H:%M} " if ts else ""
 
 
 BAR_INTERVAL_SEC = 60        # market seconds between polls == 1m bars
@@ -182,10 +178,10 @@ class ReplayClock:
         if now - self._last_behind_log >= 5.0:
             self._last_behind_log = now
             log_clock.warning(
-                "@%s cannot keep up with %gx: %d bar(s) late, worst %.0fms vs "
+                "cannot keep up with %gx: %d bar(s) late, worst %.0fms vs "
                 "%.1fms budget; running flat out, slower than requested",
-                f"{self.now:%Y-%m-%d %H:%M}", self.speed, self._behind_bars,
-                self._behind_worst_ms, wall * 1000)
+                self.speed, self._behind_bars,
+                self._behind_worst_ms, wall * 1000, extra=at(self.now))
             self._behind_bars = 0
             self._behind_worst_ms = 0.0
         self._deadline = time.monotonic()      # re-baseline, don't accrue debt

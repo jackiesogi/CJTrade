@@ -159,14 +159,6 @@ class TestArenaxPort:
         assert config.arenax_port("demo") == 19001
 
 
-class TestAt:
-    def test_a_known_moment_opens_a_log_line(self):
-        assert clocks._at(T0) == "@2026-03-02 09:01 "
-
-    def test_an_unknown_moment_adds_nothing(self):
-        assert clocks._at(None) == ""
-
-
 class FakeForm:
     answers: dict = {}
 

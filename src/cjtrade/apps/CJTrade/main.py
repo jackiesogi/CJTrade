@@ -58,7 +58,6 @@ from pathlib import Path
 import zmq.asyncio
 from cjtrade.apps.CJTrade import protocol
 from cjtrade.apps.CJTrade import status_api
-from cjtrade.apps.CJTrade.clocks import _at
 from cjtrade.apps.CJTrade.clocks import build_clock
 from cjtrade.apps.CJTrade.clocks import ReplayClock
 from cjtrade.apps.CJTrade.config import arenax_port
@@ -83,8 +82,10 @@ from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.account_client import AccountClient
 from cjtrade.pkgs.brokers.account_client import BrokerType
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_console
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.logger import set_market_clock
 from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.risk import RiskGate
@@ -419,8 +420,8 @@ async def main(args: argparse.Namespace | None = None):
         # cancel pass below only sees orders the broker has answered for.
         engine.fence(bot_id)
         if not await engine.drain(bot_id):
-            log.error("%s%s: a placement did not come back before its orders were "
-                      "cancelled; check the broker", _at(hub.market_time), bot_id)
+            log.error("%s: a placement did not come back before its orders were "
+                      "cancelled; check the broker", bot_id, extra=at(hub.market_time))
         await pub_socket.send_multipart([
             bot_id.encode('utf-8'),
             protocol.encode(protocol.BotCommand(
@@ -439,13 +440,13 @@ async def main(args: argparse.Namespace | None = None):
             # Said loudly and not raised: the bot is already stopping, and the
             # worst outcome here is a resting order nobody is watching, which
             # the operator needs to know about rather than see as a 500.
-            log.error("%s%s stopped, but cancel of its resting orders failed; "
-                      "still live at broker: %s", _at(hub.market_time), bot_id, e)
+            log.error("%s stopped, but cancel of its resting orders failed; "
+                      "still live at broker: %s", bot_id, e, extra=at(hub.market_time))
 
         asyncio.create_task(_reap_bot(bot_id))
-        log.warning("%s%s stopped on req: %s (%d resting order(s) cancelled, "
-                    "position kept)", _at(hub.market_time), bot_id, reason,
-                    len(cancelled))
+        log.warning("%s stopped on req: %s (%d resting order(s) cancelled, "
+                    "position kept)", bot_id, reason,
+                    len(cancelled), extra=at(hub.market_time))
         # Orders a cancel could not settle are still live: the stop is done,
         # the cleanup is not, and whoever pressed it needs to know which.
         unresolved = engine.open_order_ids(bot_id)
@@ -508,13 +509,12 @@ async def main(args: argparse.Namespace | None = None):
         bot_registry.excuse_caught_up(
             {b: hub.seq_of(sym) for b, sym in bot_symbols.items()}, hub.bars)
         for bot_id in bot_registry.newly_silent(hub.bars, BOT_SILENT_BARS):
-            log.error("%s%s silent for %d bars (exited, stalled or on another "
-                      "engine); its orders are stale", _at(as_of), bot_id,
-                      BOT_SILENT_BARS)
+            log.error("%s silent for %d bars (exited, stalled or on another "
+                      "engine); its orders are stale", bot_id,
+                      BOT_SILENT_BARS, extra=at(as_of))
         if hub.bars % BOT_STATUS_EVERY == 0:
             for bot_id in bots:
-                log_bots.info("%s%s", _at(as_of),
-                              bot_registry.summary_line(bot_id))
+                log_bots.info("%s", bot_registry.summary_line(bot_id), extra=at(as_of))
 
         # Guarded, because this used to be the most fragile line in the engine:
         # a single unanswered read ended the run. The broker going away for one
@@ -535,12 +535,12 @@ async def main(args: argparse.Namespace | None = None):
                 if now_serving != server_instance and not gate.halted:
                     gate.halt(f"the ArenaX server on port {port} is not the one "
                               f"this run started on — refusing new orders")
-                    log_risk.error("%sKILL SWITCH: %s", _at(as_of), gate.halt_reason)
+                    log_risk.error("KILL SWITCH: %s", gate.halt_reason, extra=at(as_of))
             state = await asyncio.to_thread(account_client.get_account_state)
         except Exception as e:
             account_read_failures += 1
-            log.warning("%saccount read failed on bar %d (%d in a row): %s",
-                        _at(as_of), hub.bars, account_read_failures, e)
+            log.warning("account read failed on bar %d (%d in a row): %s",
+                        hub.bars, account_read_failures, e, extra=at(as_of))
             # Counted in bars, not seconds, because what the number measures is
             # how many bars the bots have traded with nobody watching the
             # account -- and bars are what they trade on.
@@ -553,13 +553,12 @@ async def main(args: argparse.Namespace | None = None):
                 gate.halt(f"the account has been unreadable for "
                           f"{account_read_failures} bars — refusing new orders "
                           f"until it can be seen again")
-                log_risk.error("%sKILL SWITCH: %s", _at(as_of), gate.halt_reason)
+                log_risk.error("KILL SWITCH: %s", gate.halt_reason, extra=at(as_of))
                 for report in await engine.cancel_open_orders(as_of, "account unreadable"):
                     await publish_report(pub_socket, report)
             return
         if account_read_failures:
-            log.info("%saccount readable again after %d bar(s)", _at(as_of),
-                     account_read_failures)
+            log.info("account readable again after %d bar(s)", account_read_failures, extra=at(as_of))
             account_read_failures = 0
 
         equity = accounts.equity(state)
@@ -570,10 +569,10 @@ async def main(args: argparse.Namespace | None = None):
             drift = accounts.drift(start, state)
             if drift != last_drift:
                 if drift:
-                    log_risk.error("%sSubAccounts disagree with the broker: %s",
-                                   _at(as_of), "; ".join(drift))
+                    log_risk.error("SubAccounts disagree with the broker: %s",
+                                   "; ".join(drift), extra=at(as_of))
                 else:
-                    log_risk.info("%sSubAccounts agree with the broker again", _at(as_of))
+                    log_risk.info("SubAccounts agree with the broker again", extra=at(as_of))
                 last_drift = drift
         # Record before the gate looks at it: a bar that trips the kill switch
         # is the most interesting point on the curve, so it has to be on it.
@@ -582,7 +581,7 @@ async def main(args: argparse.Namespace | None = None):
         if tripped:
             # A halt that leaves working orders out there is not a halt, so pull
             # them before refusing anything new.
-            log_risk.error("%sKILL SWITCH: %s", _at(as_of), tripped)
+            log_risk.error("KILL SWITCH: %s", tripped, extra=at(as_of))
             for report in await engine.cancel_open_orders(as_of, "risk halt"):
                 await publish_report(pub_socket, report)
 
@@ -605,9 +604,8 @@ async def main(args: argparse.Namespace | None = None):
             return
         late = bot_registry.behind(wanted)
         unresponsive.update(late)
-        log.error("%s%s no answer to bar %d within %.0fs; no longer waited "
-                  "for, replay not reproducible", _at(hub.market_time),
-                  ",".join(late), hub.bars, BAR_BARRIER_TIMEOUT_S)
+        log.error("%s no answer to bar %d within %.0fs; no longer waited "
+                  "for, replay not reproducible", ",".join(late), hub.bars, BAR_BARRIER_TIMEOUT_S, extra=at(hub.market_time))
 
     # Only the live path consults the trading session. Under replay the bars
     # themselves came from real sessions, so there is nothing to gate and the
@@ -662,12 +660,20 @@ async def main(args: argparse.Namespace | None = None):
         pass        # Windows, or not the main thread: no handler to install
 
     warmup = getattr(args, "warmup_bars", None)
+    travels = isinstance(clock, ReplayClock)
+    if travels:
+        # The last line on the wall clock; from here every line is market time.
+        log.info("Let's take the time machine back to %s 🚀", f"{clock.now:%Y-%m-%d %H:%M}")
+        set_market_clock(clock.now)
     await hub.publish_history(pub_socket, WARMUP_BARS if warmup is None else warmup)
     try:
         await hub.start(pub_socket)
     except asyncio.CancelledError:
         log.info("stop requested; cancelling resting orders before exiting")
     finally:
+        if travels:
+            log.info("Back to the present 🕰️")
+            set_market_clock(None)
         # First, so a poller cannot catch the engine half dismantled: what
         # follows cancels orders and kills the bots, and a /status answered
         # mid-teardown would describe a run that no longer exists.
@@ -680,14 +686,14 @@ async def main(args: argparse.Namespace | None = None):
         # left live with nobody tracking it.
         engine.fence()
         if not await engine.drain():
-            log.error("%sa placement did not come back before shutdown; it may be "
-                      "live at the broker", _at(hub.market_time))
+            log.error("a placement did not come back before shutdown; it may be "
+                      "live at the broker", extra=at(hub.market_time))
         try:
             for report in await engine.cancel_open_orders(hub.market_time):
                 await publish_report(pub_socket, report)
         except Exception as e:
-            log.error("%sshutdown cancel failed, orders may be live at "
-                      "broker: %s", _at(hub.market_time), e)
+            log.error("shutdown cancel failed, orders may be live at "
+                      "broker: %s", e, extra=at(hub.market_time))
 
         log.info("terminating all bots")
         for proc in procs:

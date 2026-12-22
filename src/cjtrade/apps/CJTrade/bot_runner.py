@@ -53,7 +53,9 @@ from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.protocol import OrderReport
 from cjtrade.apps.CJTrade.protocol import PriceHistory
 from cjtrade.apps.CJTrade.protocol import PriceUpdate
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.logger import set_market_clock
 from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
@@ -70,10 +72,6 @@ from cjtrade.pkgs.strategy.base_strategy import StrategyContext
 # Before bot_id is known. run_bot replaces it with "bot.<bot_id>".
 log = get_logger("bot")
 
-
-def _at(ts: datetime | None) -> str:
-    """``"@YYYY-MM-DD HH:MM "`` for a market moment, to open a log message."""
-    return f"@{ts:%Y-%m-%d %H:%M} " if ts else ""
 
 # Fallback only -- master normally passes the broker's starting balance as
 # argv[2] (main.py). Used when a bot script is run standalone. The mirror only
@@ -413,14 +411,13 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                     # Accepted and resting at the broker. NOT a rejection: the
                     # cash is already committed, and a fill will be reported on
                     # a later bar once the price crosses.
-                    log.info("%sorder %s resting (%s): %s %s x%d px=%s",
-                             _at(event.timestamp), event.order_id[:8],
+                    log.info("order %s resting (%s): %s %s x%d px=%s",
+                             event.order_id[:8],
                              event.new_status.value, event.action.value,
-                             event.symbol, event.quantity, event.price)
+                             event.symbol, event.quantity, event.price, extra=at(event.timestamp))
                 else:
-                    log.info("%sorder %s %s: %s", _at(event.timestamp),
-                             event.order_id[:8], event.new_status.value,
-                             event.message)
+                    log.info("order %s %s: %s", event.order_id[:8], event.new_status.value,
+                             event.message, extra=at(event.timestamp))
                 continue
 
             if isinstance(msg, PriceHistory):
@@ -429,6 +426,8 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                                 msg.symbol)
                     continue
                 warmed = True
+                if msg.bars:
+                    set_market_clock(msg.bars[-1].timestamp)   # where the history ends
                 try:
                     n = warm_up(strategy, msg.bars, price_history, price_map,
                                 StrategyContext(
@@ -462,20 +461,20 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                     # bars are from a different master than the last ones, i.e.
                     # this bot outlived its own. SILENCE_LIMIT_S should have
                     # caught that first, so say so loudly and stop.
-                    log.error("%sseq went backwards (%d -> %d): bars from "
-                              "another master, exiting", _at(msg.bar.timestamp),
-                              last_seq, msg.seq)
+                    log.error("seq went backwards (%d -> %d): bars from "
+                              "another master, exiting", last_seq, msg.seq, extra=at(msg.bar.timestamp))
                     break
                 bars_dropped += missed
-                log.warning("%sdropped %d bar(s) of %s (seq %d -> %d)",
-                            _at(msg.bar.timestamp), missed, target_symbol,
-                            last_seq, msg.seq)
+                log.warning("dropped %d bar(s) of %s (seq %d -> %d)",
+                            missed, target_symbol,
+                            last_seq, msg.seq, extra=at(msg.bar.timestamp))
             last_seq = msg.seq
 
             # One broadcast = one closed 1m bar, built by the broker. A finer
             # feed would be built into bars before it is published
             # (marketdata.aggregate.bars_from_ticks), not here.
             bar = msg.bar
+            set_market_clock(bar.timestamp)      # this bot's lines carry its bar's time
             price_map[bar.symbol] = bar.close
             price_history.setdefault(bar.symbol, []).append(bar.close)
 
@@ -498,14 +497,14 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                 if held is not None:
                     waited = bar_index - held.bar_sent
                     if held.acknowledged or waited < UNACKED_MAX_BARS:
-                        log.debug("%sskipping %s %s: order %s in flight",
-                                  _at(bar.timestamp), sig.action, sig.symbol,
-                                  held.order_id[:8])
+                        log.debug("skipping %s %s: order %s in flight",
+                                  sig.action, sig.symbol,
+                                  held.order_id[:8], extra=at(bar.timestamp))
                         continue
-                    log.warning("%sno word on order %s after %d bars, assuming "
+                    log.warning("no word on order %s after %d bars, assuming "
                                 "it never reached master; trading %s again",
-                                _at(bar.timestamp), held.order_id[:8], waited,
-                                sig.symbol)
+                                held.order_id[:8], waited,
+                                sig.symbol, extra=at(bar.timestamp))
 
                 # Just the intent — master's ExecutionEngine decides if/how it fills.
                 order = build_order(bot_id, session_id, sig, bar)

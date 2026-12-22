@@ -13,7 +13,9 @@ import pandas as pd
 from cjtrade.apps.ArenaX.trading_calendar import TradingCalendar
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.account_client import AccountClient
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.logger import set_market_clock
 from cjtrade.pkgs.marketdata import Cached
 from cjtrade.pkgs.marketdata import Fallback
 from cjtrade.pkgs.marketdata import MarketData
@@ -158,6 +160,8 @@ class ArenaX_Market:
     def set_historical_time_abs(self, real_init_time: datetime, mock_init_time: datetime):
         # yfinance api only keeps minute data within the last 30 days
         self.real_init_time = real_init_time
+        # A replayed market: this server's log lines carry its simulated time.
+        set_market_clock(lambda: self.get_market_time()["mock_current_time"])
 
         real_current_time = self.real_init_time
         self.start_date = mock_init_time
@@ -351,8 +355,8 @@ class ArenaX_Market:
         try:
             bars = self.data.get_kbars(symbol, self.start_date, end_date, "1m")
         except Exception as exc:                          # noqa: BLE001
-            log.warning("@%s %s load bars failed: %s",
-                        f"{self.start_date:%Y-%m-%d %H:%M}", symbol, exc)
+            log.warning("%s load bars failed: %s",
+                        symbol, exc, extra=at(self.start_date))
             bars = []
         if not bars:
             self._store_empty_data(symbol, "no bars in the requested window")
@@ -362,9 +366,9 @@ class ArenaX_Market:
             'Close': k.close, 'Volume': k.volume,
         } for k in bars], index=[k.timestamp for k in bars])
         self.historical_data[symbol] = {'data': df, 'timestamps': df.index.to_numpy()}
-        log.info("@%s %s loaded n=%d bars through %s (source=%s)",
-                 f"{self.start_date:%Y-%m-%d %H:%M}", symbol, len(df),
-                 end_date.date(), self.source.name)
+        log.info("%s loaded n=%d bars through %s (source=%s)",
+                 symbol, len(df),
+                 end_date.date(), self.source.name, extra=at(self.start_date))
 
     def _store_empty_data(self, symbol: str, reason: str):
         """Store empty data placeholder with consistent structure."""

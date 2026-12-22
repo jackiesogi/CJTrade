@@ -38,6 +38,7 @@ from typing import List
 from typing import Optional
 from typing import Tuple
 
+from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
@@ -245,10 +246,10 @@ class DCA_Monthly(BaseStrategy):
             marker = (sym, now.year, now.month)
             if marker not in self._unaffordable:
                 self._unaffordable.add(marker)
-                log.warning(f"@{now:%Y-%m-%d %H:%M} {sym} px={price:.2f} costs more "
+                log.warning(f"{sym} px={price:.2f} costs more "
                             f"than one instalment of {instalment:,.0f} — "
                             f"skipping {now.year}-{now.month:02d} unless it "
-                            f"falls before month end")
+                            f"falls before month end", extra=at(now))
             self._last_reason = (f"unaffordable: one share of {sym} at "
                                  f"{price:.2f} exceeds {instalment:,.0f}")
             return []
@@ -269,8 +270,8 @@ class DCA_Monthly(BaseStrategy):
         self._last_reason = (f"BUY {qty} {sym} @ {price:.2f} — instalment for "
                              f"{now.year}-{now.month:02d}")
         ts_str = bar.timestamp.strftime("%Y-%m-%d %H:%M:%S")
-        log.info(f"@{ts_str} BUY {sym} qty={qty} px={price:.2f} "
-                 f"(DCA {now.year}-{now.month:02d})")
+        log.info(f"BUY {sym} qty={qty} px={price:.2f} "
+                 f"(DCA {now.year}-{now.month:02d})", extra=at(ts_str))
         return [Signal(
             action="BUY", symbol=sym, quantity=qty, price=price,
             reason=f"DCA instalment for {now.year}-{now.month:02d}",
@@ -280,8 +281,8 @@ class DCA_Monthly(BaseStrategy):
     def on_fill(self, fill: Fill, ctx: StrategyContext) -> None:
         """Log BUY fills at debug level."""
         if fill.action.upper() == "BUY":
-            log.debug(f"@{fill.timestamp:%Y-%m-%d %H:%M} BUY filled "
-                      f"{fill.symbol} px={fill.price:.2f}")
+            log.debug(f"BUY filled "
+                      f"{fill.symbol} px={fill.price:.2f}", extra=at(fill.timestamp))
 
     def last_buy(self, symbol: str) -> Optional[datetime]:
         """When this strategy last bought `symbol`, or None.

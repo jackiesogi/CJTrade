@@ -12,12 +12,13 @@ log.info("connected (simulation=%s)", simulation)
 which an app that called :func:`setup_logging` prints as
 
 ```text
-[INF][2026-11-25 15:41:29] brokers.sinopac: connected (simulation=False)
+[INF] 2026-11-25T15:41:29 brokers.sinopac: connected (simulation=False)
 ```
 
 The level is always three letters -- ``DBG``, ``INF``, ``WRN``, ``ERR``,
 ``CRT`` -- so the timestamp and the name start in the same column on every
-line, whatever the level.
+line, whatever the level. The time has no space in it, so ``awk`` sees the
+level, the time and the name as ``$1``, ``$2`` and ``$3``.
 
 Naming
 ------
@@ -30,11 +31,15 @@ repeated in every line. Internally every name sits under ``cjtrade.``, so
 ``logging.getLogger("cjtrade")`` silences or raises all of them at once; the
 prefix is not printed.
 
-Simulated time
---------------
-The timestamp in the prefix is the wall clock. Where a message is about a
-moment in a replay or a backtest, the simulated time is part of the message,
-written ``@2025-09-01 09:05``.
+Market time
+-----------
+The time in the prefix is the market's. A process that replays the past
+calls :func:`set_market_clock` once its clock starts, and from then on every
+line carries the replayed time instead of the wall clock; before that, and in
+a process that never calls it, the wall clock is printed. A line about
+another moment than "now" says so with ``extra=at(ts)``::
+
+    log.info("order %s filled", oid, extra=at(fill_time))
 
 Program output
 --------------
@@ -50,18 +55,56 @@ from __future__ import annotations
 
 import logging
 import sys
+from datetime import datetime
 
 ROOT = "cjtrade"
 CONSOLE = f"{ROOT}.console"
 
-FORMAT = "[%(level)s][%(asctime)s] %(name)s: %(message)s"
-DATEFMT = "%Y-%m-%d %H:%M:%S"
+FORMAT = "[%(level)s] %(when)s %(name)s: %(message)s"
+DATEFMT = "%Y-%m-%dT%H:%M:%S"     # ISO 8601: one field for awk
 
 # Third-party loggers that are chatty at INFO/DEBUG and say nothing a user of
 # cjtrade needs: urllib3 logs two lines per HTTP call, matplotlib and PIL a
 # dozen about fonts whenever a chart is drawn.
 NOISY = ("urllib3", "asyncio", "matplotlib", "PIL", "shioaji", "yfinance",
          "peewee", "werkzeug")
+
+
+# Where "now" comes from for the prefix; None is the wall clock.
+_market_clock = None
+
+
+def set_market_clock(clock) -> None:
+    """Print `clock`'s time on every line from now on; None goes back to the wall clock.
+
+    `clock` is a datetime (a moment that holds until the next call) or a
+    callable returning one, or None while it has no time yet.
+    """
+    global _market_clock
+    _market_clock = clock
+
+
+def at(when) -> dict:
+    """``extra=`` for a line about `when` (a datetime or ISO text) rather than now."""
+    return {"at": when} if when else {}
+
+
+def _when(record: logging.LogRecord) -> str:
+    when = getattr(record, "at", None)
+    if when is None:
+        clock = _market_clock
+        try:
+            when = clock() if callable(clock) else clock
+        except Exception:                 # a clock that cannot answer is no clock
+            when = None
+    if isinstance(when, str):
+        try:
+            when = datetime.fromisoformat(when.strip().replace(" ", "T", 1))
+        except ValueError:
+            when = None
+    if not isinstance(when, datetime):
+        when = datetime.fromtimestamp(record.created)
+    return when.strftime(DATEFMT)
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -107,7 +150,7 @@ def level_tag(levelname: str) -> str:
 
 
 class Formatter(logging.Formatter):
-    """``[LVL][time] name: message``, with the ``cjtrade.`` prefix dropped."""
+    """``[LVL] time name: message``, with the ``cjtrade.`` prefix dropped."""
 
     def __init__(self) -> None:
         super().__init__(FORMAT, DATEFMT)
@@ -117,6 +160,7 @@ class Formatter(logging.Formatter):
         # (pytest's caplog, a file handler) must still see the original.
         record = logging.makeLogRecord(record.__dict__)
         record.level = level_tag(record.levelname)
+        record.when = _when(record)
         if record.name.startswith(ROOT + "."):
             record.name = record.name[len(ROOT) + 1:]
         return super().format(record)
