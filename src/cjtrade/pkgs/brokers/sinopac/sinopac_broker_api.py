@@ -1055,28 +1055,24 @@ class SinopacBrokerAPI(BrokerAPIBase):
                         account, detail_id, unit=sj.Unit.Share)) or []
                 except Exception as e:  # noqa: BLE001
                     log.warning("profit_loss_detail %s failed: %s", detail_id, e)
-            if legs:
-                out.extend(self._leg_from_detail(code, lg, r) for lg in legs)
-            else:
-                # No detail: the round-trip itself, as one realised SELL leg.
-                out.append(TradeRecord(
-                    symbol=code,
-                    action="SELL",
-                    quantity=int(_attr(r, "quantity", 0) or 0),
-                    price=float(_attr(r, "price", 0.0) or 0.0),
-                    timestamp=_parse_sinopac_date(_attr(r, "date")),
-                    pnl=float(_attr(r, "pnl", 0.0) or 0.0),
-                    source=OrderSource.UNKNOWN.value,
-                    ref=str(_attr(r, "seqno", "") or detail_id or ""),
-                ))
+            # The detail rows opened the position; the round-trip row closed it.
+            short = _attr(r, "cond") == sj.StockOrderCond.ShortSelling
+            out.extend(self._opening_leg(code, lg, "SELL" if short else "BUY") for lg in legs)
+            out.append(TradeRecord(
+                symbol=code,
+                action="BUY" if short else "SELL",
+                quantity=int(_attr(r, "quantity", 0) or 0),
+                price=float(_attr(r, "price", 0.0) or 0.0),
+                timestamp=_parse_sinopac_date(_attr(r, "date")),
+                pnl=float(_attr(r, "pnl", 0.0) or 0.0),
+                source=OrderSource.UNKNOWN.value,
+                ref=str(_attr(r, "seqno", "") or detail_id or ""),
+            ))
         return out
 
     @staticmethod
-    def _leg_from_detail(code: str, lg, parent) -> TradeRecord:
-        """One TradeRecord from a profit_loss_detail leg; pnl on the sell side."""
-        tt = str(_attr(lg, "trade_type", "") or "").lower()
-        action = "SELL" if tt.startswith("s") else "BUY"
-        pnl = float(_attr(parent, "pnl", 0.0) or 0.0) if action == "SELL" else None
+    def _opening_leg(code: str, lg, action: str) -> TradeRecord:
+        """One TradeRecord from a profit_loss_detail row."""
         return TradeRecord(
             symbol=str(_attr(lg, "code", code) or code),
             action=action,
@@ -1085,7 +1081,6 @@ class SinopacBrokerAPI(BrokerAPIBase):
             timestamp=_parse_sinopac_date(_attr(lg, "date")),
             fee=float(_attr(lg, "fee", 0.0) or 0.0),
             tax=float(_attr(lg, "tax", 0.0) or 0.0),
-            pnl=pnl,
             source=OrderSource.UNKNOWN.value,
             ref=str(_attr(lg, "dseq", "") or ""),
         )

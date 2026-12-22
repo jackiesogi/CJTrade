@@ -932,15 +932,13 @@ class TestGetHistory:
         ]
         return t
 
-    def _realised(self, broker):
+    def _realised(self, broker, cond=sj.StockOrderCond.Cash):
+        # The documented shapes: the parent is the closing trade, its detail
+        # the opening ones, and trade_type is Common/DayTrade, not a side.
         parent = NS(id=77, code="2317", quantity=3, price=110.0, pnl=900.0,
-                    date="2026-01-04", seqno="s1")
-        legs = [
-            NS(code="2317", quantity=3, price=100.0, fee=20.0, tax=0.0,
-               date="2026-01-02", trade_type="Buy", dseq="b1"),
-            NS(code="2317", quantity=3, price=110.0, fee=20.0, tax=30.0,
-               date="2026-01-04", trade_type="Sell", dseq="s1"),
-        ]
+                    date="2026-01-04", seqno="s1", cond=cond)
+        legs = [NS(code="2317", quantity=3, price=100.0, fee=20.0, tax=0.0,
+                   date="2026-01-02", trade_type="Common", dseq="b1")]
         broker.api.list_profit_loss = lambda account, begin, end, unit=None: [parent]
         broker.api.list_profit_loss_detail = lambda account, did, unit=None: legs
 
@@ -958,14 +956,17 @@ class TestGetHistory:
         assert [r.timestamp.date().isoformat() for r in recs] == [
             "2026-01-02", "2026-01-04", "2026-01-05", "2026-01-05"]
 
-    def test_detail_legs_carry_side_fee_tax_and_realised_pnl(self, broker):
+    def test_a_round_trip_is_its_opening_leg_and_the_close_with_its_pnl(self, broker):
         broker.api.trades = []
         self._realised(broker)
-        recs = {r.ref: r for r in broker.get_history("2026-01-01", "2026-01-05")}
-        buy, sell = recs["b1"], recs["s1"]
-        assert buy.action == "BUY" and buy.pnl is None
-        assert sell.action == "SELL" and sell.pnl == 900.0
-        assert sell.fee == 20.0 and sell.tax == 30.0
+        buy, sell = broker.get_history("2026-01-01", "2026-01-05")
+        assert (buy.action, buy.quantity, buy.price, buy.fee, buy.pnl) == ("BUY", 3, 100.0, 20.0, None)
+        assert (sell.action, sell.quantity, sell.price, sell.pnl) == ("SELL", 3, 110.0, 900.0)
+
+    def test_a_short_opens_with_a_sell_and_closes_with_a_buy(self, broker):
+        broker.api.trades = []
+        self._realised(broker, cond=sj.StockOrderCond.ShortSelling)
+        assert [r.action for r in broker.get_history("2026-01-01", "2026-01-05")] == ["SELL", "BUY"]
 
     def test_todays_deal_action_is_uppercased(self, broker):
         broker.api.trades = [self._today_trade()]
