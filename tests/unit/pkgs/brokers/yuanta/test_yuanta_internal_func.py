@@ -46,7 +46,8 @@ class TestValidation:
         (dict(quantity=1000), "1 to 999 shares"),
         (dict(order_type=OrderType.FOK), "ROD only"),
         (dict(price_type=PriceType.MKT), "market orders"),
-        (dict(order_lot=OrderLot.Common, quantity=500), "1 to 499 lots"),
+        (dict(order_lot=OrderLot.Common, quantity=500_000), "1 to 499 lots"),
+        (dict(order_lot=OrderLot.Common, quantity=1500), "whole lots"),
         (dict(price=0.0), "positive price"),
         (dict(quantity=0), "positive"),
         (dict(action=OrderAction.CANCEL), "unsupported action"),
@@ -56,7 +57,7 @@ class TestValidation:
 
     def test_valid_orders_pass(self):
         assert yx.validate_order(order()) is None
-        assert yx.validate_order(order(order_lot=OrderLot.Common, quantity=3, price_type=PriceType.MKT,
+        assert yx.validate_order(order(order_lot=OrderLot.Common, quantity=3000, price_type=PriceType.MKT,
                                        price=None, order_type=OrderType.IOC)) is None
 
 
@@ -108,17 +109,17 @@ class TestRows:
              Time_in_Force="0", AcceptDate=NS(ushtYear=2026, bytMon=11, bytDay=27),
              AcceptTime=NS(bytHour=9, bytMin=1, bytSec=2), ErrorMessage="", ErrorNo="")
 
-    def test_a_report_row_becomes_a_trade_in_cjtrade_units(self):
+    def test_a_report_row_becomes_a_trade_counted_in_shares(self):
         t = yx.to_cj_trade(self.ROW, "cj1")
         assert (t.action, t.quantity, t.order_lot, t.status, t.order_type, t.ordno) == \
-            ("SELL", 3, "Common", "PARTIAL", "ROD", "H00001")
+            ("SELL", 3000, "Common", "PARTIAL", "ROD", "H00001")
         assert t.order_datetime == "2026/11/27 09:01:02"
 
     def test_executed_quantity_is_reported_and_its_value_left_to_the_reader(self):
         """Yuanta's order record has no execution price: the quantity is
         known, the value is not, and 0 says so."""
         t = yx.to_cj_trade(self.ROW, "cj1")
-        assert (t.filled_quantity, t.filled_value) == (1, 0.0)
+        assert (t.filled_quantity, t.filled_value) == (1000, 0.0)
 
     def test_the_broker_key_is_date_and_order_number(self):
         assert yx.broker_key(self.ROW) == "2026/11/27:H00001"

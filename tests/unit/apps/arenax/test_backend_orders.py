@@ -97,7 +97,7 @@ def make_backend(tmp_path):
 
 
 def _order(action=OrderAction.BUY, qty=10, price=96.0, order_type=OrderType.ROD,
-           lot=OrderLot.Common, created_at=None, symbol="2330", **kw) -> Order:
+           lot=OrderLot.IntraDayOdd, created_at=None, symbol="2330", **kw) -> Order:
     return Order(product=Product(symbol=symbol), action=action, price=price, quantity=qty,
                  price_type=PriceType.LMT, order_type=order_type, order_lot=lot,
                  created_at=created_at or at(9, 30), **kw)
@@ -132,6 +132,11 @@ class TestPlaceOrderValidation:
         r = b.place_order(_order(qty=qty))
         assert r.status == OrderStatus.REJECTED
         assert "quantity" in r.message
+
+    def test_a_board_lot_order_that_is_not_whole_lots_is_rejected(self, make_backend):
+        """A quantity typed in lots fails here, not on a real account."""
+        r = make_backend().place_order(_order(qty=1, lot=OrderLot.Common))
+        assert r.status == OrderStatus.REJECTED and "whole lots" in r.message
 
     def test_a_buy_larger_than_the_balance_is_rejected(self, make_backend):
         b = make_backend(balance=1_000.0)

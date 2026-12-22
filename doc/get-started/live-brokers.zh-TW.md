@@ -23,7 +23,7 @@ flowchart LR
 |---|---|---|---|
 | `Order.action` BUY / SELL | `Action.Buy` / `Sell` | `BSAction.Buy` / `Sell` | `BuySell` `"B"` / `"S"` |
 | `Order.order_lot` Common / IntraDayOdd | `StockOrderLot.Common` / `IntradayOdd` | `MarketType.Common` / `IntradayOdd` | `APCode` 0 / 4 |
-| `Order.quantity`（整股以張、零股以股計） | 單位相同 | 一律以股計：整股 × 1,000 | 單位相同（`OrderQty`） |
+| `Order.quantity`（一律以股計） | 整股以張、零股以股計 | 以股計 | 整股以張、零股以股計（`OrderQty`） |
 | `Order.price`（float） | float | 字串（`"66.5"`） | float，市價單為 0 |
 | `Order.price_type` LMT / MKT | `StockPriceType.LMT` / `MKT` | `PriceType.Limit` / `Market` | `PriceFlag` `" "` / `"M"` |
 | `Order.order_type` ROD / IOC / FOK | `OrderType.ROD` / `IOC` / `FOK` | `TimeInForce.ROD` / `IOC` / `FOK` | `Time_in_force` `"0"` / `"3"` / `"4"` |
@@ -147,7 +147,7 @@ Yuanta 特有的行為：
 - Spark API 是非同步的：每個呼叫會立即返回，結果之後經由 `OnResponse` 事件送達。轉接層會等待該回應（`timeout`，預設 10 秒），因此它的方法和其他券商一樣是同步呼叫。
 - 同一個功能的呼叫會拉開間隔，以符合元大帳務類每秒 3 次的限制。
 - 報價先以上市（TWSE）查詢，查不到再以上櫃（TWOTC）查詢。
-- 回報的數量以股計；整股委託顯示的數量以張計。
+- 回報的數量以股計。
 - 在 UAT 中，是否成交依元大的測試規則（由委託書號最後一碼決定），而不是依市場價格。
 
 !!! danger "`environment=\"PROD\"` 就是你的正式帳戶；測試中"

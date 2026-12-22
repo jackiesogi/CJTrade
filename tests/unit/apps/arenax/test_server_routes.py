@@ -110,7 +110,7 @@ def client(srv):
 def _order_body(**over):
     body = {
         "product": {"symbol": "2330"}, "action": "BUY", "price": 96.0, "quantity": 10,
-        "price_type": "LMT", "order_type": "ROD", "order_lot": "Common",
+        "price_type": "LMT", "order_type": "ROD", "order_lot": "IntraDayOdd",
         "created_at": at(9, 30).isoformat(), "opt_field": {"session_id": "s1"},
         "id": "client-id-1",
     }
@@ -261,7 +261,7 @@ class TestOrderRoutes:
                                                ("odd-ish", "Common")])
     def test_an_order_lot_outside_the_enum_falls_back_to_a_boolean_reading(
             self, client, srv, lot, expected):
-        client.post("/api/v1/orders", json=_order_body(order_lot=lot))
+        client.post("/api/v1/orders", json=_order_body(order_lot=lot, quantity=1000))
         assert srv.backend.account_state.orders_committed[0].order_lot.value == expected
 
     def test_a_plain_string_product_is_read_as_a_symbol(self, client, srv):

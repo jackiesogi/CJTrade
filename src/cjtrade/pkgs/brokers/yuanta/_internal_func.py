@@ -9,8 +9,8 @@ Units, as documented: an order's ``OrderQty`` counts lots for a board-lot order
 (``APCode`` 0) and shares for an intraday odd-lot order (``APCode`` 4). Reports
 (``AfterQty``, ``OkQty``, ``RealReport.OrderQty``) are documented as shares
 (委託股數 / 成交股數). The status of an order is worked out from the ratio of
-filled to working quantity, so it does not depend on that unit; only the
-quantity shown for a board-lot order does.
+filled to working quantity, so it does not depend on that unit. A CJTrade
+``Order`` always counts shares, so only the sent ``OrderQty`` is converted.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.order import OrderType
 from cjtrade.pkgs.models.order import PriceType
+from cjtrade.pkgs.models.order import quantity_error
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
@@ -130,17 +131,13 @@ def validate_order(order: Order) -> Optional[str]:
         return "GTC orders are not supported by Yuanta"
     if order.action not in SIDE:
         return f"unsupported action {order.action}"
-    if order.quantity is None or int(order.quantity) <= 0:
-        return "quantity must be positive"
+    if error := quantity_error(order):
+        return error
     if order.order_lot == OrderLot.IntraDayOdd:
-        if not 1 <= int(order.quantity) <= 999:
-            return "an odd-lot order takes 1 to 999 shares"
         if order.order_type != OrderType.ROD:
             return "odd-lot orders are ROD only"
         if order.price_type == PriceType.MKT:
             return "odd-lot orders cannot be market orders"
-    elif not 1 <= int(order.quantity) <= 499:
-        return "a board-lot order takes 1 to 499 lots"
     if order.price_type == PriceType.LMT and (order.price is None or float(order.price) <= 0):
         return "a limit order needs a positive price"
     return None
@@ -161,7 +158,8 @@ def fill_stock_order(obj: Any, order: Order, account: str, identify: int,
     obj.BuySell = SIDE[order.action]
     obj.PriceFlag = PRICE_MARKET if market else PRICE_LIMIT
     obj.Price = 0.0 if market else float(order.price)
-    obj.OrderQty = int(order.quantity)       # lots for APCode 0, shares for APCode 4
+    # lots for APCode 0, shares for APCode 4
+    obj.OrderQty = int(order.quantity) // (LOT_SIZE if order.order_lot == OrderLot.Common else 1)
     obj.BasketNo = tag_for(order)
     obj.Time_in_force = TIF[order.order_type]
     return obj
@@ -266,12 +264,6 @@ def is_odd_lot(row: Any) -> bool:
     return int(getattr(row, "APCode", AP_BOARD_LOT) or 0) in ODD_AP_CODES
 
 
-def to_cj_quantity(row: Any, shares: Any) -> int:
-    """Report shares -> the CJTrade order's unit (lots for a board-lot order)."""
-    shares = int(shares or 0)
-    return shares if is_odd_lot(row) else shares // LOT_SIZE
-
-
 def to_cj_action(bs: Any) -> str:
     return {"B": OrderAction.BUY.value, "S": OrderAction.SELL.value}.get(text(bs), "N/A")
 
@@ -308,7 +300,7 @@ def to_cj_trade(stk_order: Any, cj_order_id: str) -> Trade:
         id=cj_order_id or "N/A",
         symbol=text(getattr(stk_order, "CompanyNo", "")) or "N/A",
         action=to_cj_action(getattr(stk_order, "BS", "")),
-        quantity=to_cj_quantity(stk_order, getattr(stk_order, "AfterQty", 0)),
+        quantity=int(getattr(stk_order, "AfterQty", 0) or 0),
         price=num(getattr(stk_order, "Price", 0)),
         status=to_cj_status(stk_order).value,
         order_type=TIF_BACK.get(text(getattr(stk_order, "Time_in_Force", "0")), "N/A"),
@@ -321,7 +313,7 @@ def to_cj_trade(stk_order: Any, cj_order_id: str) -> Trade:
         # How much executed. Yuanta's order record has no execution price, so
         # filled_value is left 0 and readers value it at the order's price;
         # an execution better than the limit is not visible from here.
-        filled_quantity=to_cj_quantity(stk_order, getattr(stk_order, "OkQty", 0)),
+        filled_quantity=int(getattr(stk_order, "OkQty", 0) or 0),
     )
 
 

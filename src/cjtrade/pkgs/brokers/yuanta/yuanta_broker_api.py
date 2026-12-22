@@ -423,9 +423,8 @@ class YuantaBrokerAPI(BrokerAPIBase):
             return OrderResult(status=OrderStatus.REJECTED, message=f"Order refused: {detail}",
                                metadata={"broker": yx.BROKER}, linked_order=order.id)
         key = yx.broker_key(row)
-        shares = int(order.quantity) * (yx.LOT_SIZE if order.order_lot == OrderLot.Common else 1)
         with self._lock:
-            self._orders[order.id] = {"key": key, "shares": shares, "filled": 0,
+            self._orders[order.id] = {"key": key, "shares": int(order.quantity), "filled": 0,
                                       "lot": order.order_lot, "symbol": order.product.symbol,
                                       "action": order.action, "price": order.price}
             self._status_cache[order.id] = OrderStatus.COMMITTED_WAIT_MATCHING
@@ -586,7 +585,7 @@ class YuantaBrokerAPI(BrokerAPIBase):
                 info["filled"] = int(info.get("filled", 0) or 0) + fill_shares
                 total, working = info["filled"], int(info.get("shares", 0) or 0)
             new = yx.by_quantity(total, working)
-            filled_qty = yx.to_cj_quantity(row, fill_shares)
+            filled_qty = fill_shares
         else:
             new = yx.to_cj_status_from_report(row)
             if new is None:
@@ -606,7 +605,7 @@ class YuantaBrokerAPI(BrokerAPIBase):
             order_id=cj_id,
             symbol=yx.text(getattr(row, "CompanyNo", "")),
             action=OrderAction(action) if action in ("BUY", "SELL") else None,
-            quantity=yx.to_cj_quantity(row, info.get("shares") or getattr(row, "OrderQty", 0)),
+            quantity=int(info.get("shares") or getattr(row, "OrderQty", 0) or 0),
             price=yx.num(getattr(row, "Price", 0)),
             old_status=old,
             new_status=new,
@@ -664,10 +663,10 @@ class YuantaBrokerAPI(BrokerAPIBase):
 
     def buy_stock(self, symbol: str, quantity: int, price: float, intraday_odd: bool = True,
                   opt_field: dict = None) -> OrderResult:
-        """Limit buy, ROD. Odd lots (shares) by default; ``intraday_odd=False`` for lots."""
+        """Limit buy, ROD. `quantity` is in shares; ``intraday_odd=False`` sends whole lots."""
         return self._shortcut(OrderAction.BUY, symbol, quantity, price, intraday_odd)
 
     def sell_stock(self, symbol: str, quantity: int, price: float, intraday_odd: bool = True,
                    opt_field: dict = None) -> OrderResult:
-        """Limit sell, ROD. Odd lots (shares) by default; ``intraday_odd=False`` for lots."""
+        """Limit sell, ROD. `quantity` is in shares; ``intraday_odd=False`` sends whole lots."""
         return self._shortcut(OrderAction.SELL, symbol, quantity, price, intraday_odd)

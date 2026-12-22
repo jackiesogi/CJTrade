@@ -12,11 +12,13 @@ from typing import List
 import shioaji as sj
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.brokers.base_broker_api import *
+from cjtrade.pkgs.brokers.sinopac._internal_func import _check_lot_size
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_bidask
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_kbar
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_result
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_snapshot
 from cjtrade.pkgs.brokers.sinopac._internal_func import _retrieve_sinopac_trade_by_cj_order_id
+from cjtrade.pkgs.brokers.sinopac._internal_func import _to_shares
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_order
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_product
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_ranktype
@@ -702,9 +704,11 @@ class SinopacBrokerAPI(BrokerAPIBase):
             raise NotImplementedError("GTC orders are not yet supported in Sinopac")
 
         try:
-            sinopac_trade = self._call(lambda api: api.place_order(
-                _to_sinopac_product(api, order.product), _to_sinopac_order(api, order)),
-                retry=False)
+            def send(api):
+                contract = _to_sinopac_product(api, order.product)
+                _check_lot_size(contract, order)
+                return api.place_order(contract, _to_sinopac_order(api, order))
+            sinopac_trade = self._call(send, retry=False)
             sj_order_id = getattr(getattr(sinopac_trade, "order", None), "id", None)
             if not sj_order_id:
                 raise ValueError("Sinopac returned no order id")
@@ -891,9 +895,11 @@ class SinopacBrokerAPI(BrokerAPIBase):
                 # What actually executed, deal by deal: a limit order can fill
                 # below its limit, and in parts.
                 deals = list(getattr(trade.status, 'deals', None) or [])
-                filled_qty = sum(int(getattr(d, 'quantity', 0) or 0) for d in deals)
-                filled_value = sum(float(getattr(d, 'price', 0) or 0) * int(getattr(d, 'quantity', 0) or 0)
-                                   for d in deals)
+                lot = getattr(trade.order, 'order_lot', None)
+                fills = [(_to_shares(getattr(d, 'quantity', 0), lot), float(getattr(d, 'price', 0) or 0))
+                         for d in deals]
+                filled_qty = sum(q for q, _ in fills)
+                filled_value = sum(q * p for q, p in fills)
 
                 order_info = Trade(
                     # id=trade.status.id,
@@ -901,7 +907,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
                     id=get_cj_order_id_from_db(conn=self.db, bkr_order_id=trade.status.id) or 'N/A',
                     symbol=getattr(trade.contract, 'code', 'N/A') if hasattr(trade, 'contract') else 'N/A',
                     action=trade.order.action.value if hasattr(trade.order, 'action') else 'N/A',
-                    quantity=trade.order.quantity,
+                    quantity=_to_shares(trade.order.quantity, lot),
                     price=trade.order.price,
                     status=cj_status.value,  # Use converted CJ status
                     order_type=trade.order.order_type.value if hasattr(trade.order, 'order_type') else 'N/A',
@@ -986,11 +992,12 @@ class SinopacBrokerAPI(BrokerAPIBase):
         symbol : str
             Stock symbol, e.g. ``'2330'``.
         quantity : int
-            Order quantity.
+            Shares, for either lot type.
         price : float
             Limit price.
         intraday_odd : bool, optional
-            True for an intraday odd-lot order, False for a board-lot order.
+            True for an intraday odd-lot order (1 to 999 shares), False for a
+            board-lot order (a multiple of 1000 shares).
         opt_field : dict, optional
             Accepted but not used.
 
@@ -1045,11 +1052,12 @@ class SinopacBrokerAPI(BrokerAPIBase):
         symbol : str
             Stock symbol, e.g. ``'2330'``.
         quantity : int
-            Order quantity.
+            Shares, for either lot type.
         price : float
             Limit price.
         intraday_odd : bool, optional
-            True for an intraday odd-lot order, False for a board-lot order.
+            True for an intraday odd-lot order (1 to 999 shares), False for a
+            board-lot order (a multiple of 1000 shares).
         opt_field : dict, optional
             Accepted but not used.
 
@@ -1176,13 +1184,15 @@ class SinopacBrokerAPI(BrokerAPIBase):
                     # Deal structure
                     symbol = msg['code']
                     action_str = msg['action']
-                    quantity = msg['quantity']
+                    lot = msg.get('order_lot')
+                    quantity = _to_shares(msg['quantity'], lot)
                     price = msg['price']
                 else:
                     # Order status structure
                     symbol = msg['contract']['code']
                     action_str = msg['order']['action']
-                    quantity = msg['order']['quantity']
+                    lot = msg['order'].get('order_lot')
+                    quantity = _to_shares(msg['order']['quantity'], lot)
                     price = msg['order']['price']
 
                 # Convert action string to CJ OrderAction
@@ -1204,7 +1214,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
                     filled_price = price
                 else:
                     # Order status: look in status field
-                    filled_qty = msg.get('status', {}).get('deal_quantity', 0)
+                    filled_qty = _to_shares(msg.get('status', {}).get('deal_quantity', 0), lot)
                     filled_price = msg.get('status', {}).get('deal_price', None)
 
                 # Calculate filled_value

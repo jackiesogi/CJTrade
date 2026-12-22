@@ -132,7 +132,8 @@ next depends on who started the server:
   server moves the timeline to *its* Start date but keeps the account.
 
 Every order the bots and the Manual trade page place is a limit ROD order
-(bots trade intraday odd lots). A ROD order that has not filled expires at
+(a bot's multiple of 1,000 shares goes as board lots, the rest as an
+intraday odd lot). A ROD order that has not filled expires at
 that day's 13:30 close.
 
 ### Paper and real

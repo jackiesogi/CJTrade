@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import Optional
 
 from .product import Product
 
@@ -75,13 +76,14 @@ class Order:
     price : float
         Order price.
     quantity : int
-        Order quantity.
+        Shares, whatever `order_lot` is: one board lot is 1000. An adapter
+        converts to its broker's unit, and back, at the wire.
     price_type : PriceType
         LMT or MKT.
     order_type : OrderType
         Time in force, e.g. ROD.
     order_lot : OrderLot
-        Common or intraday odd lot.
+        Which book it goes to: board lot (整股) or intraday odd lot (盤中零股).
     id : str
         CJ order id; a random uuid4 hex by default.
     created_at : datetime
@@ -136,6 +138,43 @@ class Order:
 #     order_datetime: datetime.datetime
 #     message: str
 
+
+
+LOT_CHOICES = ("auto", "board", "odd")
+MAX_BOARD_LOTS = 499    # per order, TWSE
+
+
+def pick_lot(quantity: int, product: Product, lot: str = "auto") -> OrderLot:
+    """The book an order of `quantity` shares goes to: whole lots to the board
+    book, anything else to the odd-lot one, unless `lot` forces it."""
+    if lot not in LOT_CHOICES:
+        raise ValueError(f"lot must be one of {LOT_CHOICES}, not {lot!r}")
+    if lot == "auto":
+        lot = "odd" if quantity % product.lot_size else "board"
+    return OrderLot.Common if lot == "board" else OrderLot.IntraDayOdd
+
+
+def board_lot_error(order: Order) -> Optional[str]:
+    """Why a board-lot order's quantity is not whole lots, or None."""
+    size = order.product.lot_size
+    if order.order_lot == OrderLot.Common and int(order.quantity) % size:
+        return f"a board-lot order takes whole lots of {size} shares, not {order.quantity} shares"
+    return None
+
+
+def quantity_error(order: Order) -> Optional[str]:
+    """Why TWSE would refuse this quantity, or None. For adapters to real brokers."""
+    quantity, size = int(order.quantity or 0), order.product.lot_size
+    if quantity <= 0:
+        return "quantity must be positive"
+    if order.order_lot == OrderLot.Common:
+        if quantity // size > MAX_BOARD_LOTS:
+            return f"a board-lot order takes 1 to {MAX_BOARD_LOTS} lots of {size} shares, not {quantity} shares"
+        return board_lot_error(order)
+    if quantity >= size:
+        return (f"an odd-lot order takes 1 to {size - 1} shares, not {quantity}: "
+                f"send the whole lots as a board-lot order and the rest separately")
+    return None
 
 
 # NOT ALIGNED WITH SINOPAC

@@ -33,7 +33,7 @@ Every adapter maps the same things, so the rest of CJTrade sees one model:
 |---|---|---|---|
 | `Order.action` BUY / SELL | `Action.Buy` / `Sell` | `BSAction.Buy` / `Sell` | `BuySell` `"B"` / `"S"` |
 | `Order.order_lot` Common / IntraDayOdd | `StockOrderLot.Common` / `IntradayOdd` | `MarketType.Common` / `IntradayOdd` | `APCode` 0 / 4 |
-| `Order.quantity` (lots for Common, shares for odd lots) | the same units | always shares: Common × 1,000 | the same units (`OrderQty`) |
+| `Order.quantity` (always shares) | lots for Common, shares for odd lots | shares | lots for Common, shares for odd lots (`OrderQty`) |
 | `Order.price` (float) | float | string (`"66.5"`) | float, 0 for market orders |
 | `Order.price_type` LMT / MKT | `StockPriceType.LMT` / `MKT` | `PriceType.Limit` / `Market` | `PriceFlag` `" "` / `"M"` |
 | `Order.order_type` ROD / IOC / FOK | `OrderType.ROD` / `IOC` / `FOK` | `TimeInForce.ROD` / `IOC` / `FOK` | `Time_in_force` `"0"` / `"3"` / `"4"` |
@@ -189,8 +189,7 @@ Behaviour specific to Yuanta:
 - Calls of the same function are spaced to stay under Yuanta's limit of 3
   account queries a second.
 - A symbol is quoted as listed (TWSE) first, then as OTC (TWOTC).
-- Reports state quantities in shares; a board-lot order's quantity is shown
-  in lots.
+- Reports state quantities in shares.
 - In UAT, fills follow Yuanta's test rules (the last character of the order
   number decides whether it fills), not the market.
 

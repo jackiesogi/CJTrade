@@ -234,8 +234,8 @@ class DCA_Monthly(BaseStrategy):
             return []
 
         # Whole shares of one instalment, so the purchase is at most the
-        # instalment and the remainder is simply not spent. Odd lots, which is
-        # what the engine submits anyway (bot_runner's OrderLot.IntraDayOdd).
+        # instalment and the remainder is simply not spent. The engine
+        # sends a multiple of 1000 as board lots, else as an odd lot.
         instalment = ctx.equity * self._pct if self._pct > 0 else self._amount
         qty = int(instalment // price)
         if qty <= 0:

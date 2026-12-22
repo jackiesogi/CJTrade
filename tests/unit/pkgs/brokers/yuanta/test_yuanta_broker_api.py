@@ -253,7 +253,7 @@ class TestOrders:
         assert mod.get_cj_order_id_from_db(conn=api.db, bkr_order_id="2026/11/27:H00001") == r.linked_order
 
     def test_a_board_lot_market_order_is_sent_in_lots_at_market(self, api):
-        api.place_order(order(order_lot=OrderLot.Common, quantity=2, price_type=PriceType.MKT,
+        api.place_order(order(order_lot=OrderLot.Common, quantity=2000, price_type=PriceType.MKT,
                               price=None, order_type=OrderType.IOC))
         sent = next(c[1] for c in api.trader.calls if c[0] == "SendStockOrder")
         assert (sent.APCode, sent.OrderQty, sent.PriceFlag, sent.Price, sent.Time_in_force) == \

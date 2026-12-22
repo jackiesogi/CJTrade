@@ -55,6 +55,8 @@ class Product:
         Free-form tags.
     metadata : dict
         Free-form extra data.
+    lot_size : int
+        Units in one board lot (張): 1,000 shares for a TWSE stock.
     """
     symbol: str
     type: ProductType = ProductType.STOCK
@@ -62,6 +64,7 @@ class Product:
     category: str = ""
     tags: List[str] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
+    lot_size: int = 1000
 
     def __post_init__(self) -> None:
         # A Product rebuilt from JSON (ArenaX's order route does
@@ -83,4 +86,5 @@ class Product:
             "category": self.category,
             "tags": self.tags,
             "metadata": self.metadata,
+            "lot_size": self.lot_size,
         }
