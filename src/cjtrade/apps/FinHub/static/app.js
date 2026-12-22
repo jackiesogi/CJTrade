@@ -972,13 +972,25 @@ async function loadRunLog() {
     if (selectedRunId === null) return;
     const pre = document.getElementById('runLog');
     try {
-        pre.textContent = await apiText(`/api/v1/runs/${selectedRunId}/log?lines=500`);
+        pre.innerHTML = colourLog(await apiText(`/api/v1/runs/${selectedRunId}/log?lines=500`));
         if (document.getElementById('logFollow').checked) {
             pre.scrollTop = pre.scrollHeight;
         }
     } catch (e) { pre.textContent = `Could not read the log: ${e.message}`; }
 }
 
+/* A log line by its level tag: [ERR]/[CRT] and [WRN] get a tinted row and a
+ * coloured tag; everything else stays as it is. */
+const LOG_LEVEL = /^\[(ERR|CRT|WRN)\]/;
+function colourLog(text) {
+    return String(text).split('\n').map(line => {
+        const m = LOG_LEVEL.exec(line);
+        if (!m) return esc(line);
+        const kind = m[1] === 'WRN' ? 'warn' : 'err';
+        return `<span class="log-line ${kind}"><span class="log-tag">${esc(m[0])}</span>`
+             + `${esc(line.slice(m[0].length))}</span>`;
+    }).join('\n');
+}
 function openRunModal() {
     document.getElementById('runFormError').textContent = '';
     document.getElementById('runConfirm').checked = false;
