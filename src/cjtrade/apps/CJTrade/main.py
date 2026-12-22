@@ -357,7 +357,8 @@ async def main(args: argparse.Namespace | None = None):
         procs.append(await asyncio.create_subprocess_exec(
             sys.executable, '-u', '-m', f"{__package__}.{Path(spec.script).stem}",
             spec.bot_id, str(budgets[spec.bot_id]), session_id, spec.symbol, *spec.extra,
-            env={**os.environ, protocol.BOT_TOKEN_ENV: bot_tokens[spec.bot_id]}))
+            env={**os.environ, protocol.BOT_TOKEN_ENV: bot_tokens[spec.bot_id],
+                 protocol.BOT_HOLDINGS_ENV: protocol.encode_holdings(holdings[spec.bot_id])}))
         bots.append(spec.bot_id)
         bot_symbols[spec.bot_id] = spec.symbol
         log.info("spawned %s (%s, %s%s)", spec.bot_id, spec.script, spec.symbol,

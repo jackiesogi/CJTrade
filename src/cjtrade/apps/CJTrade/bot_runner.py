@@ -119,9 +119,14 @@ class LocalLedgerMirror:
     back in an OrderReport, so it can never drift from the real ledger.
     """
 
-    def __init__(self, balance: float):
+    def __init__(self, balance: float,
+                 holdings: dict[str, tuple[int, float]] | None = None):
         self.balance = balance
-        self.positions: dict[str, Position] = {}
+        # Seeded with the SubAccount's assigned shares, so bar 0 already sees them.
+        self.positions: dict[str, Position] = {
+            sym: Position(symbol=sym, quantity=qty, avg_cost=cost,
+                          current_price=cost, market_value=qty * cost)
+            for sym, (qty, cost) in (holdings or {}).items() if qty > 0}
 
     def apply(self, report: OrderReport) -> None:
         """Take master's numbers verbatim. Compute nothing.
@@ -178,6 +183,12 @@ class InFlight:
     order_id: str
     bar_sent: int
     acknowledged: bool = False   # master has said *something* about this order
+    action: str = ""             # BUY | SELL, for StrategyContext.pending
+
+
+def pending_of(inflight: dict[str, InFlight]) -> dict[str, str]:
+    """StrategyContext.pending: symbol -> action of the order in flight."""
+    return {sym: f.action for sym, f in inflight.items()}
 
 
 def warm_up(strategy: BaseStrategy, bars: list[Kbar], price_history: dict,
@@ -287,7 +298,8 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
     setup_logging()
     log = get_logger(f"bot.{bot_id}")
 
-    ledger = LocalLedgerMirror(initial_balance)
+    ledger = LocalLedgerMirror(
+        initial_balance, protocol.decode_holdings(os.environ.get(protocol.BOT_HOLDINGS_ENV)))
     price_map: dict[str, float] = {}
     price_history: dict[str, list] = {}
 
@@ -322,8 +334,9 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
     signal.signal(signal.SIGTERM, _on_sigterm)
 
     strategy.on_start(StrategyContext(
-        timestamp=datetime.now(), balance=ledger.balance, equity=ledger.balance,
-        positions=[], price_history={}, bar_index=0, params=params,
+        timestamp=datetime.now(), balance=ledger.balance,
+        equity=ledger.equity(price_map), positions=ledger.positions_list(price_map),
+        price_history={}, bar_index=0, params=params,
     ))
 
     bar_index = 0
@@ -424,7 +437,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                         equity=ledger.equity(price_map),
                         positions=ledger.positions_list(price_map),
                         price_history=price_history, bar_index=bar_index,
-                        params=params,
+                        params=params, pending=pending_of(inflight),
                     )
                     strategy.on_fill(fill, ctx)
                 elif protocol.is_resting(event.new_status):
@@ -452,7 +465,8 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                     n = warm_up(strategy, msg.bars, price_history, price_map,
                                 StrategyContext(
                                     timestamp=datetime.now(), balance=ledger.balance,
-                                    equity=ledger.balance, positions=[],
+                                    equity=ledger.equity(price_map),
+                                    positions=ledger.positions_list(price_map),
                                     price_history=price_history, bar_index=0,
                                     params=params))
                 except Exception as e:
@@ -506,6 +520,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                 price_history=price_history,  # direct reference, same as engine.py
                 bar_index=bar_index,
                 params=params,
+                pending=pending_of(inflight),
             )
             bar_index += 1
 
@@ -528,7 +543,8 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
 
                 # Just the intent — master's ExecutionEngine decides if/how it fills.
                 order = build_order(bot_id, session_id, sig, bar)
-                inflight[sig.symbol] = InFlight(order_id=order.id, bar_sent=bar_index)
+                inflight[sig.symbol] = InFlight(order_id=order.id, bar_sent=bar_index,
+                                                action=sig.action)
                 push_socket.send(protocol.encode(
                     OrderIntent(bot_id=bot_id, order=order, reason=sig.reason,
                                 token=os.environ.get(protocol.BOT_TOKEN_ENV, ""))
