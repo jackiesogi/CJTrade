@@ -105,7 +105,7 @@ class TestToSinopacOrder:
         (OrderLot.Common, sj.StockOrderLot.Common),
     ])
     def test_the_order_lot_is_mapped(self, cj_lot, sj_lot):
-        assert _to_sinopac_order(None, make_order(order_lot=cj_lot)).order_lot == sj_lot
+        assert _to_sinopac_order(None, make_order(order_lot=cj_lot, quantity=1000 if cj_lot == OrderLot.Common else 3)).order_lot == sj_lot
 
     def test_price_and_quantity_are_passed_through(self):
         sj_order = _to_sinopac_order(None, make_order(price=31.65, quantity=7))
@@ -134,7 +134,8 @@ class TestFromSinopacOrder:
     @pytest.mark.parametrize("order_lot", [OrderLot.IntraDayOdd, OrderLot.Common])
     def test_a_round_trip_preserves_every_mapped_field(self, action, price_type, order_type, order_lot):
         original = make_order(action=action, price_type=price_type,
-                              order_type=order_type, order_lot=order_lot)
+                              order_type=order_type, order_lot=order_lot,
+                              quantity=2000 if order_lot == OrderLot.Common else 3)
         contract = NS(code="2330", exchange=sj.Exchange.TSE)
         back = _from_sinopac_order(_to_sinopac_order(None, original), contract)
         assert (back.action, back.price_type, back.order_type, back.order_lot) == \

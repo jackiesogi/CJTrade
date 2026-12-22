@@ -16,7 +16,7 @@ class Trade:
     action, status, order_type, price_type : str
         String forms of the order's enums.
     quantity : int
-        Order quantity.
+        Order quantity in shares, board lot or not.
     price : float
         Order price.
     order_lot : int
@@ -28,7 +28,7 @@ class Trade:
     ordno : str
         Broker order number.
     filled_quantity : int
-        How much of the order has executed so far, in the order's units.
+        How much of the order has executed so far, in shares.
     filled_value : float
         Sum of price x quantity over those executions. With filled_quantity
         it gives the average execution price, which need not be the order's

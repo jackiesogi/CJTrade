@@ -205,7 +205,7 @@ class TestPlaceOrder:
             == r.linked_order
 
     def test_a_board_lot_sell_is_sent_in_shares(self, api):
-        api.sell_stock("2330", 2, 1.5, intraday_odd=False)
+        api.sell_stock("2330", 2000, 1.5, intraday_odd=False)
         sent = sdk(api).stock.sent[0]
         assert "buy_sell: Sell" in sent and "quantity: 2000" in sent and "market_type: Common" in sent
 
@@ -242,9 +242,9 @@ class TestSyncAndList:
         assert api.sync_state() == [] and api.list_orders() == []
 
     def test_listed_orders_use_cjtrade_spellings(self, api):
-        api.sell_stock("2330", 2, 1.5, intraday_odd=False)
+        api.sell_stock("2330", 2000, 1.5, intraday_odd=False)
         [t] = api.list_orders()
-        assert (t.action, t.quantity, t.order_lot) == ("SELL", 2, "Common")
+        assert (t.action, t.quantity, t.order_lot) == ("SELL", 2000, "Common")
 
     def test_an_order_is_found_by_its_user_def_when_the_map_is_lost(self, api):
         r = api.buy_stock("2330", 1, 1.5)

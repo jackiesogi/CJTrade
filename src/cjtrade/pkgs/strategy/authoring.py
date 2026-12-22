@@ -74,6 +74,7 @@ from typing import Optional
 from typing import Sequence
 
 from cjtrade.pkgs.analytics.technical import ta as _talib
+from cjtrade.pkgs.models.order import LOT_CHOICES
 
 __all__ = [
     # decisions
@@ -318,6 +319,8 @@ class Intent:
         Human-readable explanation.
     meta : dict, optional
         Extra data attached to the intent.
+    lot : str, optional
+        'auto', 'board' or 'odd'; see buy().
     """
     action: str                        # BUY | SELL
     shares: Optional[int] = None
@@ -325,14 +328,21 @@ class Intent:
     price: Optional[float] = None      # limit price; None means the bar's close
     reason: str = ""
     meta: Dict[str, Any] = field(default_factory=dict)
+    lot: str = "auto"                  # auto | board | odd
+
+    def __post_init__(self) -> None:
+        if self.lot not in LOT_CHOICES:
+            raise ValueError(f"lot must be one of {LOT_CHOICES}, not {self.lot!r}")
 
 
 def buy(shares: Optional[int] = None, *, amount: Optional[float] = None,
-        price: Optional[float] = None, reason: str = "", **meta) -> Intent:
+        price: Optional[float] = None, reason: str = "",
+        lot: str = "auto", **meta) -> Intent:
     """Ask to buy.
 
     buy()                -> as much as the risk budget allows
-    buy(100)             -> exactly 100 shares
+    buy(100)             -> exactly 100 shares, as an odd lot (盤中零股)
+    buy(2000)            -> exactly 2000 shares, as 2 board lots (整股)
     buy(amount=10_000)   -> about NT$10,000 worth, whole shares, rounded down
     buy(price=250.0)     -> limit at 250 instead of the bar's close
 
@@ -346,6 +356,9 @@ def buy(shares: Optional[int] = None, *, amount: Optional[float] = None,
         Limit price; defaults to the bar's close.
     reason : str, optional
         Human-readable explanation.
+    lot : str, optional
+        'auto' sends whole lots of 1000 to the board book and anything else
+        as an odd lot; 'board' or 'odd' forces one. Never changes the size.
     **meta
         Extra data attached to the intent.
 
@@ -362,11 +375,11 @@ def buy(shares: Optional[int] = None, *, amount: Optional[float] = None,
     if shares is not None and amount is not None:
         raise ValueError("buy() takes shares or amount, not both")
     return Intent("BUY", shares=shares, amount=amount, price=price,
-                  reason=reason, meta=meta)
+                  reason=reason, meta=meta, lot=lot)
 
 
 def sell(shares: Optional[int] = None, *, price: Optional[float] = None,
-         reason: str = "", **meta) -> Intent:
+         reason: str = "", lot: str = "auto", **meta) -> Intent:
     """Ask to sell.
 
     sell()      -> everything THIS BOT holds (account.shares), not everything
@@ -381,6 +394,9 @@ def sell(shares: Optional[int] = None, *, price: Optional[float] = None,
         Limit price; defaults to the bar's close.
     reason : str, optional
         Human-readable explanation.
+    lot : str, optional
+        'auto' sends whole lots of 1000 to the board book and anything else
+        as an odd lot; 'board' or 'odd' forces one. Never changes the size.
     **meta
         Extra data attached to the intent.
 
@@ -389,7 +405,7 @@ def sell(shares: Optional[int] = None, *, price: Optional[float] = None,
     Intent
         A SELL intent.
     """
-    return Intent("SELL", shares=shares, price=price, reason=reason, meta=meta)
+    return Intent("SELL", shares=shares, price=price, reason=reason, meta=meta, lot=lot)
 
 
 def hold(reason: str = "") -> None:

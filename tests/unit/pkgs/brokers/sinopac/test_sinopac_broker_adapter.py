@@ -531,12 +531,29 @@ class TestPlaceOrder:
     def test_a_sell_market_ioc_common_lot_order_is_sent_as_such(self, broker):
         broker.api.next_trade = sj_trade()
         broker.place_order(make_order(action=OrderAction.SELL, price_type=PriceType.MKT,
-                                      order_type=OrderType.IOC, order_lot=OrderLot.Common))
+                                      order_type=OrderType.IOC, order_lot=OrderLot.Common,
+                                      quantity=2000))
         _, sj_order = self.sent(broker)
         assert sj_order.action == sj.Action.Sell
         assert sj_order.price_type == sj.StockPriceType.MKT
         assert sj_order.order_type == sj.OrderType.IOC
-        assert sj_order.order_lot == sj.StockOrderLot.Common
+        assert (sj_order.order_lot, sj_order.quantity) == (sj.StockOrderLot.Common, 2)
+
+    @pytest.mark.parametrize("lot, quantity, reason", [
+        (OrderLot.Common, 1, "whole lots"), (OrderLot.Common, 1500, "whole lots"),
+        (OrderLot.Common, 500_000, "499 lots"), (OrderLot.IntraDayOdd, 1500, "1 to 999 shares"),
+        (OrderLot.IntraDayOdd, 0, "positive"),
+    ])
+    def test_a_quantity_twse_would_refuse_is_never_sent(self, broker, lot, quantity, reason):
+        result = broker.place_order(make_order(order_lot=lot, quantity=quantity))
+        assert result.status == OrderStatus.REJECTED and reason in result.message
+        assert "place_order" not in broker.api.names()
+
+    def test_a_listing_with_another_lot_size_is_never_sent(self, broker):
+        broker.api.Contracts.Stocks["2330"].unit = 100
+        result = broker.place_order(make_order(order_lot=OrderLot.Common, quantity=1000))
+        assert result.status == OrderStatus.REJECTED
+        assert "place_order" not in broker.api.names()
 
     def test_the_result_carries_the_shioaji_status_and_links_the_cj_order_id(self, broker):
         broker.api.next_trade = sj_trade(sj_id="sjX", status=Status.PendingSubmit)
@@ -724,6 +741,13 @@ class TestListOrders:
         (t,) = broker.list_orders()
         assert (t.deals, t.filled_quantity, t.filled_value) == (2, 8, 99.0 * 3 + 98.5 * 5)
 
+    def test_a_board_lot_order_is_listed_in_shares(self, broker):
+        broker.api.trades = [sj_trade(status=Status.PartFilled, price=20.0, quantity=3,
+                                      order_lot=sj.StockOrderLot.Common)]
+        broker.api.trades[0].status.deals = [NS(price=19.9, quantity=2)]
+        (t,) = broker.list_orders()
+        assert (t.quantity, t.filled_quantity, t.filled_value) == (3000, 2000, 19.9 * 2000)
+
     def test_a_trade_without_a_cj_mapping_gets_na_as_its_id(self, broker):
         broker.api.trades = [sj_trade(sj_id="unmapped")]
         assert broker.list_orders()[0].id == "N/A"
@@ -769,8 +793,9 @@ class TestBuySellStock:
     @pytest.mark.parametrize("method", ["buy_stock", "sell_stock"])
     def test_intraday_odd_false_sends_a_common_lot(self, broker, method):
         broker.api.next_trade = sj_trade()
-        getattr(broker, method)("2330", quantity=1, price=500.0, intraday_odd=False)
-        assert self.sent_order(broker).order_lot == sj.StockOrderLot.Common
+        getattr(broker, method)("2330", quantity=1000, price=500.0, intraday_odd=False)
+        sent = self.sent_order(broker)
+        assert (sent.order_lot, sent.quantity) == (sj.StockOrderLot.Common, 1)
 
     @pytest.mark.parametrize("method", ["buy_stock", "sell_stock"])
     def test_the_wrapper_refreshes_state_after_placing(self, broker, method):
@@ -834,6 +859,14 @@ class TestShioajiOrderCallback:
         assert (e.filled_quantity, e.filled_price, e.filled_value) == (0, None, None)
         assert e.broker_raw_data["sj_order_id"] == "sj1"
         assert e.broker_raw_data["op_type"] == "New"
+
+    def test_board_lot_pushes_are_reported_in_shares(self, wired):
+        broker, events = wired
+        order = self.order_msg("New", status={"deal_quantity": 1})
+        order["order"]["order_lot"] = "Common"
+        self.fire(broker, sj.OrderState.StockOrder, order)
+        self.fire(broker, sj.OrderState.StockDeal, {**self.deal_msg(), "order_lot": "Common"})
+        assert [(e.quantity, e.filled_quantity) for e in events] == [(3000, 1000), (2000, 2000)]
 
     @pytest.mark.parametrize("op_type, cj_status", [
         ("Cancel", OrderStatus.CANCELLED),

@@ -303,11 +303,12 @@ class BrokerAPIBase(ABC):
         symbol : str
             Stock symbol, e.g. ``'2330'``.
         quantity : int
-            Order quantity.
+            Shares, for either lot type.
         price : float
             Limit price.
         intraday_odd : bool, optional
-            True for an intraday odd-lot order, False for a board-lot order.
+            True for an intraday odd-lot order (1 to 999 shares), False for a
+            board-lot order (a multiple of 1000 shares).
         opt_field : dict, optional
             Extra fields attached to the order.
 
@@ -331,11 +332,12 @@ class BrokerAPIBase(ABC):
         symbol : str
             Stock symbol, e.g. ``'2330'``.
         quantity : int
-            Order quantity.
+            Shares, for either lot type.
         price : float
             Limit price.
         intraday_odd : bool, optional
-            True for an intraday odd-lot order, False for a board-lot order.
+            True for an intraday odd-lot order (1 to 999 shares), False for a
+            board-lot order (a multiple of 1000 shares).
         opt_field : dict, optional
             Extra fields attached to the order.
 

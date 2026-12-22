@@ -94,7 +94,7 @@ class OrderCreate(BaseModel):
     this one flag and always sends a limit ROD order. Exposing a free-text lot
     would imply options that do not exist.
 
-    No price-tick or lot-size rounding is applied, here or anywhere in CJTrade.
+    `quantity` is in shares for both lots. No price-tick or lot-size rounding is applied, here or anywhere in CJTrade.
     The price goes to the broker as typed and the broker decides.
     """
     symbol: str = Field(min_length=3, max_length=8)

@@ -48,18 +48,6 @@ class TestEnumName:
         assert fx.enum_name("Sell") == "Sell"
 
 
-class TestQuantity:
-    def test_board_lots_are_sent_as_shares(self):
-        assert fx.to_fubon_quantity(order(order_lot=OrderLot.Common, quantity=2)) == 2000
-
-    def test_odd_lots_are_sent_as_shares_unchanged(self):
-        assert fx.to_fubon_quantity(order(quantity=7)) == 7
-
-    def test_reported_shares_come_back_in_the_orders_unit(self):
-        assert fx.to_cj_quantity(result(market_type=MarketType.Common), 3000) == 3
-        assert fx.to_cj_quantity(result(market_type=MarketType.IntradayOdd), 7) == 7
-
-
 class TestValidation:
     def test_a_plain_odd_lot_limit_order_passes(self):
         assert fx.validate_order(order()) is None
@@ -70,7 +58,8 @@ class TestValidation:
         (dict(quantity=0), "positive"),
         (dict(order_type=OrderType.IOC), "ROD only"),
         (dict(price_type=PriceType.MKT), "market orders"),
-        (dict(order_lot=OrderLot.Common, quantity=500), "1 to 499 lots"),
+        (dict(order_lot=OrderLot.Common, quantity=500_000), "1 to 499 lots"),
+        (dict(order_lot=OrderLot.Common, quantity=1500), "whole lots"),
         (dict(price=0.0), "positive price"),
         (dict(action=OrderAction.CANCEL), "unsupported action"),
     ])
@@ -78,7 +67,7 @@ class TestValidation:
         assert reason in fx.validate_order(order(**kw))
 
     def test_a_board_lot_market_ioc_order_passes(self):
-        assert fx.validate_order(order(order_lot=OrderLot.Common, order_type=OrderType.IOC,
+        assert fx.validate_order(order(order_lot=OrderLot.Common, quantity=1000, order_type=OrderType.IOC,
                                        price_type=PriceType.MKT, price=None)) is None
 
 
@@ -96,7 +85,7 @@ class TestToFubonOrder:
             assert part in text
 
     def test_a_board_lot_market_order_has_no_price(self):
-        text = repr(fx.to_fubon_order(order(order_lot=OrderLot.Common, quantity=2,
+        text = repr(fx.to_fubon_order(order(order_lot=OrderLot.Common, quantity=2000,
                                             order_type=OrderType.IOC, price_type=PriceType.MKT,
                                             price=None)))
         assert "quantity: 2000" in text and "price_type: Market" in text
@@ -142,23 +131,22 @@ class TestResultsAndTrades:
     def test_fubons_error_message_becomes_the_message(self):
         assert fx.to_cj_result(result(status=90, error_message="餘額不足")).message == "餘額不足"
 
-    def test_trades_use_cjtrade_spellings_and_units(self):
+    def test_trades_use_cjtrade_spellings_and_count_shares(self):
         t = fx.to_cj_trade(result(market_type=MarketType.Common, after_qty=2000, buy_sell=BSAction.Sell,
                                   filled_qty=1000), "cj1")
         assert (t.action, t.quantity, t.order_lot, t.price_type, t.order_type) == \
-            ("SELL", 2, "Common", "LMT", "ROD")
+            ("SELL", 2000, "Common", "LMT", "ROD")
         assert t.status == "PARTIAL" and t.deals == 1 and t.ordno == "bA001"
         assert t.order_datetime == "2026/11/27 10:00:00.123"
 
     def test_an_unknown_order_gets_na_as_its_id(self):
         assert fx.to_cj_trade(result(), "").id == "N/A"
 
-    def test_executions_are_in_order_units_at_the_average_execution_price(self):
-        """1,000 shares of a board-lot order is 1 lot; 995,000 TWD for them is
-        995 a share, below the 1,000 limit."""
+    def test_executions_are_in_shares_at_the_average_execution_price(self):
+        """995,000 TWD for 1,000 shares is 995 a share, below the 1,000 limit."""
         t = fx.to_cj_trade(result(market_type=MarketType.Common, after_qty=2000,
                                   filled_qty=1000, filled_money=995_000), "cj1")
-        assert (t.filled_quantity, t.filled_value) == (1, 995.0)
+        assert (t.filled_quantity, t.filled_value) == (1000, 995_000.0)
         odd = fx.to_cj_trade(result(filled_qty=3, filled_money=2_985), "cj2")
         assert (odd.filled_quantity, odd.filled_value) == (3, 2_985.0)
 

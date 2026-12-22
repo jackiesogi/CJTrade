@@ -56,13 +56,15 @@ class Signal:
     symbol : str
         Stock ticker, e.g. '2330'.
     quantity : int
-        Number of lots (張).  Must be > 0 for BUY/SELL.
+        Number of shares (股).  Must be > 0 for BUY/SELL.
     price : float
         Limit price to submit.
     reason : str, optional
         Human-readable explanation (appears in logs / fill_history).
     meta : dict, optional
         Arbitrary extra data (e.g. indicator values at signal time).
+    lot : str, optional
+        'auto' (whole lots to the board book, else odd lot), 'board' or 'odd'.
     """
     action: str          # 'BUY' | 'SELL' | 'HOLD'
     symbol: str
@@ -70,6 +72,7 @@ class Signal:
     price: float
     reason: str = ""
     meta: Dict[str, Any] = field(default_factory=dict)
+    lot: str = "auto"
 
 
 # ---------------------------------------------------------------------------
