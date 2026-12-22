@@ -23,7 +23,7 @@ def main() -> None:
         description="Run a FormEngine and print shell export lines.",
     )
     parser.add_argument("config", help="Path to the .toml form definition")
-    parser.add_argument("--renderer", default="auto", help="Renderer: auto / web / cli / zenity")
+    parser.add_argument("--renderer", default="auto", help="Renderer: auto / web / cli / legacy-cli / zenity")
     # parse_known_args: field flags such as --mode are read by FormEngine
     # from sys.argv, so they must not be rejected here.
     args, _ = parser.parse_known_args()
