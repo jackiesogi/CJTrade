@@ -17,6 +17,7 @@ from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_kbar
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_result
 from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_snapshot
 from cjtrade.pkgs.brokers.sinopac._internal_func import _retrieve_sinopac_trade_by_cj_order_id
+from cjtrade.pkgs.brokers.sinopac._internal_func import _to_shares
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_order
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_product
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_ranktype
@@ -1022,13 +1023,14 @@ class SinopacBrokerAPI(BrokerAPIBase):
             action = _attr(_attr(trade, "order"), "action")
             action = str(_attr(action, "value", action) or "N/A").upper()
             code = str(_attr(_attr(trade, "contract"), "code", "") or "")
+            lot = _attr(_attr(trade, "order"), "order_lot")
             deals = list(_attr(_attr(trade, "status"), "deals") or [])
             for d in deals:
                 ts = _parse_sinopac_ts(_attr(d, "datetime") or _attr(d, "ts"))
                 out.append(TradeRecord(
                     symbol=code,
                     action=action,
-                    quantity=int(_attr(d, "quantity", 0) or 0),
+                    quantity=_to_shares(_attr(d, "quantity", 0), lot),
                     price=float(_attr(d, "price", 0.0) or 0.0),
                     timestamp=ts,
                     source=OrderSource.UNKNOWN.value,
@@ -1040,7 +1042,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
         """Realised round-trips in the window, expanded to buy/sell legs."""
         account = _attr(self.api, "stock_account")
         rows = self._call(
-            lambda api: api.list_profit_loss(account, begin, end)) or []
+            lambda api: api.list_profit_loss(account, begin, end, unit=sj.Unit.Share)) or []
 
         out: List[TradeRecord] = []
         for r in rows:
@@ -1050,7 +1052,7 @@ class SinopacBrokerAPI(BrokerAPIBase):
             if detail_id is not None:
                 try:
                     legs = self._call(lambda api: api.list_profit_loss_detail(
-                        account, detail_id)) or []
+                        account, detail_id, unit=sj.Unit.Share)) or []
                 except Exception as e:  # noqa: BLE001
                     log.warning("profit_loss_detail %s failed: %s", detail_id, e)
             if legs:

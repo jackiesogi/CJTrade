@@ -941,8 +941,8 @@ class TestGetHistory:
             NS(code="2317", quantity=3, price=110.0, fee=20.0, tax=30.0,
                date="2026-01-04", trade_type="Sell", dseq="s1"),
         ]
-        broker.api.list_profit_loss = lambda account, begin, end: [parent]
-        broker.api.list_profit_loss_detail = lambda account, did: legs
+        broker.api.list_profit_loss = lambda account, begin, end, unit=None: [parent]
+        broker.api.list_profit_loss_detail = lambda account, did, unit=None: legs
 
     def test_not_connected_raises(self, offline):
         with pytest.raises(ConnectionError):
@@ -969,17 +969,33 @@ class TestGetHistory:
 
     def test_todays_deal_action_is_uppercased(self, broker):
         broker.api.trades = [self._today_trade()]
-        broker.api.list_profit_loss = lambda *a: []
+        broker.api.list_profit_loss = lambda *a, **kw: []
         recs = broker.get_history("2026-01-05", "2026-01-05")
         assert {r.action for r in recs} == {"BUY"}
+
+    def test_a_board_lot_deal_is_reported_in_shares(self, broker):
+        t = self._today_trade()
+        t.order.order_lot = sj.StockOrderLot.Common
+        broker.api.trades = [t]
+        broker.api.list_profit_loss = lambda *a, **kw: []
+        assert [r.quantity for r in broker.get_history("2026-01-05", "2026-01-05")] == [2000, 1000]
+
+    def test_realised_rows_are_asked_for_in_shares(self, broker):
+        asked = []
+        parent = NS(id=0, code="2890", quantity=1000, price=31.0, pnl=1000.0, date="2026-05-05", seqno="s1")
+        broker.api.trades = []
+        broker.api.list_profit_loss = lambda *a, unit=None: asked.append(unit) or [parent]
+        broker.api.list_profit_loss_detail = lambda *a, unit=None: asked.append(unit) or []
+        broker.get_history("2026-05-01", "2026-05-21")
+        assert asked == [sj.Unit.Share] * 2
 
     def test_a_round_trip_without_detail_becomes_one_sell_leg(self, broker):
         broker.api.trades = []
         parent = NS(id=5, code="2454", quantity=1, price=900.0, pnl=50.0,
                     date="2026-01-03", seqno="x1")
-        broker.api.list_profit_loss = lambda account, begin, end: [parent]
+        broker.api.list_profit_loss = lambda account, begin, end, unit=None: [parent]
 
-        def boom(account, did):
+        def boom(account, did, unit=None):
             raise RuntimeError("detail unavailable")
         broker.api.list_profit_loss_detail = boom
 
@@ -996,7 +1012,7 @@ class TestGetHistory:
         broker.api.trades = [t]
         parent = NS(id=9, code="2330", quantity=2, price=510.0, pnl=20.0,
                     date="2026-01-05", seqno="z1")
-        broker.api.list_profit_loss = lambda account, begin, end: [parent]
-        broker.api.list_profit_loss_detail = lambda account, did: []
+        broker.api.list_profit_loss = lambda account, begin, end, unit=None: [parent]
+        broker.api.list_profit_loss_detail = lambda account, did, unit=None: []
         recs = broker.get_history("2026-01-05", "2026-01-05")
         assert len(recs) == 1                       # deduped

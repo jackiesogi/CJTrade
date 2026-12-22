@@ -74,6 +74,17 @@ ORDER_LOT_MAP = {
     OrderLot.Common: sj.StockOrderLot.Common,
 }
 
+# Shioaji counts lots (張) for a Common order and shares for an odd-lot one, in
+# the order and in its deals alike; CJTrade counts shares.
+LOT_SIZE = 1000
+
+
+def _to_shares(sj_quantity, sj_lot) -> int:
+    """A Shioaji order or deal quantity in shares."""
+    lot = getattr(sj_lot, "value", sj_lot)
+    return int(sj_quantity or 0) * (LOT_SIZE if lot == sj.StockOrderLot.Common.value else 1)
+
+
 # Since the conversion from sj to cj loses information, we need to keep a mapping
 # between cj Order IDs and sj Order objects to track order status
 cj_sj_order_map = {}
