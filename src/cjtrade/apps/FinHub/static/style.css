@@ -88,6 +88,8 @@
     --sidebar-rail: 56px;   /* collapsed: icons only */
     --banner: 0px;          /* the real-money banner, when shown */
     --real-bg:     #f8ddd3;
+    --log-err-bg:  #fbe1d9;   /* run log rows */
+    --log-warn-bg: #fbefc8;
     --real-stripe: rgba(194, 49, 15, 0.24);
 }
 
@@ -518,6 +520,13 @@ input:focus, select:focus, textarea:focus {
     overflow: auto; max-height: 384px; white-space: pre;
     background: var(--panel);
 }
+/* One tinted row per error or warning line, as wide as the longest line. */
+.log-line { display: inline-block; box-sizing: border-box; min-width: calc(100% + 32px);
+            margin: 0 -16px; padding: 0 16px; color: var(--ink); }
+.log-line.err  { background: var(--log-err-bg); }
+.log-line.warn { background: var(--log-warn-bg); }
+.log-line.err  .log-tag { color: var(--log-err-tag, var(--bad));  font-weight: 600; }
+.log-line.warn .log-tag { color: var(--log-warn-tag, var(--warn)); font-weight: 600; }
 
 /* ── chart frames ────────────────────────────────────────────────────────── */
 .chart { position: relative; height: 320px; }
@@ -613,6 +622,10 @@ input:focus, select:focus, textarea:focus {
     --chart-price-fill: rgba(122, 131, 144, 0.12);
     --warn-lamp: #e0a443;
     --real-bg:     var(--bad-bg);
+    --log-err-bg:  #4a1f1a;
+    --log-warn-bg: #45381a;
+    --log-err-tag:  #ff8a7a;
+    --log-warn-tag: #ffc65c;
     --real-stripe: rgba(255, 107, 90, 0.18);
     --accent:       #2f81f7;   /* tech blue */
     --accent-hover: #4c94f8;
