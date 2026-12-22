@@ -326,3 +326,75 @@ class TestInstanceBinding:
         mw._post("api/v1/orders", {})
         assert seen[-2]["X-ArenaX-Instance"] == "abc"
         assert seen[-1]["X-ArenaX-Instance"] == "abc"
+
+
+# ── get_history: executed legs from fill_history ──────────────────────────────
+
+class _HistoryMiddleWare(StubMiddleWare):
+    """Serves a fixed fill_history for get_history tests."""
+
+    FILLS = [
+        {"id": "fill_1", "order_id": "o1", "symbol": "2330", "action": "BUY",
+         "quantity": 2, "price": 500.0, "commission": 20.0, "tax": 0.0,
+         "time": "2024-01-15T09:05:00", "session_id": "s1",
+         "bot_id": "Bot_A", "source": "bot"},
+        {"id": "fill_2", "order_id": "o2", "symbol": "2330", "action": "SELL",
+         "quantity": -2, "price": 510.0, "commission": 20.0, "tax": 3.0,
+         "time": "2024-01-16T10:00:00", "session_id": "s1",
+         "bot_id": None, "source": "finhub-manual"},
+        {"id": "fill_3", "order_id": "o3", "symbol": "2317", "action": "BUY",
+         "quantity": 1, "price": 100.0, "commission": 20.0, "tax": 0.0,
+         "time": "2024-02-01T09:30:00", "session_id": None,
+         "bot_id": None, "source": None},
+        {"id": "init_x", "order_id": "manual_sync", "symbol": "2454",
+         "action": "BUY", "quantity": 3, "price": 900.0, "time": "initial_sync"},
+    ]
+
+    def get_backtest_state(self, session_id=None, **kwargs):
+        return {"initial_balance": 0.0, "final_balance": 0.0,
+                "fill_history": list(self.FILLS)}
+
+
+@pytest.fixture
+def hist_api(tmp_db):
+    broker = ArenaXBrokerAPI_v2(middleware=_HistoryMiddleWare(),
+                               api_key="k", username="t")
+    broker.db = tmp_db
+    broker._connected = True
+    return broker
+
+
+class TestGetHistory:
+    def test_window_filters_dated_legs_but_keeps_undated_seed(self, hist_api):
+        recs = hist_api.get_history("2024-01-01", "2024-01-31")
+        syms = sorted(r.symbol for r in recs)
+        # fill_1, fill_2 (January) and the undated seed init_x; fill_3 is Feb.
+        assert syms == ["2330", "2330", "2454"]
+
+    def test_a_wider_window_includes_the_february_leg(self, hist_api):
+        recs = hist_api.get_history("2024-01-01", "2024-02-28")
+        assert any(r.symbol == "2317" for r in recs)
+
+    def test_quantity_is_unsigned_and_action_kept(self, hist_api):
+        recs = hist_api.get_history("2024-01-01", "2024-01-31")
+        sells = [r for r in recs if r.action == "SELL"]
+        assert len(sells) == 1
+        assert sells[0].quantity == 2          # abs of the signed -2
+
+    def test_source_is_recovered_per_fill(self, hist_api):
+        recs = {r.ref: r for r in hist_api.get_history("2024-01-01", "2024-02-28")}
+        assert recs["fill_1"].source == "bot"          # explicit source
+        assert recs["fill_2"].source == "manual"       # finhub-manual normalised
+        assert recs["fill_3"].source == "unknown"      # nothing recorded
+        assert recs["init_x"].source == "unknown"      # live-sync seed
+
+    def test_fees_tax_and_ref_mapped(self, hist_api):
+        rec = next(r for r in hist_api.get_history("2024-01-01", "2024-01-31")
+                   if r.ref == "fill_2")
+        assert rec.fee == 20.0 and rec.tax == 3.0 and rec.price == 510.0
+
+    def test_sorted_ascending_with_undated_first(self, hist_api):
+        recs = hist_api.get_history("2024-01-01", "2024-02-28")
+        assert recs[0].ref == "init_x"                 # undated sorts first
+        dated = [r for r in recs if r.timestamp is not None]
+        assert dated == sorted(dated, key=lambda r: r.timestamp)

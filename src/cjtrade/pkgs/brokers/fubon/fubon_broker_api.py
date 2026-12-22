@@ -53,6 +53,7 @@ from cjtrade.pkgs.models.product import ProductType
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.models.trade import TradeRecord
 from fubon_neo.sdk import FubonSDK
 
 log = get_logger("brokers.fubon")
@@ -453,6 +454,12 @@ class FubonBrokerAPI(BrokerAPIBase):
             log.error("list_orders failed: %s", e)
             return []
         return [fx.to_cj_trade(r, self._cj_id_for(r) or "N/A") for r in results]
+
+    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
+        """Placeholder: Fubon trade history is not implemented yet."""
+        # TODO: map Fubon's historical trade/realised-P&L query to TradeRecord.
+        log.warning("get_history not implemented for Fubon; returning []")
+        return []
 
     # ── fill and order reports ─────────────────────────────────────────────
 

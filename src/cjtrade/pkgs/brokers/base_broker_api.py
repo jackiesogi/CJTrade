@@ -10,6 +10,7 @@ from cjtrade.pkgs.models.position import *
 from cjtrade.pkgs.models.product import *
 from cjtrade.pkgs.models.quote import *
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.models.trade import TradeRecord
 
 # connect / disconnect / is_connected /
 # get_positions / get_balance / get_quotes /
@@ -234,6 +235,20 @@ class BrokerAPIBase(ABC):
         List[Trade]
         """
         pass
+
+    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
+        """Return executed trade legs between ``begin`` and ``end`` (YYYY-MM-DD).
+
+        This is deep trade history, not ``list_orders`` (which is only the last
+        day or two of working/recent orders). The window is inclusive on both
+        ends. A broker that does not serve history returns an empty list.
+
+        Returns
+        -------
+        List[TradeRecord]
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement get_history")
 
     @abstractmethod
     def is_market_open(self) -> bool:

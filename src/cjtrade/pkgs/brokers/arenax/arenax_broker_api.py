@@ -39,6 +39,15 @@ from cjtrade.pkgs.models.trade import *
 log = get_logger("brokers.arenax")
 
 
+def _parse_fill_time(val) -> "datetime | None":
+    """A fill_history ``time`` as a datetime, or None for a non-ISO seed value."""
+    if not isinstance(val, str):
+        return None
+    try:
+        return datetime.fromisoformat(val)
+    except ValueError:
+        return None
+
 
 class ArenaXBrokerAPI_v2(BrokerAPIBase):
     """Broker API that communicates with the ArenaX standalone server via ArenaXMiddleWare.
@@ -564,6 +573,45 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
         # GET /api/v1/orders, not the whole account: this skips rebuilding and
         # re-pricing every position just to read the order list.
         return [Trade(**o) for o in self.middleware.list_orders()]
+
+
+    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
+        """Executed legs between `begin` and `end` (YYYY-MM-DD), from fill_history.
+
+        ArenaX is the broker in a simulated run, so its own fill_history is the
+        complete and authoritative record. Source comes from the opt_field the
+        order carried (bot/manual), recovered per fill.
+
+        Warnings
+        --------
+        Makes a network call to the ArenaX server.
+        """
+        state = self.middleware.get_backtest_state() or {}
+        records: List[TradeRecord] = []
+        for f in state.get("fill_history", []) or []:
+            ts = _parse_fill_time(f.get("time"))
+            # A dated fill outside the window is dropped; an undated seed fill
+            # (a live-sync position) is kept, since it is a real holding leg.
+            if ts is not None and not (begin <= ts.date().isoformat() <= end):
+                continue
+            qty = int(f.get("quantity", 0) or 0)
+            action = f.get("action") or ("BUY" if qty >= 0 else "SELL")
+            records.append(TradeRecord(
+                symbol=f.get("symbol", ""),
+                action=str(action),
+                quantity=abs(qty),
+                price=float(f.get("price", 0.0) or 0.0),
+                timestamp=ts,
+                fee=float(f.get("commission", 0.0) or 0.0),
+                tax=float(f.get("tax", 0.0) or 0.0),
+                pnl=None,
+                source=source_of({"source": f.get("source"),
+                                  "bot_id": f.get("bot_id")}),
+                ref=str(f.get("id") or f.get("order_id") or ""),
+                extra={"session_id": f["session_id"]} if f.get("session_id") else {},
+            ))
+        records.sort(key=lambda r: (r.timestamp or datetime.min))
+        return records
 
 
     def is_market_open(self) -> bool:

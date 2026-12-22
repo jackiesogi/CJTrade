@@ -7,9 +7,11 @@ from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
+from cjtrade.pkgs.models.order import OrderSource
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.order import OrderType
 from cjtrade.pkgs.models.order import PriceType
+from cjtrade.pkgs.models.order import source_of
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.product import Exchange
 from cjtrade.pkgs.models.product import Product
@@ -124,6 +126,27 @@ class TestOrderStatus:
     def test_str_enum_comparison(self):
         assert OrderStatus.FILLED == "FILLED"
         assert OrderStatus("CANCELLED") == OrderStatus.CANCELLED
+
+
+class TestOrderSource:
+    def test_explicit_source_wins(self):
+        assert source_of({"source": "agent"}) == OrderSource.AGENT.value
+
+    def test_finhub_manual_is_normalised_to_manual(self):
+        assert source_of({"source": "finhub-manual"}) == OrderSource.MANUAL.value
+
+    def test_a_bot_id_marks_a_bot(self):
+        assert source_of({"bot_id": "Bot_1"}) == OrderSource.BOT.value
+
+    def test_explicit_source_beats_a_bot_id(self):
+        assert source_of({"source": "manual", "bot_id": "Bot_1"}) == "manual"
+
+    def test_empty_or_none_is_unknown(self):
+        assert source_of(None) == OrderSource.UNKNOWN.value
+        assert source_of({}) == OrderSource.UNKNOWN.value
+
+    def test_an_unrecognised_source_string_without_a_bot_is_unknown(self):
+        assert source_of({"source": "cron"}) == OrderSource.UNKNOWN.value
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

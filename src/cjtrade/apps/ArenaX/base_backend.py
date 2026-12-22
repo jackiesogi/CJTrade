@@ -1120,6 +1120,8 @@ class ArenaX_BackendBase:
                 "session_id": order.opt_field.get("session_id") if order.opt_field else None,
                 # Which bot placed it, so a report can be split per bot.
                 "bot_id": order.opt_field.get("bot_id") if order.opt_field else None,
+                # Who placed it (bot/manual/agent), for get_history attribution.
+                "source": order.opt_field.get("source") if order.opt_field else None,
             })
             log.info("order filled: %s", order.id, extra=at(fill_time))
 

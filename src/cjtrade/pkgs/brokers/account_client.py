@@ -14,6 +14,7 @@ from cjtrade.pkgs.models.product import *
 from cjtrade.pkgs.models.quote import *
 from cjtrade.pkgs.models.rank_type import *
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.models.trade import TradeRecord
 from cjtrade.pkgs.utils.extras import missing_extra
 
 log = get_logger("brokers")
@@ -436,6 +437,28 @@ class AccountClient:
         # Trade objects, and the annotation saying otherwise is what pushes
         # callers into subscripting them.
         return self.broker_api.list_orders()
+
+    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
+        """Return executed trade legs between ``begin`` and ``end`` (YYYY-MM-DD).
+
+        Deep trade history (a position's buy/sell legs), unlike ``list_orders``
+        which is only the last day or two of recent orders. The window is
+        inclusive on both ends. A broker that does not serve history returns an
+        empty list.
+
+        This method only reads; it does not persist anything. Accumulating
+        history across the broker's query window is the application's job, not
+        a hidden side effect here.
+
+        Returns
+        -------
+        List[TradeRecord]
+
+        Warnings
+        --------
+        Makes a network call to the broker.
+        """
+        return self.broker_api.get_history(begin, end)
 
     def is_market_open(self) -> bool:
         """Return whether the market is open.
