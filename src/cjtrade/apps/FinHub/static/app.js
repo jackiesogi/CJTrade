@@ -948,11 +948,25 @@ async function loadRuns() {
     let runs;
     try { runs = await api('/api/v1/runs?limit=100'); }
     catch (e) { emptyRow(tbody, 9, e.message); return; }
-    if (!runs.length) { emptyRow(tbody, 9, 'No runs yet. Press “New Run”.'); return; }
+    if (!runs.length) {
+        selectedRunId = null; closeRunDetail();
+        emptyRow(tbody, 9, 'No runs yet. Press “New Run”.');
+        return;
+    }
+    /* The table re-renders on every poll, so transient DOM state has to be
+     * carried across the rebuild: which error details are open, and the inline
+     * run detail (keeping its node preserves the log scroll and Follow). */
+    const openErrors = new Set(
+        [...tbody.querySelectorAll('tr.row-error details[open]')]
+            .map(d => d.closest('tr.row-error').dataset.runId));
+    const detail = document.getElementById('runDetailRow');
+    if (detail) detail.remove();
+
     tbody.innerHTML = runs.map(r => {
         const done = !!r.ended_at;
         const errorLines = (r.error || '').split('\n');
-        return `<tr class="clickable" onclick="selectRun(${r.id})">
+        const sel = selectedRunId === r.id ? ' selected' : '';
+        return `<tr id="runRow${r.id}" class="clickable${sel}" onclick="selectRun(${r.id})">
         <td class="num strong">${r.id}</td>
         <td><span class="status ${RUN_STATUS[r.status] || 'idle'}">${esc(r.status)}</span></td>
         <td>${esc(r.mode)}</td>
@@ -964,10 +978,88 @@ async function loadRuns() {
         <td class="r nowrap">${done
             ? `<button class="btn sm quiet" title="Remove from this list; its log stays on disk"
                  onclick="deleteRun(${r.id}, event)">Delete</button>` : ''}</td>
-    </tr>${r.error ? `<tr class="row-error"><td colspan="9"><details onclick="event.stopPropagation()">`
+    </tr>${r.error ? `<tr class="row-error" data-run-id="${r.id}"><td colspan="9"><details ${openErrors.has(String(r.id)) ? 'open ' : ''}onclick="event.stopPropagation()">`
         + `<summary>${esc(errorLines[errorLines.length - 1])}</summary>`
         + `<div class="row-error-body">${esc(r.error)}</div></details></td></tr>` : ''}`;
     }).join('');
+
+    /* Put the inline detail back under its run (reusing the kept node), or drop
+     * the selection if that run has fallen off the list. */
+    if (selectedRunId !== null) {
+        if (placeRunDetail(detail)) {
+            loadRunBots();
+            const follow = document.getElementById('logFollow');
+            if (detail === null || (follow && follow.checked)) loadRunLog();
+        } else {
+            selectedRunId = null;
+        }
+    }
+}
+
+/* The inline detail shown under the selected run: its per-bot results and log.
+ * Ids are fixed because only one detail row exists at a time. */
+function runDetailRowHtml(runId) {
+    return `<tr id="runDetailRow" class="run-detail"><td colspan="9"><div class="run-detail-body">
+        <section id="runBotsPanel" class="panel scroll-x hidden">
+            <div class="panel-head"><h2 class="panel-title" id="runBotsTitle">Bots</h2></div>
+            <table class="tbl"><thead><tr>
+                <th>Bot</th><th class="r">Realised</th><th class="r">Unrealised</th>
+                <th class="r">P&amp;L</th><th class="r hide-md">Equity</th>
+                <th class="r hide-md">Signals</th><th class="r">Fills</th>
+                <th class="r hide-md">Round trips</th>
+            </tr></thead><tbody id="runBotsTable"></tbody></table>
+        </section>
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title" id="logTitle">Run ${runId} log</h2>
+                <div class="row g12">
+                    <label class="check inline small"><input type="checkbox" id="logFollow"> Follow</label>
+                    <button onclick="loadRunLog()" class="btn sm">Reload</button>
+                </div>
+            </div>
+            <pre id="runLog" class="log">Loading…</pre>
+        </section>
+    </div></td></tr>`;
+}
+
+function closeRunDetail() {
+    const d = document.getElementById('runDetailRow');
+    if (d) d.remove();
+}
+
+/* Insert the detail row right after the selected run (and its error row, if
+ * any). Reuses `keep` when given, so a poll rebuild does not reset the log
+ * scroll or the Follow box. Returns false if the run is not on the page. */
+function placeRunDetail(keep) {
+    const row = document.getElementById(`runRow${selectedRunId}`);
+    if (!row) return false;
+    let anchor = row;
+    const next = anchor.nextElementSibling;
+    if (next && next.classList.contains('row-error')) anchor = next;
+    if (keep) anchor.insertAdjacentElement('afterend', keep);
+    else anchor.insertAdjacentHTML('afterend', runDetailRowHtml(selectedRunId));
+    return true;
+}
+
+function highlightRun(runId) {
+    document.querySelectorAll('#runsTable tr.clickable.selected')
+        .forEach(tr => tr.classList.remove('selected'));
+    const row = runId === null ? null : document.getElementById(`runRow${runId}`);
+    if (row) row.classList.add('selected');
+}
+
+function selectRun(runId) {
+    /* Click the open run again to collapse it. */
+    if (selectedRunId === runId && document.getElementById('runDetailRow')) {
+        selectedRunId = null;
+        closeRunDetail();
+        highlightRun(null);
+        return;
+    }
+    selectedRunId = runId;
+    closeRunDetail();
+    highlightRun(runId);
+    if (placeRunDetail(null)) { loadRunBots(); loadRunLog(); }
 }
 async function deleteRun(runId, event) {
     event.stopPropagation();          // not also select it
@@ -975,26 +1067,16 @@ async function deleteRun(runId, event) {
     try {
         await api(`/api/v1/runs/${runId}/remove`, {method: 'POST'});
     } catch (e) { toast(e.message, 'error'); return; }
-    if (selectedRunId === runId) {
-        selectedRunId = null;
-        document.getElementById('runLog').textContent = 'Pick a run above.';
-        document.getElementById('logTitle').textContent = 'Run log';
-        document.getElementById('runBotsPanel').classList.add('hidden');
-    }
+    if (selectedRunId === runId) { selectedRunId = null; closeRunDetail(); }
     toast(`Run ${runId} removed`);
     loadRuns();
 }
 
-function selectRun(runId) {
-    selectedRunId = runId;
-    document.getElementById('logTitle').textContent = `Run ${runId} log`;
-    loadRunLog();
-    loadRunBots();
-}
 /* Each bot's result for the selected run, kept after the run ends. */
 async function loadRunBots() {
     const panel = document.getElementById('runBotsPanel');
     const tbody = document.getElementById('runBotsTable');
+    if (!panel || !tbody || selectedRunId === null) return;
     let body;
     try { body = await api(`/api/v1/runs/${selectedRunId}/bots`); }
     catch (e) { panel.classList.add('hidden'); return; }
@@ -1024,9 +1106,11 @@ async function loadRunBots() {
 async function loadRunLog() {
     if (selectedRunId === null) return;
     const pre = document.getElementById('runLog');
+    if (!pre) return;                       // no detail open (e.g. on another page)
     try {
         pre.innerHTML = colourLog(await apiText(`/api/v1/runs/${selectedRunId}/log?lines=500`));
-        if (document.getElementById('logFollow').checked) {
+        const follow = document.getElementById('logFollow');
+        if (follow && follow.checked) {
             pre.scrollTop = pre.scrollHeight;
         }
     } catch (e) { pre.textContent = `Could not read the log: ${e.message}`; }
@@ -1532,10 +1616,8 @@ function startPolling() {
          * are not polled: on a real backend each read is a call to the
          * broker, whose API is rate limited. */
         if (page === 'trade') { loadMarketStatus(); }
-        if (page === 'runs') {
-            loadRuns();
-            if (document.getElementById('logFollow').checked) loadRunLog();
-        }
+        /* loadRuns() refreshes the selected run's inline detail and log too. */
+        if (page === 'runs') { loadRuns(); }
     }, POLL_MS);
 }
 
