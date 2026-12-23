@@ -157,10 +157,10 @@ order = Order(
 result = client.place_order(order)
 ```
 
-!!! warning "What `quantity` counts depends on `order_lot`"
-    `OrderLot.IntraDayOdd` counts **shares**. `OrderLot.Common` counts
-    **lots of 1,000 shares**. On a real account, `quantity=1` is either one
-    share or a thousand.
+!!! warning "`quantity` is always in shares"
+    `OrderLot.IntraDayOdd` takes 1 to 999 shares. `OrderLot.Common` takes whole
+    lots, so one board lot is `quantity=1000`; `quantity=1` is rejected. The
+    adapter converts to lots for a broker that counts them.
 
 ## Cheat sheet
 

@@ -360,7 +360,7 @@ class RunAanalyticsCommand(CommandBase):
                 FILL_FLAG = True
             elif intention.action == SignalAction.SELL:
                 out.info(f"\nAccept sell signal at price: {snapshot.close}, reason: {intention.reason}\n")
-                order_result = client.sell_stock(symbol, quantity=100, price=snapshot.close - 0.1, intraday_odd=False)
+                order_result = client.sell_stock(symbol, quantity=100, price=snapshot.close - 0.1, intraday_odd=True)
                 out.info(f"Order result: {order_result}")
                 FILL_FLAG = True
 

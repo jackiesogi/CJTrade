@@ -1033,7 +1033,7 @@ class UserStrategy(BaseStrategy):
             out.append(Signal(action=intent.action, symbol=bar.symbol,
                               quantity=shares, price=price,
                               reason=intent.reason or f"custom {intent.action}",
-                              meta=dict(intent.meta)))
+                              meta=dict(intent.meta), lot=intent.lot))
         return out
 
     def _size(self, intent: authoring.Intent, price: float,

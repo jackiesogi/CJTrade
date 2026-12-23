@@ -12,8 +12,7 @@ Two properties of the SDK shape this module:
   known from the CJTrade ``Order`` it was built from, and what the broker did
   with it from the ``OrderResult`` objects the SDK returns.
 
-Quantities: a CJTrade ``Order`` counts shares for ``OrderLot.IntraDayOdd`` and
-lots of 1,000 shares for ``OrderLot.Common``; Fubon always counts shares.
+Quantities are shares on both sides, board lot or not.
 """
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from datetime import datetime
 from typing import Any
 from typing import Optional
 
+from cjtrade.pkgs.brokers._twse import quantity_error
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
@@ -40,7 +40,6 @@ from fubon_neo.constant import TimeInForce
 from fubon_neo.sdk import Order as FubonOrder
 
 BROKER = "fubon"
-LOT_SIZE = 1000
 # user_def is at most 10 characters, letters and digits only.
 USER_DEF_LEN = 10
 
@@ -58,13 +57,6 @@ def _market_type(order: Order):
     return MarketType.IntradayOdd if order.order_lot == OrderLot.IntraDayOdd else MarketType.Common
 
 
-def to_fubon_quantity(order: Order) -> int:
-    """Shares, as Fubon counts them."""
-    if order.order_lot == OrderLot.Common:
-        return int(order.quantity) * LOT_SIZE
-    return int(order.quantity)
-
-
 def validate_order(order: Order) -> Optional[str]:
     """Why Fubon would refuse `order`, or None. Checked before anything is sent.
 
@@ -75,17 +67,13 @@ def validate_order(order: Order) -> Optional[str]:
         return "GTC orders are not supported by Fubon"
     if order.action not in (OrderAction.BUY, OrderAction.SELL):
         return f"unsupported action {order.action}"
-    if order.quantity is None or int(order.quantity) <= 0:
-        return "quantity must be positive"
+    if error := quantity_error(order):
+        return error
     if order.order_lot == OrderLot.IntraDayOdd:
-        if not 1 <= int(order.quantity) <= 999:
-            return "an odd-lot order takes 1 to 999 shares"
         if order.order_type != OrderType.ROD:
             return "odd-lot orders are ROD only"
         if order.price_type == PriceType.MKT:
             return "odd-lot orders cannot be market orders"
-    elif not 1 <= int(order.quantity) <= 499:
-        return "a board-lot order takes 1 to 499 lots"
     if order.price_type == PriceType.LMT and (order.price is None or float(order.price) <= 0):
         return "a limit order needs a positive price"
     return None
@@ -111,7 +99,7 @@ def to_fubon_order(order: Order) -> FubonOrder:
         buy_sell=BSAction.Buy if order.action == OrderAction.BUY else BSAction.Sell,
         symbol=order.product.symbol,
         price=None if market else price_text(order.price),
-        quantity=to_fubon_quantity(order),
+        quantity=int(order.quantity),
         market_type=_market_type(order),
         price_type=FubonPriceType.Market if market else FubonPriceType.Limit,
         time_in_force={OrderType.ROD: TimeInForce.ROD, OrderType.IOC: TimeInForce.IOC,
@@ -180,12 +168,6 @@ def is_odd_lot(result: Any) -> bool:
     return enum_name(getattr(result, "market_type", None)) in ("IntradayOdd", "Odd", "EmgOdd")
 
 
-def to_cj_quantity(result: Any, shares: Optional[int]) -> int:
-    """Fubon shares -> the CJTrade order's unit (lots for board-lot orders)."""
-    shares = int(shares or 0)
-    return shares if is_odd_lot(result) else shares // LOT_SIZE
-
-
 def to_cj_action(value: Any) -> str:
     return {"Buy": OrderAction.BUY.value, "Sell": OrderAction.SELL.value}.get(enum_name(value), "N/A")
 
@@ -221,8 +203,8 @@ def to_cj_trade(result: Any, cj_order_id: str) -> Trade:
         id=cj_order_id or "N/A",
         symbol=str(getattr(result, "stock_no", "") or "N/A"),
         action=to_cj_action(getattr(result, "buy_sell", None)),
-        quantity=to_cj_quantity(result, getattr(result, "after_qty", None)
-                                or getattr(result, "quantity", None)),
+        quantity=int(getattr(result, "after_qty", None)
+                     or getattr(result, "quantity", None) or 0),
         price=float(price or 0.0),
         status=to_cj_status(result).value,
         order_type=enum_name(getattr(result, "time_in_force", None)) or "N/A",
@@ -240,15 +222,13 @@ def _executions(result: Any) -> dict:
 
     Fubon reports executed shares (``filled_qty``) and what they cost in TWD
     (``filled_money``): their ratio is the average execution price, which a
-    limit order can beat. Converted to the order's units, like the quantity.
+    limit order can beat.
     """
     shares = int(getattr(result, "filled_qty", 0) or 0)
     money = float(getattr(result, "filled_money", 0) or 0)
     if shares <= 0:
         return {"filled_quantity": 0, "filled_value": 0.0}
-    qty = to_cj_quantity(result, shares)
-    return {"filled_quantity": qty,
-            "filled_value": (money / shares) * qty if money > 0 else 0.0}
+    return {"filled_quantity": shares, "filled_value": max(money, 0.0)}
 
 
 def to_number(value: Any) -> float:

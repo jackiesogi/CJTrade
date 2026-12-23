@@ -61,9 +61,10 @@ from cjtrade.pkgs.logger import setup_logging
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
-from cjtrade.pkgs.models.order import OrderLot
 from cjtrade.pkgs.models.order import OrderType
+from cjtrade.pkgs.models.order import pick_lot
 from cjtrade.pkgs.models.order import PriceType
+from cjtrade.pkgs.models.order import tradable_quantity
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
@@ -239,14 +240,17 @@ def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
     master's end-of-run report asks for this run's trades and not the ones
     sitting on the server from a previous run.
     """
+    product, quantity = Product(symbol=sig.symbol), int(sig.quantity)
+    if sig.lot == "auto":
+        quantity = tradable_quantity(quantity, product)     # one order: whole lots or under one
     return Order(
-        product=Product(symbol=sig.symbol),
+        product=product,
         action=OrderAction(sig.action),
         price=float(sig.price),
-        quantity=int(sig.quantity),
+        quantity=quantity,
         price_type=PriceType.LMT,
         order_type=OrderType.ROD,
-        order_lot=OrderLot.IntraDayOdd,
+        order_lot=pick_lot(quantity, product, sig.lot),
         created_at=bar.timestamp,
         opt_field={"bot_id": bot_id, "session_id": session_id},
     )
@@ -543,6 +547,9 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
 
                 # Just the intent — master's ExecutionEngine decides if/how it fills.
                 order = build_order(bot_id, session_id, sig, bar)
+                if order.quantity != int(sig.quantity):
+                    log.info("%s %d %s is not one order; sending %d", sig.action,
+                             int(sig.quantity), sig.symbol, order.quantity)
                 inflight[sig.symbol] = InFlight(order_id=order.id, bar_sent=bar_index,
                                                 action=sig.action)
                 push_socket.send(protocol.encode(

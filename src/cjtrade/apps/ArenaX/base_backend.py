@@ -24,6 +24,7 @@ from cjtrade.pkgs.marketdata import DataStack
 from cjtrade.pkgs.marketdata.base import closed
 from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.models.kbar import Kbar
+from cjtrade.pkgs.models.order import board_lot_error
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
@@ -589,6 +590,8 @@ class ArenaX_BackendBase:
             return _rejected(order.id, "Order rejected due to invalid price (must be positive).", order.opt_field)
         if not self._is_valid_quantity(order):
             return _rejected(order.id, "Order rejected due to invalid quantity (must be positive).", order.opt_field)
+        if error := board_lot_error(order):
+            return _rejected(order.id, f"Order rejected: {error}.", order.opt_field)
 
         if not self._is_within_trading_limit(order):
             return _rejected(order.id, "Order rejected due to exceeding trading limit.", order.opt_field)

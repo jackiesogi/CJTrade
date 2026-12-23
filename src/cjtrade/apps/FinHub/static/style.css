@@ -342,7 +342,7 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 }
 .tbl td { padding: 8px 16px; border-bottom: 1px solid var(--rule); vertical-align: middle; }
 .tbl tbody tr:last-child td { border-bottom: 0; }
-.tbl tbody tr:hover td { background: var(--hover); }
+.tbl tbody tr:hover > td { background: var(--hover); }
 .tbl .r, .tbl th.r { text-align: right; }
 .tbl.tight th, .tbl.tight td { padding: 6px 12px; }
 .tbl-empty { padding: 32px 16px; text-align: center; color: var(--faint); }
@@ -366,6 +366,17 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .row-error td { white-space: normal; }
 .row-error summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-error-body { margin-top: 4px; white-space: pre-wrap; }
+
+/* The selected run and its inline detail (per-bot results + log) below it. */
+.tbl tbody tr.clickable.selected > td { background: var(--hover); }
+.tbl tbody tr.clickable.selected > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.run-detail > td { padding: 0; }
+.run-detail:hover > td { background: var(--bg); }
+.run-detail-body {
+    padding: 12px 16px 16px; background: var(--bg);
+    border-left: 3px solid var(--accent);
+    display: flex; flex-direction: column; gap: 12px;
+}
 
 /* ── status: a tinted chip ───────────────────────────────────────────────────
  * A word on a pale ground in its own colour, with the same 3px corners as the
