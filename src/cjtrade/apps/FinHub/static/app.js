@@ -943,30 +943,28 @@ const RUN_STATUS = {
     starting: 'warn', running: 'live', finished: 'idle', stopped: 'idle', failed: 'bad',
 };
 
+let runsShown = [];          // the runs as last fetched
+const rowHtml = new WeakMap();   // <tr> -> the markup it was built from
+
 async function loadRuns() {
     const tbody = document.getElementById('runsTable');
-    let runs;
-    try { runs = await api('/api/v1/runs?limit=100'); }
+    try { runsShown = await api('/api/v1/runs?limit=100'); }
     catch (e) { emptyRow(tbody, 9, e.message); return; }
-    if (!runs.length) {
-        selectedRunId = null; closeRunDetail();
+    if (!runsShown.some(r => r.id === selectedRunId)) selectedRunId = null;
+    if (!runsShown.length) {
         emptyRow(tbody, 9, 'No runs yet. Press “New Run”.');
         return;
     }
-    /* The table re-renders on every poll, so transient DOM state has to be
-     * carried across the rebuild: which error details are open, and the inline
-     * run detail (keeping its node preserves the log scroll and Follow). */
-    const openErrors = new Set(
-        [...tbody.querySelectorAll('tr.row-error details[open]')]
-            .map(d => d.closest('tr.row-error').dataset.runId));
-    const detail = document.getElementById('runDetailRow');
-    if (detail) detail.remove();
+    renderRuns();
+    if (selectedRunId !== null) { loadRunBots(); loadRunLog(); }
+}
 
-    tbody.innerHTML = runs.map(r => {
-        const done = !!r.ended_at;
+/* Rows by element id, in order: each run, its error, and the open detail. */
+function runRows() {
+    return runsShown.flatMap(r => {
+        const open = selectedRunId === r.id;
         const errorLines = (r.error || '').split('\n');
-        const sel = selectedRunId === r.id ? ' selected' : '';
-        return `<tr id="runRow${r.id}" class="clickable${sel}" onclick="selectRun(${r.id})">
+        const rows = [[`runRow${r.id}`, `<tr id="runRow${r.id}" class="clickable${open ? ' selected' : ''}" onclick="selectRun(${r.id})">
         <td class="num strong">${r.id}</td>
         <td><span class="status ${RUN_STATUS[r.status] || 'idle'}">${esc(r.status)}</span></td>
         <td>${esc(r.mode)}</td>
@@ -975,25 +973,43 @@ async function loadRuns() {
         <td class="hide-md r num">${int(r.bars_served)}</td>
         <td class="r num ${pnlClass(r.pnl)}">${signed(r.pnl)}</td>
         <td class="hide-lg muted num">${shortTime(r.started_at)}</td>
-        <td class="r nowrap">${done
+        <td class="r nowrap">${r.ended_at
             ? `<button class="btn sm quiet" title="Remove from this list; its log stays on disk"
                  onclick="deleteRun(${r.id}, event)">Delete</button>` : ''}</td>
-    </tr>${r.error ? `<tr class="row-error" data-run-id="${r.id}"><td colspan="9"><details ${openErrors.has(String(r.id)) ? 'open ' : ''}onclick="event.stopPropagation()">`
-        + `<summary>${esc(errorLines[errorLines.length - 1])}</summary>`
-        + `<div class="row-error-body">${esc(r.error)}</div></details></td></tr>` : ''}`;
-    }).join('');
+    </tr>`]];
+        if (r.error) rows.push([`runError${r.id}`,
+            `<tr id="runError${r.id}" class="row-error"><td colspan="9"><details onclick="event.stopPropagation()">`
+            + `<summary>${esc(errorLines[errorLines.length - 1])}</summary>`
+            + `<div class="row-error-body">${esc(r.error)}</div></details></td></tr>`]);
+        if (open) rows.push(['runDetailRow', runDetailRowHtml(r.id)]);
+        return rows;
+    });
+}
 
-    /* Put the inline detail back under its run (reusing the kept node), or drop
-     * the selection if that run has fallen off the list. */
-    if (selectedRunId !== null) {
-        if (placeRunDetail(detail)) {
-            loadRunBots();
-            const follow = document.getElementById('logFollow');
-            if (detail === null || (follow && follow.checked)) loadRunLog();
-        } else {
-            selectedRunId = null;
+/* Replace only the rows whose markup changed. A row left in the document keeps
+ * its scroll position, open error and Follow box; one taken out loses them. */
+function renderRuns() {
+    const tbody = document.getElementById('runsTable');
+    const rows = runRows();
+    const wanted = new Set(rows.map(([id]) => id));
+    [...tbody.children].forEach(tr => { if (!wanted.has(tr.id)) tr.remove(); });
+    let at = tbody.firstElementChild;
+    for (const [id, html] of rows) {
+        let tr = document.getElementById(id);
+        if (tr && tr === at) {
+            at = at.nextElementSibling;
+            if (rowHtml.get(tr) === html) continue;
         }
+        if (!tr || rowHtml.get(tr) !== html) {
+            if (tr) tr.remove();
+            const holder = document.createElement('tbody');
+            holder.innerHTML = html;
+            tr = holder.firstElementChild;
+            rowHtml.set(tr, html);
+        }
+        tbody.insertBefore(tr, at);          // an unchanged row is moved, not rebuilt
     }
+    while (at) { const next = at.nextElementSibling; at.remove(); at = next; }
 }
 
 /* The inline detail shown under the selected run: its per-bot results and log.
@@ -1022,52 +1038,20 @@ function runDetailRowHtml(runId) {
     </div></td></tr>`;
 }
 
-function closeRunDetail() {
-    const d = document.getElementById('runDetailRow');
-    if (d) d.remove();
-}
-
-/* Insert the detail row right after the selected run (and its error row, if
- * any). Reuses `keep` when given, so a poll rebuild does not reset the log
- * scroll or the Follow box. Returns false if the run is not on the page. */
-function placeRunDetail(keep) {
-    const row = document.getElementById(`runRow${selectedRunId}`);
-    if (!row) return false;
-    let anchor = row;
-    const next = anchor.nextElementSibling;
-    if (next && next.classList.contains('row-error')) anchor = next;
-    if (keep) anchor.insertAdjacentElement('afterend', keep);
-    else anchor.insertAdjacentHTML('afterend', runDetailRowHtml(selectedRunId));
-    return true;
-}
-
-function highlightRun(runId) {
-    document.querySelectorAll('#runsTable tr.clickable.selected')
-        .forEach(tr => tr.classList.remove('selected'));
-    const row = runId === null ? null : document.getElementById(`runRow${runId}`);
-    if (row) row.classList.add('selected');
-}
-
 function selectRun(runId) {
     /* Click the open run again to collapse it. */
-    if (selectedRunId === runId && document.getElementById('runDetailRow')) {
-        selectedRunId = null;
-        closeRunDetail();
-        highlightRun(null);
-        return;
-    }
-    selectedRunId = runId;
-    closeRunDetail();
-    highlightRun(runId);
-    if (placeRunDetail(null)) { loadRunBots(); loadRunLog(); }
+    selectedRunId = selectedRunId === runId && document.getElementById('runDetailRow') ? null : runId;
+    renderRuns();
+    if (selectedRunId !== null) { loadRunBots(); loadRunLog(); }
 }
+
 async function deleteRun(runId, event) {
     event.stopPropagation();          // not also select it
     if (!confirm(`Remove run ${runId} from the list?\n\nIts log and report files stay on disk.`)) return;
     try {
         await api(`/api/v1/runs/${runId}/remove`, {method: 'POST'});
     } catch (e) { toast(e.message, 'error'); return; }
-    if (selectedRunId === runId) { selectedRunId = null; closeRunDetail(); }
+    if (selectedRunId === runId) selectedRunId = null;
     toast(`Run ${runId} removed`);
     loadRuns();
 }
@@ -1077,9 +1061,11 @@ async function loadRunBots() {
     const panel = document.getElementById('runBotsPanel');
     const tbody = document.getElementById('runBotsTable');
     if (!panel || !tbody || selectedRunId === null) return;
+    const runId = selectedRunId;
     let body;
-    try { body = await api(`/api/v1/runs/${selectedRunId}/bots`); }
+    try { body = await api(`/api/v1/runs/${runId}/bots`); }
     catch (e) { panel.classList.add('hidden'); return; }
+    if (!panel.isConnected || runId !== selectedRunId) return;   // closed or reselected meanwhile
     panel.classList.remove('hidden');
     document.getElementById('runBotsTitle').textContent = `Bots in run ${selectedRunId}`;
     if (!body.available) {
@@ -1103,17 +1089,44 @@ async function loadRunBots() {
     }).join('') || '<tr><td colspan="8" class="tbl-empty">No bots in this run.</td></tr>';
 }
 
+const LOG_LINES = 500;
+const logText = new WeakMap();   // log <pre> -> the text it shows
+
 async function loadRunLog() {
     if (selectedRunId === null) return;
     const pre = document.getElementById('runLog');
     if (!pre) return;                       // no detail open (e.g. on another page)
-    try {
-        pre.innerHTML = colourLog(await apiText(`/api/v1/runs/${selectedRunId}/log?lines=500`));
-        const follow = document.getElementById('logFollow');
-        if (follow && follow.checked) {
-            pre.scrollTop = pre.scrollHeight;
-        }
-    } catch (e) { pre.textContent = `Could not read the log: ${e.message}`; }
+    const runId = selectedRunId;
+    let text;
+    try { text = await apiText(`/api/v1/runs/${runId}/log?lines=${LOG_LINES}`); }
+    catch (e) {
+        // A failed poll keeps the log already shown, and where it is scrolled to.
+        if (pre.isConnected && !logText.has(pre)) pre.textContent = `Could not read the log: ${e.message}`;
+        return;
+    }
+    if (!pre.isConnected || runId !== selectedRunId) return;     // closed or reselected meanwhile
+    if (text !== logText.get(pre)) {
+        /* The log is a tail: lines dropped off its top move the rest up. */
+        const lineHeight = parseFloat(getComputedStyle(pre).lineHeight);
+        const top = pre.scrollTop - droppedLines(logText.get(pre) || '', text) * lineHeight;
+        pre.innerHTML = colourLog(text);
+        pre.scrollTop = top;
+        logText.set(pre, text);
+    }
+    const follow = document.getElementById('logFollow');
+    if (follow && follow.checked) pre.scrollTop = pre.scrollHeight;
+}
+
+/* How many lines at the top of `before` are gone from `after`, a later tail of
+ * the same file; 0 when the two do not overlap. */
+function droppedLines(before, after) {
+    for (let at = 0, n = 0; at < before.length; n++) {
+        if (after.startsWith(before.slice(at))) return n;
+        const eol = before.indexOf('\n', at);
+        if (eol < 0) break;
+        at = eol + 1;
+    }
+    return 0;
 }
 
 /* A log line by its level tag: [ERR]/[CRT] and [WRN] get a tinted row and a

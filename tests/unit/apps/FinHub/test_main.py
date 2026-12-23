@@ -1699,6 +1699,18 @@ def test_a_finished_runs_bots_come_from_the_engines_results_file(client, authed)
         assert json.loads(db.get(main.models.Run, run_id).bot_results)[0]["pnl"] == 12.5
 
 
+def test_a_runs_bots_carry_the_strategy_name_the_user_gave(client, authed):
+    sid = uuid.uuid4().hex
+    _write_bots_file(sid, [{"bot_id": "Bot_S1", "name": "strategy-14"},
+                           {"bot_id": "Bot_C", "name": "Bollinger"}])
+    run_id = _finished_run(client, authed, sid)
+    with _Session() as db:
+        db.add(main.models.BotSlot(run_id=run_id, bot_id="Bot_S1", strategy="My grid", symbol="2330"))
+        db.commit()
+    bots = client.get(f"/api/v1/runs/{run_id}/bots", headers=authed).json()["bots"]
+    assert [b["name"] for b in bots] == ["My grid", "Bollinger"]
+
+
 def test_a_results_file_from_another_session_is_not_taken(client, authed):
     sid = uuid.uuid4().hex
     _write_bots_file(sid[:8] + "f" * 24, [{"bot_id": "X"}])    # same 8-char stem
