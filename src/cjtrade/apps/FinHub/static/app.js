@@ -995,14 +995,21 @@ function renderRuns() {
     [...tbody.children].forEach(tr => { if (!wanted.has(tr.id)) tr.remove(); });
     let at = tbody.firstElementChild;
     for (const [id, html] of rows) {
-        if (at && at.id === id && rowHtml.get(at) === html) { at = at.nextElementSibling; continue; }
-        const holder = document.createElement('tbody');
-        holder.innerHTML = html;
-        const tr = holder.firstElementChild;
-        rowHtml.set(tr, html);
-        if (at && at.id === id) { const old = at; at = at.nextElementSibling; old.replaceWith(tr); }
-        else tbody.insertBefore(tr, at);
+        let tr = document.getElementById(id);
+        if (tr && tr === at) {
+            at = at.nextElementSibling;
+            if (rowHtml.get(tr) === html) continue;
+        }
+        if (!tr || rowHtml.get(tr) !== html) {
+            if (tr) tr.remove();
+            const holder = document.createElement('tbody');
+            holder.innerHTML = html;
+            tr = holder.firstElementChild;
+            rowHtml.set(tr, html);
+        }
+        tbody.insertBefore(tr, at);          // an unchanged row is moved, not rebuilt
     }
+    while (at) { const next = at.nextElementSibling; at.remove(); at = next; }
 }
 
 /* The inline detail shown under the selected run: its per-bot results and log.
@@ -1054,9 +1061,11 @@ async function loadRunBots() {
     const panel = document.getElementById('runBotsPanel');
     const tbody = document.getElementById('runBotsTable');
     if (!panel || !tbody || selectedRunId === null) return;
+    const runId = selectedRunId;
     let body;
-    try { body = await api(`/api/v1/runs/${selectedRunId}/bots`); }
+    try { body = await api(`/api/v1/runs/${runId}/bots`); }
     catch (e) { panel.classList.add('hidden'); return; }
+    if (!panel.isConnected || runId !== selectedRunId) return;   // closed or reselected meanwhile
     panel.classList.remove('hidden');
     document.getElementById('runBotsTitle').textContent = `Bots in run ${selectedRunId}`;
     if (!body.available) {
@@ -1080,13 +1089,22 @@ async function loadRunBots() {
     }).join('') || '<tr><td colspan="8" class="tbl-empty">No bots in this run.</td></tr>';
 }
 
+const LOG_LINES = 500;
+const logText = new WeakMap();   // log <pre> -> the text it shows
+
 async function loadRunLog() {
     if (selectedRunId === null) return;
     const pre = document.getElementById('runLog');
     if (!pre) return;                       // no detail open (e.g. on another page)
+    const runId = selectedRunId;
     let text;
-    try { text = await apiText(`/api/v1/runs/${selectedRunId}/log?lines=${LOG_LINES}`); }
-    catch (e) { text = `Could not read the log: ${e.message}`; }
+    try { text = await apiText(`/api/v1/runs/${runId}/log?lines=${LOG_LINES}`); }
+    catch (e) {
+        // A failed poll keeps the log already shown, and where it is scrolled to.
+        if (pre.isConnected && !logText.has(pre)) pre.textContent = `Could not read the log: ${e.message}`;
+        return;
+    }
+    if (!pre.isConnected || runId !== selectedRunId) return;     // closed or reselected meanwhile
     if (text !== logText.get(pre)) {
         /* The log is a tail: lines dropped off its top move the rest up. */
         const lineHeight = parseFloat(getComputedStyle(pre).lineHeight);
@@ -1098,9 +1116,6 @@ async function loadRunLog() {
     const follow = document.getElementById('logFollow');
     if (follow && follow.checked) pre.scrollTop = pre.scrollHeight;
 }
-
-const LOG_LINES = 500;
-const logText = new WeakMap();   // log <pre> -> the text it shows
 
 /* How many lines at the top of `before` are gone from `after`, a later tail of
  * the same file; 0 when the two do not overlap. */
