@@ -84,6 +84,7 @@ class BollingerStrategy(BaseStrategy):
         self._upper = self._middle = self._lower = self._bw = 0.0
         self._bw_sum, self._bw_n = 0.0, 0
         self._prev_above_mid = None
+        self._exiting = {}           # symbol -> holding when its last exit order went out
         self._last_reason = "no bars yet"
         log.info(f"window={self._window} std_dev={self._std} "
                  f"min_bw={self._min_bw*100:.2f}%")
@@ -162,6 +163,27 @@ class BollingerStrategy(BaseStrategy):
             "last_decision":     self._last_reason,
         }
 
+    def _rest_of_exit(self, bar, ctx):
+        """After a sell one order could not carry in full, the order for what is left.
+
+        [] while that order is out; None when flat, or when it did not fill
+        (holding unchanged), so a refused sell is not resent every bar.
+        """
+        sym = bar.symbol
+        if sym not in self._exiting:
+            return None
+        if ctx.pending.get(sym):
+            self._last_reason = f"exiting: waiting on the order for {sym}"
+            return []
+        held = ctx.position_qty(sym)
+        if held <= 0 or held >= self._exiting[sym]:
+            del self._exiting[sym]
+            return None
+        self._exiting[sym] = held
+        qty = ctx.tradable(sym, held)
+        self._last_reason = f"exiting: SELL {qty} of the {held} left"
+        return [Signal("SELL", sym, qty, bar.close, "BB exit: rest of position")]
+
     def on_bar(self, bar, ctx):
         """Buy on a lower-band touch, sell on an upper-band touch.
 
@@ -179,6 +201,9 @@ class BollingerStrategy(BaseStrategy):
             no touch is actionable.
         """
         self._n_bars += 1
+        rest = self._rest_of_exit(bar, ctx)
+        if rest is not None:
+            return rest
         prices = ctx.prices(bar.symbol)
         # Need enough data for TA-Lib BB calculation
         if len(prices) < self._window:
@@ -223,12 +248,9 @@ class BollingerStrategy(BaseStrategy):
                 self._last_reason = (f"BUY {qty} @ {price:.2f} on lower-band "
                                      f"touch (lower={lower:.2f})")
                 log.info(f"BUY {bar.symbol} qty={qty} px={price:.2f} (BB lower={lower:.2f})", extra=at(ts_str))
-                return [type("Signal", (), {
-                    "action": "BUY", "symbol": bar.symbol,
-                    "quantity": qty, "price": price,
-                    "reason": f"BB lower touch (bw={bw*100:.2f}%)",
-                    "meta": {"upper": upper, "middle": middle, "lower": lower},
-                })]
+                return [Signal("BUY", bar.symbol, qty, price,
+                               f"BB lower touch (bw={bw*100:.2f}%)",
+                               {"upper": upper, "middle": middle, "lower": lower})]
             self._last_reason = (f"lower-band touch at {price:.2f} but size is "
                                  f"0: {self._max_pct:.0%} of equity "
                                  f"{ctx.equity:,.0f} buys nothing at this price")
@@ -241,12 +263,12 @@ class BollingerStrategy(BaseStrategy):
             self._last_reason = (f"SELL {qty} @ {price:.2f} on upper-band "
                                  f"touch (upper={upper:.2f})")
             log.info(f"SELL {bar.symbol} qty={qty} px={price:.2f} (BB upper={upper:.2f})", extra=at(ts_str))
-            return [type("Signal", (), {
-                "action": "SELL", "symbol": bar.symbol,
-                "quantity": qty, "price": price,
-                "reason": f"BB upper touch (bw={bw*100:.2f}%)",
-                "meta": {"upper": upper, "middle": middle, "lower": lower},
-            })]
+            held = ctx.position_qty(bar.symbol)
+            if qty < held:
+                self._exiting[bar.symbol] = held
+            return [Signal("SELL", bar.symbol, qty, price,
+                           f"BB upper touch (bw={bw*100:.2f}%)",
+                           {"upper": upper, "middle": middle, "lower": lower})]
 
         # No actionable signal this bar. Which of the three it was matters:
         # "between the bands" is the market doing nothing, while the other two

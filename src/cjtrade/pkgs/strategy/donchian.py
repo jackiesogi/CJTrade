@@ -100,6 +100,34 @@ class DonchianBreakoutStrategy(BaseStrategy):
         # wrong name: it can never move up, so a position that doubled was
         # still stopped out at entry minus the same percentage.
         self._peak: Dict[str, float] = {}
+        self._exiting: Dict[str, int] = {}  # symbol -> holding when its last exit order went out
+
+    def _exit(self, ctx: StrategyContext, symbol: str) -> int:
+        """Shares to sell now to leave `symbol`; remembers any left for later bars."""
+        held = ctx.position_qty(symbol)
+        qty = ctx.tradable(symbol, held)
+        if qty < held:
+            self._exiting[symbol] = held
+        return qty
+
+    def _rest_of_exit(self, bar, ctx: StrategyContext):
+        """After a sell one order could not carry in full, the order for what is left.
+
+        [] while that order is out; None when flat, or when it did not fill
+        (holding unchanged), so a refused sell is not resent every bar.
+        """
+        symbol = bar.symbol
+        if symbol not in self._exiting:
+            return None
+        if ctx.pending.get(symbol):
+            return []
+        held = ctx.position_qty(symbol)
+        if held <= 0 or held >= self._exiting[symbol]:
+            del self._exiting[symbol]
+            return None
+        self._exiting[symbol] = held
+        return [Signal("SELL", symbol, ctx.tradable(symbol, held), bar.close,
+                       "Donchian exit: rest of position")]
 
     def on_start(self, ctx: StrategyContext) -> None:
         """Initialize parameters from ctx.params."""
@@ -138,6 +166,11 @@ class DonchianBreakoutStrategy(BaseStrategy):
         high = bar.high
         low = bar.low
         ts_str = bar.timestamp.strftime("%Y-%m-%d %H:%M:%S")
+
+        rest = self._rest_of_exit(bar, ctx)
+        if rest is not None:
+            self._prev_close[symbol] = close
+            return rest
 
         # `period` is a number of BARS, not days. It used to be multiplied by
         # bars_per_day, which at the 1m preset of 80 asked for 80 x 270 =
@@ -207,7 +240,7 @@ class DonchianBreakoutStrategy(BaseStrategy):
             trailing_stop_level = peak * (1 - self._trailing_stop_pct)
 
             if self._trailing_stop_pct > 0 and close < trailing_stop_level:
-                qty = ctx.tradable(symbol, ctx.position_qty(symbol))
+                qty = self._exit(ctx, symbol)
                 log.info(
                     f"SELL {symbol} qty={qty} px={close:.2f} "
                     f"(trailing stop {self._trailing_stop_pct*100:.2f}% "
@@ -238,7 +271,7 @@ class DonchianBreakoutStrategy(BaseStrategy):
             is_below_breakout = low < donchian_low
 
         if is_below_breakout and ctx.has_position(symbol):
-            qty = ctx.tradable(symbol, ctx.position_qty(symbol))
+            qty = self._exit(ctx, symbol)
             log.info(
                 f"SELL {symbol} qty={qty} px={close:.2f} "
                 f"(Donchian breakout below {donchian_low:.2f})", extra=at(ts_str)

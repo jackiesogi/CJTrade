@@ -136,6 +136,36 @@ class ADXAdaptiveStrategy(BaseStrategy):
         # rather than re-deriving them.
         self._levels: Dict[str, float] = {}
         self._last_reason = "not started"
+        self._exiting: Dict[str, int] = {}  # symbol -> holding when its last exit order went out
+
+    def _exit(self, ctx: StrategyContext, symbol: str) -> int:
+        """Shares to sell now to leave `symbol`; remembers any left for later bars."""
+        held = ctx.position_qty(symbol)
+        qty = ctx.tradable(symbol, held)
+        if qty < held:
+            self._exiting[symbol] = held
+        return qty
+
+    def _rest_of_exit(self, bar, ctx: StrategyContext):
+        """After a sell one order could not carry in full, the order for what is left.
+
+        [] while that order is out; None when flat, or when it did not fill
+        (holding unchanged), so a refused sell is not resent every bar.
+        """
+        symbol = bar.symbol
+        if symbol not in self._exiting:
+            return None
+        if ctx.pending.get(symbol):
+            self._last_reason = f"exiting: waiting on the order for {symbol}"
+            return []
+        held = ctx.position_qty(symbol)
+        if held <= 0 or held >= self._exiting[symbol]:
+            del self._exiting[symbol]
+            return None
+        self._exiting[symbol] = held
+        qty = ctx.tradable(symbol, held)
+        self._last_reason = f"exiting: SELL {qty} of the {held} left"
+        return [Signal("SELL", symbol, qty, bar.close, "ADX exit: rest of position")]
 
     def on_start(self, ctx: StrategyContext) -> None:
         """Initialize parameters from ctx.params.
@@ -242,6 +272,13 @@ class ADXAdaptiveStrategy(BaseStrategy):
         close = bar.close
         high = bar.high
         low = bar.low
+
+        rest = self._rest_of_exit(bar, ctx)
+        if rest is not None:
+            self._prev_close[symbol] = close
+            self._prev_high[symbol] = high
+            self._prev_low[symbol] = low
+            return rest
 
         # Ensure we have history
         prices = ctx.prices(symbol)
@@ -391,7 +428,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
         # Breakout below Donchian low
         if prev_close >= donchian_low and close < donchian_low:
             if ctx.has_position(symbol):
-                qty = ctx.tradable(symbol, ctx.position_qty(symbol))
+                qty = self._exit(ctx, symbol)
                 return Signal(
                     action="SELL",
                     symbol=symbol,
@@ -435,7 +472,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
         resistance_zone = resistance * (1 - self._snr_threshold_pct)
         if prev_close < resistance_zone and close >= resistance_zone and close < resistance:
             if ctx.has_position(symbol):
-                qty = ctx.tradable(symbol, ctx.position_qty(symbol))
+                qty = self._exit(ctx, symbol)
                 return Signal(
                     action="SELL",
                     symbol=symbol,
@@ -461,7 +498,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
 
                 # Exit on strong reversal
                 if close < recent_low * 0.98:  # 2% below recent low
-                    qty = ctx.tradable(symbol, ctx.position_qty(symbol))
+                    qty = self._exit(ctx, symbol)
                     return Signal(
                         action="SELL",
                         symbol=symbol,
