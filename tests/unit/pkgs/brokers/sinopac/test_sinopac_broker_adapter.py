@@ -862,11 +862,17 @@ class TestShioajiOrderCallback:
 
     def test_board_lot_pushes_are_reported_in_shares(self, wired):
         broker, events = wired
-        order = self.order_msg("New", status={"deal_quantity": 1})
-        order["order"]["order_lot"] = "Common"
-        self.fire(broker, sj.OrderState.StockOrder, order)
-        self.fire(broker, sj.OrderState.StockDeal, {**self.deal_msg(), "order_lot": "Common"})
+        cj_sj_order_map["cj1"] = sj_trade(sj_id="sj1", seqno="000777",
+                                          order_lot=sj.StockOrderLot.Common)
+        self.fire(broker, sj.OrderState.StockOrder,
+                  self.order_msg("New", status={"deal_quantity": 1}))
+        self.fire(broker, sj.OrderState.StockDeal, self.deal_msg())
         assert [(e.quantity, e.filled_quantity) for e in events] == [(3000, 1000), (2000, 2000)]
+
+    def test_the_lot_is_our_order_s_not_the_push_s(self, wired):
+        broker, events = wired          # our order is an odd lot
+        self.fire(broker, sj.OrderState.StockDeal, {**self.deal_msg(), "order_lot": "Common"})
+        assert [e.filled_quantity for e in events] == [2]
 
     @pytest.mark.parametrize("op_type, cj_status", [
         ("Cancel", OrderStatus.CANCELLED),

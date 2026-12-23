@@ -15,6 +15,7 @@ from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_order
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import OrderLot
 from cjtrade.pkgs.models.order import pick_lot
+from cjtrade.pkgs.models.order import tradable_quantity
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy.authoring import buy
 from cjtrade.pkgs.strategy.authoring import sell
@@ -72,16 +73,34 @@ class TestOneBoardLotRoundTrip:
 
 class TestLotChoice:
     @pytest.mark.parametrize("shares, lot, expected", [
-        (1000, "auto", OrderLot.Common), (2000, "auto", OrderLot.Common),
-        (999, "auto", OrderLot.IntraDayOdd), (1500, "auto", OrderLot.IntraDayOdd),
-        (1000, "odd", OrderLot.IntraDayOdd), (500, "board", OrderLot.Common),
+        (1000, "auto", (OrderLot.Common, 1000)), (2000, "auto", (OrderLot.Common, 2000)),
+        (999, "auto", (OrderLot.IntraDayOdd, 999)), (1500, "auto", (OrderLot.Common, 1000)),
+        (4255, "auto", (OrderLot.Common, 4000)),
+        (1000, "odd", (OrderLot.IntraDayOdd, 1000)), (500, "board", (OrderLot.Common, 500)),
     ])
-    def test_the_lot_picks_the_book_and_never_the_size(self, shares, lot, expected):
+    def test_auto_sends_one_tradable_order_and_a_forced_lot_the_size_given(self, shares, lot, expected):
         order = order_for(buy(shares, lot=lot))
-        assert (order.order_lot, order.quantity) == (expected, shares)
+        assert (order.order_lot, order.quantity) == expected
 
     def test_the_lot_size_comes_from_the_product(self):
         assert pick_lot(100, Product("X", lot_size=100)) == OrderLot.Common
+
+    @pytest.mark.parametrize("quantity, lot_size, expected", [
+        (999, 1000, 999), (1000, 1000, 1000), (1200, 1000, 1000), (7, 1, 7),
+    ])
+    def test_a_tradable_size_is_whole_lots_or_under_one(self, quantity, lot_size, expected):
+        assert tradable_quantity(quantity, Product("X", lot_size=lot_size)) == expected
+
+    @pytest.mark.parametrize("bad", [0, -1000, "1000", 1000.0, True])
+    def test_a_product_refuses_a_lot_size_that_is_not_a_positive_int(self, bad):
+        with pytest.raises(ValueError, match="lot_size"):
+            Product("X", lot_size=bad)
+
+    def test_a_twse_adapter_refuses_a_product_with_another_lot_size(self):
+        order = order_for(buy(1000))
+        order.product = Product("2330", lot_size=100)
+        with pytest.raises(ValueError, match="a TWSE lot is 1000"):
+            _to_sinopac_order(None, order)
 
     @pytest.mark.parametrize("make", [buy, sell])
     def test_an_unknown_lot_is_refused_where_it_is_written(self, make):

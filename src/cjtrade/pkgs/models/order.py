@@ -141,7 +141,12 @@ class Order:
 
 
 LOT_CHOICES = ("auto", "board", "odd")
-MAX_BOARD_LOTS = 499    # per order, TWSE
+
+
+def tradable_quantity(quantity: int, product: Product) -> int:
+    """The most of `quantity` one order can carry: whole lots, or less than a lot."""
+    size = product.lot_size
+    return quantity if quantity < size else quantity - quantity % size
 
 
 def pick_lot(quantity: int, product: Product, lot: str = "auto") -> OrderLot:
@@ -159,21 +164,6 @@ def board_lot_error(order: Order) -> Optional[str]:
     size = order.product.lot_size
     if order.order_lot == OrderLot.Common and int(order.quantity) % size:
         return f"a board-lot order takes whole lots of {size} shares, not {order.quantity} shares"
-    return None
-
-
-def quantity_error(order: Order) -> Optional[str]:
-    """Why TWSE would refuse this quantity, or None. For adapters to real brokers."""
-    quantity, size = int(order.quantity or 0), order.product.lot_size
-    if quantity <= 0:
-        return "quantity must be positive"
-    if order.order_lot == OrderLot.Common:
-        if quantity // size > MAX_BOARD_LOTS:
-            return f"a board-lot order takes 1 to {MAX_BOARD_LOTS} lots of {size} shares, not {quantity} shares"
-        return board_lot_error(order)
-    if quantity >= size:
-        return (f"an odd-lot order takes 1 to {size - 1} shares, not {quantity}: "
-                f"send the whole lots as a board-lot order and the rest separately")
     return None
 
 

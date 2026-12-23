@@ -19,6 +19,8 @@ from datetime import datetime
 from typing import Any
 from typing import Optional
 
+from cjtrade.pkgs.brokers._twse import quantity_error
+from cjtrade.pkgs.brokers._twse import to_lots
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
@@ -26,14 +28,12 @@ from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.order import OrderType
 from cjtrade.pkgs.models.order import PriceType
-from cjtrade.pkgs.models.order import quantity_error
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
 
 BROKER = "yuanta"
-LOT_SIZE = 1000
 SUCCESS = ("0001", "00001")
 
 AP_BOARD_LOT = 0
@@ -158,8 +158,7 @@ def fill_stock_order(obj: Any, order: Order, account: str, identify: int,
     obj.BuySell = SIDE[order.action]
     obj.PriceFlag = PRICE_MARKET if market else PRICE_LIMIT
     obj.Price = 0.0 if market else float(order.price)
-    # lots for APCode 0, shares for APCode 4
-    obj.OrderQty = int(order.quantity) // (LOT_SIZE if order.order_lot == OrderLot.Common else 1)
+    obj.OrderQty = to_lots(order)            # lots for APCode 0, shares for APCode 4
     obj.BasketNo = tag_for(order)
     obj.Time_in_force = TIF[order.order_type]
     return obj

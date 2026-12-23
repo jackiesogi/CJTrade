@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Any
 from typing import Optional
 
+from cjtrade.pkgs.brokers._twse import quantity_error
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
@@ -27,7 +28,6 @@ from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.order import OrderType
 from cjtrade.pkgs.models.order import PriceType
-from cjtrade.pkgs.models.order import quantity_error
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
