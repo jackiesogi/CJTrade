@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 import shioaji as sj
 from cjtrade.apps.CJTrade.bot_runner import build_order
+from cjtrade.apps.CJTrade.bot_runner import is_one_order
 from cjtrade.apps.CJTrade.execution import ExecutionEngine
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
@@ -20,6 +21,7 @@ from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy.authoring import buy
 from cjtrade.pkgs.strategy.authoring import sell
 from cjtrade.pkgs.strategy.base_strategy import Signal
+from cjtrade.pkgs.strategy.base_strategy import StrategyContext
 
 BAR = Kbar(datetime(2026, 12, 1, 9, 1), 20.0, 20.0, 20.0, 20.0, 5, symbol="00919")
 
@@ -73,14 +75,25 @@ class TestOneBoardLotRoundTrip:
 
 class TestLotChoice:
     @pytest.mark.parametrize("shares, lot, expected", [
-        (1000, "auto", (OrderLot.Common, 1000)), (2000, "auto", (OrderLot.Common, 2000)),
-        (999, "auto", (OrderLot.IntraDayOdd, 999)), (1500, "auto", (OrderLot.Common, 1000)),
-        (4255, "auto", (OrderLot.Common, 4000)),
-        (1000, "odd", (OrderLot.IntraDayOdd, 1000)), (500, "board", (OrderLot.Common, 500)),
+        (1000, "auto", OrderLot.Common), (2000, "auto", OrderLot.Common),
+        (999, "auto", OrderLot.IntraDayOdd),
+        (1000, "odd", OrderLot.IntraDayOdd), (500, "board", OrderLot.Common),
     ])
-    def test_auto_sends_one_tradable_order_and_a_forced_lot_the_size_given(self, shares, lot, expected):
+    def test_the_lot_picks_the_book_and_never_the_size(self, shares, lot, expected):
         order = order_for(buy(shares, lot=lot))
-        assert (order.order_lot, order.quantity) == expected
+        assert (order.order_lot, order.quantity) == (expected, shares)
+
+    @pytest.mark.parametrize("shares, lot, sent", [
+        (999, "auto", True), (2000, "auto", True), (1500, "auto", False),
+        (1500, "odd", True), (1500, "board", True),
+    ])
+    def test_the_engine_refuses_an_auto_size_that_is_not_one_order(self, shares, lot, sent):
+        assert is_one_order(Signal("BUY", BAR.symbol, shares, BAR.close, lot=lot)) is sent
+
+    def test_a_computed_size_is_made_tradable_by_the_strategy(self):
+        ctx = StrategyContext(timestamp=BAR.timestamp, balance=0.0, equity=0.0, positions=[],
+                              price_history={}, bar_index=0, params={})
+        assert [ctx.tradable("2330", q) for q in (999, 1200, 4255)] == [999, 1000, 4000]
 
     def test_the_lot_size_comes_from_the_product(self):
         assert pick_lot(100, Product("X", lot_size=100)) == OrderLot.Common

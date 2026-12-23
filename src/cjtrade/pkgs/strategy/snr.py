@@ -154,7 +154,7 @@ class SupportResistanceStrategy(BaseStrategy):
         # 1. Buy near support (price touches or goes slightly above support)
         if (price <= support_buy_level and
             not ctx.has_position(bar.symbol)):
-            qty = ctx.calc_qty(price, self._max_position_pct)
+            qty = ctx.tradable(bar.symbol, ctx.calc_qty(price, self._max_position_pct))
             if qty > 0:
                 log.info(
                     f"BUY {bar.symbol} px={price:.2f} "
@@ -174,7 +174,7 @@ class SupportResistanceStrategy(BaseStrategy):
               price > resistance and
               not self._resistance_broken.get(bar.symbol, False) and
               not ctx.has_position(bar.symbol)):
-            qty = ctx.calc_qty(price, self._max_position_pct)
+            qty = ctx.tradable(bar.symbol, ctx.calc_qty(price, self._max_position_pct))
             if qty > 0:
                 self._resistance_broken[bar.symbol] = True
                 log.info(
@@ -194,7 +194,7 @@ class SupportResistanceStrategy(BaseStrategy):
         # Sell near resistance (price approaches or touches resistance)
         if (price >= resistance_sell_level and
             ctx.has_position(bar.symbol)):
-            qty = ctx.position_qty(bar.symbol)
+            qty = ctx.tradable(bar.symbol, ctx.position_qty(bar.symbol))
             log.info(
                 f"SELL {bar.symbol} px={price:.2f} "
                 f"(near resistance={resistance:.2f})", extra=at(ts_str)

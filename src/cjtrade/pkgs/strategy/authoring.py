@@ -340,27 +340,27 @@ def buy(shares: Optional[int] = None, *, amount: Optional[float] = None,
         lot: str = "auto", **meta) -> Intent:
     """Ask to buy.
 
-    buy()                -> as much as the risk budget allows
+    buy()                -> as much as the risk budget allows, in one order
     buy(100)             -> 100 shares, as an odd lot (盤中零股)
     buy(2000)            -> 2000 shares, as 2 board lots (整股)
-    buy(2500)            -> 2000 shares: one order is whole lots or under one lot
-    buy(amount=10_000)   -> about NT$10,000 worth, whole shares, rounded down
+    buy(2500)            -> refused: one order is whole lots or under one lot
+    buy(amount=10_000)   -> about NT$10,000 worth, rounded down to one order
     buy(price=250.0)     -> limit at 250 instead of the bar's close
 
     Parameters
     ----------
     shares : int, optional
-        Exact share count. Mutually exclusive with `amount`.
+        Exact share count, sent as given or refused. Mutually exclusive with
+        `amount`.
     amount : float, optional
-        NT$ to spend; whole shares, rounded down.
+        NT$ to spend; rounded down to a size one order can carry.
     price : float, optional
         Limit price; defaults to the bar's close.
     reason : str, optional
         Human-readable explanation.
     lot : str, optional
-        'auto' sends whole lots to the board book, less than a lot as an odd
-        lot, and rounds a size that is neither down to whole lots. 'board' or
-        'odd' forces one and sends the size as given.
+        'auto' sends whole lots to the board book and less than a lot as an
+        odd lot. 'board' or 'odd' forces one; the broker checks the size.
     **meta
         Extra data attached to the intent.
 
@@ -392,14 +392,14 @@ def sell(shares: Optional[int] = None, *, price: Optional[float] = None,
     Parameters
     ----------
     shares : int, optional
-        Share count; None sells everything this bot holds.
+        Share count, sent as given or refused; None sells everything this bot
+        holds, as much as one order can carry.
     price : float, optional
         Limit price; defaults to the bar's close.
     reason : str, optional
         Human-readable explanation.
     lot : str, optional
-        As for buy(): 'auto' rounds a size that is not whole lots or under one
-        lot down to whole lots; 'board' or 'odd' sends it as given.
+        As for buy().
     **meta
         Extra data attached to the intent.
 

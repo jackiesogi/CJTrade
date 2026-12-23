@@ -227,6 +227,12 @@ def decision_changed(monitors: dict, last: str | None) -> str | None:
     return now
 
 
+def is_one_order(sig) -> bool:
+    """Whether a Signal's size fits one order; a forced lot is left to the broker."""
+    quantity = int(sig.quantity)
+    return sig.lot != "auto" or tradable_quantity(quantity, Product(symbol=sig.symbol)) == quantity
+
+
 def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
     """Turn a strategy Signal into the Order master should place.
 
@@ -241,8 +247,6 @@ def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
     sitting on the server from a previous run.
     """
     product, quantity = Product(symbol=sig.symbol), int(sig.quantity)
-    if sig.lot == "auto":
-        quantity = tradable_quantity(quantity, product)     # one order: whole lots or under one
     return Order(
         product=product,
         action=OrderAction(sig.action),
@@ -545,11 +549,12 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                                 held.order_id[:8], waited,
                                 sig.symbol, extra=at(bar.timestamp))
 
+                if not is_one_order(sig):
+                    log.warning("refused %s %d %s: one order is whole lots or under one lot",
+                                sig.action, int(sig.quantity), sig.symbol)
+                    continue
                 # Just the intent — master's ExecutionEngine decides if/how it fills.
                 order = build_order(bot_id, session_id, sig, bar)
-                if order.quantity != int(sig.quantity):
-                    log.info("%s %d %s is not one order; sending %d", sig.action,
-                             int(sig.quantity), sig.symbol, order.quantity)
                 inflight[sig.symbol] = InFlight(order_id=order.id, bar_sent=bar_index,
                                                 action=sig.action)
                 push_socket.send(protocol.encode(

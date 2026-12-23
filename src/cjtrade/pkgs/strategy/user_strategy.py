@@ -33,6 +33,8 @@ from typing import List
 from typing import Optional
 
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.models.order import tradable_quantity
+from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy import authoring
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill as EngineFill
@@ -1019,11 +1021,18 @@ class UserStrategy(BaseStrategy):
                 self._sink.decision = f"refusing a {intent.action} at {price}"
                 continue
 
-            shares = self._size(intent, price, account)
+            product = Product(symbol=bar.symbol)
+            shares = self._size(intent, price, account, product)
             if shares <= 0:
                 self._sink.decision = (
                     f"{intent.action} wanted but size came out 0"
                     + (f" ({intent.reason})" if intent.reason else ""))
+                continue
+            if intent.lot == "auto" and tradable_quantity(shares, product) != shares:
+                self._sink.decision = (
+                    f"{intent.action} {shares} refused: one order is whole lots of "
+                    f"{product.lot_size} or fewer than {product.lot_size}")
+                log.warning("[%s] %s", self.name, self._sink.decision)
                 continue
 
             self._n_signals += 1
@@ -1037,23 +1046,24 @@ class UserStrategy(BaseStrategy):
         return out
 
     def _size(self, intent: authoring.Intent, price: float,
-              account: authoring.Account) -> int:
+              account: authoring.Account, product: Product) -> int:
         """Turn an Intent into a share count.
 
-        The three cases are deliberately different: an explicit count is
-        obeyed, an amount is divided by the price, and no size at all defers to
-        risk policy -- for a BUY the equity fraction the gate allows, for a
-        SELL everything this bot holds.
+        An explicit count is obeyed as given. A size worked out here -- from an
+        amount, the risk budget, or everything held -- is rounded down to what
+        one order can carry.
         """
         if intent.shares is not None:
             return max(0, int(intent.shares))
         if intent.amount is not None:
-            return int(intent.amount // price)
-        if intent.action == "SELL":
-            return account.shares
-        if account.equity <= 0 or account.cash < price:
+            wanted = int(intent.amount // price)
+        elif intent.action == "SELL":
+            wanted = account.shares
+        elif account.equity <= 0 or account.cash < price:
             return 0
-        return int(account.equity * self._max_pct / price)
+        else:
+            wanted = int(account.equity * self._max_pct / price)
+        return tradable_quantity(wanted, product)
 
     def _note_error(self, where: str, exc: Exception) -> None:
         self._errors += 1

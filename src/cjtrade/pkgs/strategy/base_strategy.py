@@ -26,7 +26,8 @@ Example
     class MyStrategy(BaseStrategy):
         def on_bar(self, bar, ctx):
             if bar.close < ctx.lower_bb(bar.symbol):
-                return [Signal('BUY', bar.symbol, ctx.calc_qty(bar.close), bar.close)]
+                qty = ctx.tradable(bar.symbol, ctx.calc_qty(bar.close))
+                return [Signal('BUY', bar.symbol, qty, bar.close)]
             return []
 """
 from __future__ import annotations
@@ -39,6 +40,9 @@ from datetime import datetime
 from typing import Any
 from typing import Dict
 from typing import List
+
+from cjtrade.pkgs.models.order import tradable_quantity
+from cjtrade.pkgs.models.product import Product
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +136,7 @@ class StrategyContext:
         return 0
 
     def calc_qty(self, price: float, max_pct: float = 0.05) -> int:
-        """Return lot count that keeps position ≤ max_pct of current equity.
+        """Return the share count that keeps position ≤ max_pct of current equity.
 
         Parameters
         ----------
@@ -151,6 +155,14 @@ class StrategyContext:
         max_value = self.equity * max_pct
         qty = int(max_value / price)
         return max(qty, 1) if self.balance >= price else 0
+
+    def tradable(self, symbol: str, quantity: int) -> int:
+        """`quantity` rounded down to what one order of `symbol` can carry.
+
+        The engine refuses a size that is neither whole lots nor under one lot,
+        so a size worked out from cash or holdings goes through this first.
+        """
+        return tradable_quantity(int(quantity), Product(symbol=symbol))
 
     def prices(self, symbol: str) -> List[float]:
         """Shorthand for price_history[symbol] (returns [] if not found)."""

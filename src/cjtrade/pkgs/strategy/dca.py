@@ -233,11 +233,10 @@ class DCA_Monthly(BaseStrategy):
             self._last_reason = f"no usable price for {sym} ({price})"
             return []
 
-        # Whole shares of one instalment, so the purchase is at most the
-        # instalment and the remainder is simply not spent. The engine
-        # sends a multiple of 1000 as board lots, else as an odd lot.
+        # At most one instalment, in a size one order can carry; the remainder
+        # is simply not spent.
         instalment = ctx.equity * self._pct if self._pct > 0 else self._amount
-        qty = int(instalment // price)
+        qty = ctx.tradable(sym, int(instalment // price))
         if qty <= 0:
             # One share costs more than a whole instalment. Reported rather
             # than retried silently: nothing will change within the month, and

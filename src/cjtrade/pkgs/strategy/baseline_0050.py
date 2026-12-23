@@ -125,7 +125,7 @@ class BaselineStrategy(BaseStrategy):
             return []
 
         # Buy NT$10,000 worth of shares
-        qty = int(self._monthly_amount / price)
+        qty = ctx.tradable(sym, int(self._monthly_amount / price))
         if qty <= 0:
             return []
 

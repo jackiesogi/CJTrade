@@ -378,7 +378,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
 
         # Breakout above Donchian high
         if prev_close <= donchian_high and close > donchian_high:
-            qty = ctx.calc_qty(close, self._max_position_pct)
+            qty = ctx.tradable(symbol, ctx.calc_qty(close, self._max_position_pct))
             if qty > 0:
                 return Signal(
                     action="BUY",
@@ -391,7 +391,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
         # Breakout below Donchian low
         if prev_close >= donchian_low and close < donchian_low:
             if ctx.has_position(symbol):
-                qty = ctx.position_qty(symbol)
+                qty = ctx.tradable(symbol, ctx.position_qty(symbol))
                 return Signal(
                     action="SELL",
                     symbol=symbol,
@@ -421,7 +421,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
         # Buy near support (from above)
         support_zone = support * (1 + self._snr_threshold_pct)
         if prev_close > support_zone and close <= support_zone and close > support:
-            qty = ctx.calc_qty(close, self._max_position_pct)
+            qty = ctx.tradable(symbol, ctx.calc_qty(close, self._max_position_pct))
             if qty > 0:
                 return Signal(
                     action="BUY",
@@ -435,7 +435,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
         resistance_zone = resistance * (1 - self._snr_threshold_pct)
         if prev_close < resistance_zone and close >= resistance_zone and close < resistance:
             if ctx.has_position(symbol):
-                qty = ctx.position_qty(symbol)
+                qty = ctx.tradable(symbol, ctx.position_qty(symbol))
                 return Signal(
                     action="SELL",
                     symbol=symbol,
@@ -461,7 +461,7 @@ class ADXAdaptiveStrategy(BaseStrategy):
 
                 # Exit on strong reversal
                 if close < recent_low * 0.98:  # 2% below recent low
-                    qty = ctx.position_qty(symbol)
+                    qty = ctx.tradable(symbol, ctx.position_qty(symbol))
                     return Signal(
                         action="SELL",
                         symbol=symbol,
