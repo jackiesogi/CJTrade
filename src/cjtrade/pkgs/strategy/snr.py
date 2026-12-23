@@ -87,6 +87,26 @@ class SupportResistanceStrategy(BaseStrategy):
         self._resistance_broken: Dict[str, bool] = {}
         # Will be set in on_start based on kbar interval detected from price history
         self._bars_per_day: int = 270  # default for 1m bars, will auto-detect
+        self._exiting: Dict[str, int] = {}  # symbol -> holding when its last exit order went out
+
+    def _rest_of_exit(self, bar, ctx: StrategyContext):
+        """After a sell one order could not carry in full, the order for what is left.
+
+        [] while that order is out; None when flat, or when it did not fill
+        (holding unchanged), so a refused sell is not resent every bar.
+        """
+        symbol = bar.symbol
+        if symbol not in self._exiting:
+            return None
+        if ctx.pending.get(symbol):
+            return []
+        held = ctx.position_qty(symbol)
+        if held <= 0 or held >= self._exiting[symbol]:
+            del self._exiting[symbol]
+            return None
+        self._exiting[symbol] = held
+        return [Signal("SELL", symbol, ctx.tradable(symbol, held), bar.close,
+                       "SNR exit: rest of position")]
 
     def on_start(self, ctx: StrategyContext) -> None:
         """Read parameters from ctx.params and set bars-per-day from `sr__interval`."""
@@ -126,6 +146,11 @@ class SupportResistanceStrategy(BaseStrategy):
         list of Signal
             Empty until `lookback_days * bars_per_day` bars have been seen.
         """
+        rest = self._rest_of_exit(bar, ctx)
+        if rest is not None:
+            self._prev_close[bar.symbol] = bar.close
+            return rest
+
         prices = ctx.prices(bar.symbol)
 
         # Need enough history (based on detected/configured bars_per_day)
@@ -209,6 +234,9 @@ class SupportResistanceStrategy(BaseStrategy):
             ))
             # Reset breakout flag after selling
             self._resistance_broken[bar.symbol] = False
+            held = ctx.position_qty(bar.symbol)
+            if qty < held:
+                self._exiting[bar.symbol] = held
 
         # Store previous close for trend detection (if needed in future)
         self._prev_close[bar.symbol] = price
