@@ -341,8 +341,9 @@ def buy(shares: Optional[int] = None, *, amount: Optional[float] = None,
     """Ask to buy.
 
     buy()                -> as much as the risk budget allows
-    buy(100)             -> exactly 100 shares, as an odd lot (盤中零股)
-    buy(2000)            -> exactly 2000 shares, as 2 board lots (整股)
+    buy(100)             -> 100 shares, as an odd lot (盤中零股)
+    buy(2000)            -> 2000 shares, as 2 board lots (整股)
+    buy(2500)            -> 2000 shares: one order is whole lots or under one lot
     buy(amount=10_000)   -> about NT$10,000 worth, whole shares, rounded down
     buy(price=250.0)     -> limit at 250 instead of the bar's close
 
@@ -357,8 +358,9 @@ def buy(shares: Optional[int] = None, *, amount: Optional[float] = None,
     reason : str, optional
         Human-readable explanation.
     lot : str, optional
-        'auto' sends whole lots of 1000 to the board book and anything else
-        as an odd lot; 'board' or 'odd' forces one. Never changes the size.
+        'auto' sends whole lots to the board book, less than a lot as an odd
+        lot, and rounds a size that is neither down to whole lots. 'board' or
+        'odd' forces one and sends the size as given.
     **meta
         Extra data attached to the intent.
 
@@ -384,19 +386,20 @@ def sell(shares: Optional[int] = None, *, price: Optional[float] = None,
 
     sell()      -> everything THIS BOT holds (account.shares), not everything
                    the account holds
-    sell(50)    -> exactly 50 shares
+    sell(50)    -> 50 shares
+    sell()      holding 1200 -> 1000 now; the 200 left need another sell()
 
     Parameters
     ----------
     shares : int, optional
-        Exact share count; None sells everything this bot holds.
+        Share count; None sells everything this bot holds.
     price : float, optional
         Limit price; defaults to the bar's close.
     reason : str, optional
         Human-readable explanation.
     lot : str, optional
-        'auto' sends whole lots of 1000 to the board book and anything else
-        as an odd lot; 'board' or 'odd' forces one. Never changes the size.
+        As for buy(): 'auto' rounds a size that is not whole lots or under one
+        lot down to whole lots; 'board' or 'odd' sends it as given.
     **meta
         Extra data attached to the intent.
 

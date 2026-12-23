@@ -296,6 +296,15 @@ class TestReports:
         assert events[0].order_id == r.linked_order and events[1].old_status == OrderStatus.PARTIAL
         assert events[1].filled_value == 4.5
 
+    def test_board_lot_fills_are_counted_in_shares(self, api):
+        events = []
+        api.register_order_callback(events.append)
+        api.buy_stock("2330", 2000, 1.5, intraday_odd=False)
+        fill = NS(seq_no="00000000001", date="2026/11/27", filled_qty=1000, filled_price=1.5,
+                  stock_no="2330", buy_sell=BSAction.Buy, user_def=None)
+        sdk(api).callbacks["filled"](None, fill)
+        assert [(e.new_status, e.filled_quantity) for e in events] == [(OrderStatus.PARTIAL, 1000)]
+
     def test_an_order_report_carries_the_new_status(self, api):
         events = []
         api.register_order_callback(events.append)

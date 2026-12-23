@@ -1180,18 +1180,19 @@ class SinopacBrokerAPI(BrokerAPIBase):
                     return  # Ignore if not found
 
                 # 4. Extract order information from msg dict
+                # The lot comes from our own order, not the push, which may omit it.
+                lot = getattr(getattr(trade_obj, 'order', None), 'order_lot', None)
                 if stat.name == 'StockDeal':
                     # Deal structure
                     symbol = msg['code']
                     action_str = msg['action']
-                    lot = msg.get('order_lot')
-                    quantity = _to_shares(msg['quantity'], lot)
+                    quantity = _to_shares(msg['quantity'], lot or msg.get('order_lot'))
                     price = msg['price']
                 else:
                     # Order status structure
                     symbol = msg['contract']['code']
                     action_str = msg['order']['action']
-                    lot = msg['order'].get('order_lot')
+                    lot = lot or msg['order'].get('order_lot')
                     quantity = _to_shares(msg['order']['quantity'], lot)
                     price = msg['order']['price']
 

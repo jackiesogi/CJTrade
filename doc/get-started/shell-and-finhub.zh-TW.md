@@ -48,7 +48,7 @@ uv run cjshell --broker=arenax
 | `balance` | 顯示現金 |
 | `lspos` | 列出持股及各自的損益 |
 | `lsodr [n]` | 列出最近的委託及其狀態 |
-| `buy <symbol> <price> <quantity>` | 下限價買單（零股，所以數量單位是股） |
+| `buy <symbol> <price> <quantity> [0]` | 下限價買單，數量以股計：預設零股，加 `0` 為整股（`1000` 是一張） |
 | `sell <symbol> <price> <quantity>` | 下限價賣單 |
 | `cancel` | 取消所有未成交的委託 |
 | `ohlcv <symbol>` | 最新報價 |

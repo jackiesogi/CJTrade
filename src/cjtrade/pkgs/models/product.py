@@ -56,7 +56,8 @@ class Product:
     metadata : dict
         Free-form extra data.
     lot_size : int
-        Units in one board lot (張): 1,000 shares for a TWSE stock.
+        Units in one board lot: 1,000 shares (張) for a TWSE stock, 1 where a
+        market has no separate odd-lot book.
     """
     symbol: str
     type: ProductType = ProductType.STOCK
@@ -76,6 +77,8 @@ class Product:
         # and an unknown value is refused at construction.
         object.__setattr__(self, "type", ProductType(self.type))
         object.__setattr__(self, "exchange", Exchange(self.exchange))
+        if type(self.lot_size) is not int or self.lot_size < 1:
+            raise ValueError(f"lot_size must be a positive int, not {self.lot_size!r}")
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the product as a dict, with enum fields as their string values."""

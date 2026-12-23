@@ -160,11 +160,12 @@ value, use `state`.
 | `hold("reason")` | nothing this bar, and why |
 
 Every order is a limit ROD order, priced at the bar's close unless you pass
-`price=`. Sizes are always shares. A multiple of 1,000 goes to the board-lot
-(整股) book and anything else goes as an intraday odd lot (盤中零股);
-`lot="board"` or `lot="odd"` forces one. A real broker takes at most 999
-shares in an odd-lot order, so it rejects `buy(1500)`: ask for 1,000 and 500
-separately. ArenaX's simulated backends fill it. `reason="..."` on `buy` or `sell` is shown in
+`price=`. Sizes are always shares. Whole lots of 1,000 go to the board-lot
+(整股) book and less than 1,000 goes as an intraday odd lot (盤中零股). One
+order cannot be both, so a size that is neither is rounded down to whole lots:
+`buy(1500)` sends 1,000, and `sell()` holding 1,200 sells 1,000 now and the
+200 on a later `sell()`. `lot="board"` or `lot="odd"` forces a book and sends
+the size as given. `reason="..."` on `buy` or `sell` is shown in
 the bot's history and the run log. A decision whose size comes out as 0 (not
 enough cash for one share, or `sell()` with nothing held) is dropped, and the
 last decision says so.

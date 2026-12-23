@@ -151,8 +151,9 @@ An order of your own, sent straight to ArenaX.
 
 ![The Manual trade page](../assets/img/finhub/trade.png)
 
-The order is always a limit ROD order on TSE, odd lot (shares) or common lot
-(1 lot = 1,000 shares); no tick-size rounding is applied. **Fetch price**
+The order is always a limit ROD order on TSE, odd lot or board lot. The
+quantity is shares for both: 1 to 999 for an odd lot, 1000 for one board lot;
+no tick-size rounding is applied. **Fetch price**
 shows the latest price and whether the market is open. A closed market does
 not refuse the order. Placed before the open, it waits for the open. Placed
 after the 13:30 close, a ROD order is past its expiry: it is cancelled that

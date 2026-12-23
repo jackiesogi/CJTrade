@@ -6,6 +6,9 @@ from typing import List
 
 import pandas as pd
 import shioaji as sj
+from cjtrade.pkgs.brokers._twse import LOT_SIZE
+from cjtrade.pkgs.brokers._twse import quantity_error
+from cjtrade.pkgs.brokers._twse import to_lots
 from cjtrade.pkgs.brokers.base_broker_api import *
 from cjtrade.pkgs.db.db_api import *
 from cjtrade.pkgs.models.kbar import *
@@ -74,15 +77,15 @@ ORDER_LOT_MAP = {
     OrderLot.Common: sj.StockOrderLot.Common,
 }
 
-# Shioaji counts lots (張) for a Common order and shares for an odd-lot one, in
-# the order and in its deals alike; CJTrade counts shares.
-LOT_SIZE = 1000
+# Shioaji counts lots (張) for Common and Fixing (定盤) orders and their deals,
+# shares for the odd-lot books; CJTrade counts shares.
+_LOT_BOOKS = (sj.StockOrderLot.Common.value, sj.StockOrderLot.Fixing.value)
 
 
 def _to_shares(sj_quantity, sj_lot) -> int:
     """A Shioaji order or deal quantity in shares."""
     lot = getattr(sj_lot, "value", sj_lot)
-    return int(sj_quantity or 0) * (LOT_SIZE if lot == sj.StockOrderLot.Common.value else 1)
+    return int(sj_quantity or 0) * (LOT_SIZE if lot in _LOT_BOOKS else 1)
 
 
 # Since the conversion from sj to cj loses information, we need to keep a mapping
@@ -331,8 +334,7 @@ def _to_sinopac_order(api, cj_order: Order) -> sj.StockOrder:
 
     return sj.StockOrder(
         price=cj_order.price,
-        quantity=(cj_order.quantity // LOT_SIZE if cj_order.order_lot == OrderLot.Common
-                  else cj_order.quantity),
+        quantity=to_lots(cj_order),
         action=action,
         price_type=price_type,
         order_type=order_type,

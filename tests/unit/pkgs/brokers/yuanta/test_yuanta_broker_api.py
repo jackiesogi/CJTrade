@@ -312,6 +312,16 @@ class TestReports:
         assert [e.new_status for e in events] == [OrderStatus.PARTIAL, OrderStatus.FILLED]
         assert [e.filled_quantity for e in events] == [2, 3] and events[1].filled_value == 2997.0
 
+    def test_board_lot_fills_are_counted_in_shares(self, api, world):
+        events = []
+        api.register_order_callback(events.append)
+        r = api.buy_stock("2330", 2000, 1000.0, intraday_odd=False)
+        fill = NS(RptType=yx.RPT_STOCK_FILL, BasketNo=r.linked_order, OrderNo="H00001", OrderDate=DAY,
+                  CompanyNo="2330", BS="B", Price=999.0, OrderQty=1000, APCode=0, OrderStatus=8)
+        api.trader.push_report(fill)
+        assert [(e.new_status, e.filled_quantity, e.quantity) for e in events] == \
+            [(OrderStatus.PARTIAL, 1000, 2000)]
+
     def test_order_reports_carry_cancel_and_failure(self, api):
         events = []
         api.register_order_callback(events.append)
