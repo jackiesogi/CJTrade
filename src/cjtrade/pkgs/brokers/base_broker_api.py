@@ -10,6 +10,7 @@ from cjtrade.pkgs.models.position import *
 from cjtrade.pkgs.models.product import *
 from cjtrade.pkgs.models.quote import *
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.models.trade import TradeRecord
 
 # connect / disconnect / is_connected /
 # get_positions / get_balance / get_quotes /
@@ -234,6 +235,17 @@ class BrokerAPIBase(ABC):
         List[Trade]
         """
         pass
+
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """Return the executed legs in ``[start, end)`` (YYYY-MM-DD), oldest first.
+
+        Raises
+        ------
+        NotImplementedError
+            If the broker does not serve trade history.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement get_trade_history")
 
     @abstractmethod
     def is_market_open(self) -> bool:

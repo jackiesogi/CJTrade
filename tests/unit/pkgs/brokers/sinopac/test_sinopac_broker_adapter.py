@@ -955,3 +955,108 @@ class TestShioajiOrderCallback:
         self.fire(broker, sj.OrderState.StockOrder, self.order_msg("Cancel"))
         assert len(events) == 1
         assert order_status_in_db(broker.db, "cj1") == "CANCELLED"
+
+
+# ── get_trade_history (offline; field names follow shioaji's models) ─────────
+
+class _Today(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 1, 5, 14, 0)
+
+
+def deal(seq, price, quantity, minute=30):
+    return NS(seq=seq, price=price, quantity=quantity, datetime=datetime(2026, 1, 5, 9, minute))
+
+
+def round_trip(id_, date, quantity, price, opened, cond=sj.StockOrderCond.Cash, code="2317"):
+    """A settled round trip (list_profit_loss row) and the legs that opened it."""
+    row = NS(id=id_, code=code, quantity=quantity, price=price, pnl=0.0,
+             date=date, seqno=f"s{id_}", cond=cond)
+    legs = [NS(code=code, quantity=q, price=p, fee=20.0, tax=0.0, date=d, dseq=dseq)
+            for dseq, d, q, p in opened]
+    return row, legs
+
+
+class TestGetTradeHistory:
+    @pytest.fixture(autouse=True)
+    def _today(self, monkeypatch):
+        monkeypatch.setattr(mod, "datetime", _Today)
+
+    @staticmethod
+    def serve(broker, trades=(), trips=()):
+        broker.api.trades = list(trades)
+        details = {row.id: legs for row, legs in trips}
+        broker.api.list_profit_loss = lambda account, begin, end, unit=None: [r for r, _ in trips]
+        broker.api.list_profit_loss_detail = lambda account, did, unit=None: details[did]
+
+    @staticmethod
+    def buys(*deals, lot=sj.StockOrderLot.IntradayOdd, action=sj.Action.Buy):
+        t = sj_trade(code="2330", order_lot=lot, action=action)
+        t.status.deals = list(deals)
+        return t
+
+    def test_it_needs_a_session(self, offline):
+        with pytest.raises(ConnectionError):
+            offline.get_trade_history("2026-01-01", "2026-01-06")
+
+    def test_today_s_deals_follow_the_settled_legs_oldest_first(self, broker):
+        self.serve(broker, [self.buys(deal("d1", 500.0, 2), deal("d2", 501.0, 1, minute=31))],
+                   [round_trip(77, "2026-01-04", 3, 110.0, [("b1", "2026-01-02", 3, 100.0)])])
+        recs = broker.get_trade_history("2026-01-01", "2026-01-06")
+        assert [(r.ref, r.action, r.quantity) for r in recs] == [
+            ("b1", OrderAction.BUY, 3), ("s77", OrderAction.SELL, 3),
+            ("d1", OrderAction.BUY, 2), ("d2", OrderAction.BUY, 1)]
+        assert (recs[0].price, recs[0].fee) == (100.0, 20.0)
+
+    def test_two_identical_deals_are_two_legs(self, broker):
+        self.serve(broker, [self.buys(deal("d1", 500.0, 1), deal("d2", 500.0, 1))])
+        assert [r.ref for r in broker.get_trade_history("2026-01-05", "2026-01-06")] == ["d1", "d2"]
+
+    def test_a_buy_closed_by_two_sells_is_counted_once(self, broker):
+        opened = [("b1", "2026-01-02", 2000, 100.0)]
+        self.serve(broker, trips=[round_trip(1, "2026-01-03", 1000, 110.0, opened),
+                                  round_trip(2, "2026-01-04", 1000, 111.0, opened)])
+        recs = broker.get_trade_history("2026-01-01", "2026-01-05")
+        assert [(r.ref, r.quantity) for r in recs] == [("b1", 2000), ("s1", 1000), ("s2", 1000)]
+
+    def test_a_round_trip_closed_today_comes_from_today_s_deals(self, broker):
+        sold = self.buys(deal("d1", 110.0, 3), action=sj.Action.Sell)
+        self.serve(broker, [sold], [round_trip(9, "2026-01-05", 3, 110.0, [("b1", "2026-01-02", 3, 100.0)])])
+        recs = broker.get_trade_history("2026-01-01", "2026-01-06")
+        assert [(r.ref, r.action) for r in recs] == [("b1", OrderAction.BUY), ("d1", OrderAction.SELL)]
+
+    def test_today_is_left_out_of_a_window_that_ends_before_it(self, broker):
+        self.serve(broker, [self.buys(deal("d1", 500.0, 2))])
+        assert broker.get_trade_history("2026-01-01", "2026-01-05") == []
+        assert "list_trades" not in broker.api.names()
+
+    def test_a_short_opens_with_a_sell_and_closes_with_a_buy(self, broker):
+        self.serve(broker, trips=[round_trip(3, "2026-01-04", 1, 90.0, [("b1", "2026-01-02", 1, 100.0)],
+                                             cond=sj.StockOrderCond.ShortSelling)])
+        assert [r.action for r in broker.get_trade_history("2026-01-01", "2026-01-05")] == \
+            [OrderAction.SELL, OrderAction.BUY]
+
+    def test_a_board_lot_deal_is_reported_in_shares(self, broker):
+        self.serve(broker, [self.buys(deal("d1", 500.0, 2), lot=sj.StockOrderLot.Common)])
+        assert [r.quantity for r in broker.get_trade_history("2026-01-05", "2026-01-06")] == [2000]
+
+    def test_settled_rows_are_asked_for_in_shares(self, broker):
+        asked = []
+        row, _ = round_trip(0, "2026-01-02", 1000, 31.0, [])
+        broker.api.trades = []
+        broker.api.list_profit_loss = lambda *a, unit=None: asked.append(unit) or [row]
+        broker.api.list_profit_loss_detail = lambda *a, unit=None: asked.append(unit) or []
+        broker.get_trade_history("2026-01-01", "2026-01-05")
+        assert asked == [sj.Unit.Share] * 2
+
+    def test_a_failed_detail_query_is_an_error_not_a_shorter_history(self, broker):
+        row, _ = round_trip(5, "2026-01-03", 1, 900.0, [])
+        broker.api.trades = []
+        broker.api.list_profit_loss = lambda *a, unit=None: [row]
+
+        def boom(*a, unit=None):
+            raise RuntimeError("detail unavailable")
+        broker.api.list_profit_loss_detail = boom
+        with pytest.raises(RuntimeError, match="detail unavailable"):
+            broker.get_trade_history("2026-01-01", "2026-01-05")

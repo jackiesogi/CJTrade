@@ -39,6 +39,19 @@ from cjtrade.pkgs.models.trade import *
 log = get_logger("brokers.arenax")
 
 
+# The order's opt_field keys a fill_history row keeps (base_backend._apply_fill).
+_FILL_OPT_FIELDS = ("bot_id", "session_id", "source")
+
+
+def _parse_fill_time(val) -> "datetime | None":
+    """A fill_history ``time`` as a datetime, or None for a non-ISO seed value."""
+    if not isinstance(val, str):
+        return None
+    try:
+        return datetime.fromisoformat(val)
+    except ValueError:
+        return None
+
 
 class ArenaXBrokerAPI_v2(BrokerAPIBase):
     """Broker API that communicates with the ArenaX standalone server via ArenaXMiddleWare.
@@ -564,6 +577,36 @@ class ArenaXBrokerAPI_v2(BrokerAPIBase):
         # GET /api/v1/orders, not the whole account: this skips rebuilding and
         # re-pricing every position just to read the order list.
         return [Trade(**o) for o in self.middleware.list_orders()]
+
+
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """See BrokerAPIBase.get_trade_history; read from the server's fill_history.
+
+        Warnings
+        --------
+        Makes a network call to the ArenaX server.
+        """
+        state = self.middleware.get_backtest_state() or {}
+        records: List[TradeRecord] = []
+        for f in state.get("fill_history", []) or []:
+            ts = _parse_fill_time(f.get("time"))
+            # No time: a position seeded from the real account, not a fill.
+            if ts is None or not (start <= ts.date().isoformat() < end):
+                continue
+            qty = int(f.get("quantity", 0) or 0)
+            records.append(TradeRecord(
+                symbol=f.get("symbol", ""),
+                action=OrderAction(f.get("action") or ("BUY" if qty >= 0 else "SELL")),
+                quantity=abs(qty),
+                price=float(f.get("price", 0.0) or 0.0),
+                timestamp=ts,
+                fee=float(f.get("commission", 0.0) or 0.0),
+                tax=float(f.get("tax", 0.0) or 0.0),
+                ref=str(f.get("id") or f.get("order_id") or ""),
+                opt_field={k: f[k] for k in _FILL_OPT_FIELDS if f.get(k)},
+            ))
+        records.sort(key=lambda r: r.timestamp)
+        return records
 
 
     def is_market_open(self) -> bool:

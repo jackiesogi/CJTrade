@@ -14,6 +14,7 @@ from cjtrade.pkgs.models.product import *
 from cjtrade.pkgs.models.quote import *
 from cjtrade.pkgs.models.rank_type import *
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.models.trade import TradeRecord
 from cjtrade.pkgs.utils.extras import missing_extra
 
 log = get_logger("brokers")
@@ -436,6 +437,23 @@ class AccountClient:
         # Trade objects, and the annotation saying otherwise is what pushes
         # callers into subscripting them.
         return self.broker_api.list_orders()
+
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """Return the executed legs in ``[start, end)`` (YYYY-MM-DD), oldest first.
+
+        Unlike ``list_orders``, which covers only recent orders. How far back
+        it reaches is the broker's limit.
+
+        Raises
+        ------
+        NotImplementedError
+            If the broker does not serve trade history.
+
+        Warnings
+        --------
+        Makes a network call to the broker.
+        """
+        return self.broker_api.get_trade_history(start, end)
 
     def is_market_open(self) -> bool:
         """Return whether the market is open.

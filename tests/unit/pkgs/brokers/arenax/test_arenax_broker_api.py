@@ -326,3 +326,64 @@ class TestInstanceBinding:
         mw._post("api/v1/orders", {})
         assert seen[-2]["X-ArenaX-Instance"] == "abc"
         assert seen[-1]["X-ArenaX-Instance"] == "abc"
+
+
+# ── get_history: executed legs from fill_history ──────────────────────────────
+
+class _HistoryMiddleWare(StubMiddleWare):
+    """Serves a fixed fill_history for get_history tests."""
+
+    FILLS = [
+        {"id": "fill_1", "order_id": "o1", "symbol": "2330", "action": "BUY",
+         "quantity": 2, "price": 500.0, "commission": 20.0, "tax": 0.0,
+         "time": "2024-01-15T09:05:00", "session_id": "s1",
+         "bot_id": "Bot_A", "source": "bot"},
+        {"id": "fill_2", "order_id": "o2", "symbol": "2330", "action": "SELL",
+         "quantity": -2, "price": 510.0, "commission": 20.0, "tax": 3.0,
+         "time": "2024-01-16T10:00:00", "session_id": "s1",
+         "bot_id": None, "source": "finhub-manual"},
+        {"id": "fill_3", "order_id": "o3", "symbol": "2317", "action": "BUY",
+         "quantity": 1, "price": 100.0, "commission": 20.0, "tax": 0.0,
+         "time": "2024-02-01T09:30:00", "session_id": None,
+         "bot_id": None, "source": None},
+        {"id": "init_x", "order_id": "manual_sync", "symbol": "2454",
+         "action": "BUY", "quantity": 3, "price": 900.0, "time": "initial_sync"},
+    ]
+
+    def get_backtest_state(self, session_id=None, **kwargs):
+        return {"initial_balance": 0.0, "final_balance": 0.0,
+                "fill_history": list(self.FILLS)}
+
+
+@pytest.fixture
+def hist_api(tmp_db):
+    broker = ArenaXBrokerAPI_v2(middleware=_HistoryMiddleWare(),
+                               api_key="k", username="t")
+    broker.db = tmp_db
+    broker._connected = True
+    return broker
+
+
+class TestGetTradeHistory:
+    def test_the_window_is_half_open(self, hist_api):
+        assert [r.ref for r in hist_api.get_trade_history("2024-01-15", "2024-02-01")] == \
+            ["fill_1", "fill_2"]
+        assert [r.ref for r in hist_api.get_trade_history("2024-02-01", "2024-02-02")] == ["fill_3"]
+
+    def test_a_position_seeded_from_the_real_account_is_not_a_fill(self, hist_api):
+        assert "init_x" not in {r.ref for r in hist_api.get_trade_history("2000-01-01", "2100-01-01")}
+
+    def test_a_sell_has_a_positive_quantity_and_its_costs(self, hist_api):
+        (sell,) = [r for r in hist_api.get_trade_history("2024-01-01", "2024-02-01")
+                   if r.action == OrderAction.SELL]
+        assert (sell.quantity, sell.price, sell.fee, sell.tax) == (2, 510.0, 20.0, 3.0)
+
+    def test_the_order_s_opt_field_comes_back_with_its_fill(self, hist_api):
+        recs = {r.ref: r for r in hist_api.get_trade_history("2024-01-01", "2024-03-01")}
+        assert recs["fill_1"].opt_field == {"bot_id": "Bot_A", "session_id": "s1", "source": "bot"}
+        assert recs["fill_2"].opt_field == {"session_id": "s1", "source": "finhub-manual"}
+        assert recs["fill_3"].opt_field == {}
+
+    def test_legs_come_oldest_first(self, hist_api):
+        recs = hist_api.get_trade_history("2024-01-01", "2024-03-01")
+        assert [r.timestamp for r in recs] == sorted(r.timestamp for r in recs)

@@ -930,6 +930,75 @@ class SinopacBrokerAPI(BrokerAPIBase):
             return []
 
 
+    # ── trade history ──────────────────────────────────────────────────────
+    # NOTE: not run against a live account; fields follow shioaji's models.
+
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """See BrokerAPIBase.get_trade_history.
+
+        Today's legs are today's deals (``list_trades``). Earlier legs are those
+        of round trips Sinopac has settled (``list_profit_loss`` and its
+        detail), so a buy whose position is still open shows only on its own
+        day. Sinopac keeps about three months.
+
+        Warnings
+        --------
+        One 帳務 call per settled round trip (25 calls / 5 s).
+        """
+        if not self._connected:
+            raise ConnectionError("Not connected to broker")
+        today = datetime.now().date().isoformat()
+        records = self._settled_legs(start, min(end, today), today) if start < today else []
+        if start <= today < end:
+            records += self._today_deals()
+        records.sort(key=lambda r: r.timestamp)
+        return records
+
+    def _today_deals(self) -> List[TradeRecord]:
+        """Today's executions, one TradeRecord per deal."""
+        def fetch(api):
+            api.update_status()
+            return api.list_trades()
+
+        out: List[TradeRecord] = []
+        for trade in self._call(fetch) or []:
+            action = OrderAction.BUY if trade.order.action == sj.Action.Buy else OrderAction.SELL
+            for d in trade.status.deals or []:
+                if getattr(d, "datetime", None) is None:
+                    log.warning("deal %s of %s has no time, left out", d.seq, trade.contract.code)
+                    continue
+                out.append(TradeRecord(
+                    symbol=trade.contract.code, action=action,
+                    quantity=_to_shares(d.quantity, trade.order.order_lot),
+                    price=float(d.price), timestamp=d.datetime, ref=str(d.seq)))
+        return out
+
+    def _settled_legs(self, start: str, stop: str, today: str) -> List[TradeRecord]:
+        """Legs in ``[start, stop)`` of the round trips settled from `start` to today."""
+        account = self.api.stock_account
+        rows = self._call(lambda api: api.list_profit_loss(
+            account, start, today, unit=sj.Unit.Share)) or []
+
+        def leg(code, action, row, fee=0.0, tax=0.0, ref=""):
+            return TradeRecord(symbol=code, action=action, quantity=int(row.quantity),
+                               price=float(row.price), timestamp=datetime.fromisoformat(str(row.date)),
+                               fee=float(fee or 0.0), tax=float(tax or 0.0), ref=ref)
+
+        out: List[TradeRecord] = []
+        opened = set()          # dseq: one buy closed by two sells is listed under both
+        for r in rows:
+            short = r.cond == sj.StockOrderCond.ShortSelling
+            close, open_ = (OrderAction.BUY, OrderAction.SELL) if short else (OrderAction.SELL, OrderAction.BUY)
+            for d in self._call(lambda api: api.list_profit_loss_detail(
+                    account, r.id, unit=sj.Unit.Share)) or []:
+                if d.dseq not in opened and start <= str(d.date) < stop:
+                    opened.add(d.dseq)
+                    out.append(leg(r.code, open_, d, d.fee, d.tax, ref=str(d.dseq)))
+            if start <= str(r.date) < stop:
+                out.append(leg(r.code, close, r, ref=str(r.seqno or r.id)))
+        return out
+
+
     def is_market_open(self) -> bool:
         """Return whether the local time is on a weekday, 09:00-13:30.
 
