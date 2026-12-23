@@ -438,27 +438,22 @@ class AccountClient:
         # callers into subscripting them.
         return self.broker_api.list_orders()
 
-    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
-        """Return executed trade legs between ``begin`` and ``end`` (YYYY-MM-DD).
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """Return the executed legs in ``[start, end)`` (YYYY-MM-DD), oldest first.
 
-        Deep trade history (a position's buy/sell legs), unlike ``list_orders``
-        which is only the last day or two of recent orders. The window is
-        inclusive on both ends. A broker that does not serve history returns an
-        empty list.
+        Unlike ``list_orders``, which covers only recent orders. How far back
+        it reaches is the broker's limit.
 
-        This method only reads; it does not persist anything. Accumulating
-        history across the broker's query window is the application's job, not
-        a hidden side effect here.
-
-        Returns
-        -------
-        List[TradeRecord]
+        Raises
+        ------
+        NotImplementedError
+            If the broker does not serve trade history.
 
         Warnings
         --------
         Makes a network call to the broker.
         """
-        return self.broker_api.get_history(begin, end)
+        return self.broker_api.get_trade_history(start, end)
 
     def is_market_open(self) -> bool:
         """Return whether the market is open.

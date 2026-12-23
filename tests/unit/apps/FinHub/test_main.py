@@ -244,6 +244,32 @@ def test_broker_unreachable_is_a_502_with_the_reason(client, authed, monkeypatch
     assert "unreachable" in res.json()["detail"]
 
 
+def test_a_position_s_history_is_its_fills_and_the_shares_they_leave_unexplained(
+        client, authed, monkeypatch):
+    fills = [
+        {"symbol": "2330", "action": "BUY", "quantity": 1000, "price": 500.0,
+         "time": "initial_sync"},                                         # seeded, not a fill
+        {"symbol": "2330", "action": "BUY", "quantity": 300, "price": 501.0, "commission": 20.0,
+         "time": "2026-01-06T09:01:00", "bot_id": "Bot_A"},
+        {"symbol": "2330", "action": "SELL", "quantity": -100, "price": 505.0, "tax": 1.5,
+         "time": "2026-01-05T10:00:00", "source": "finhub-manual"},
+        {"symbol": "2317", "action": "BUY", "quantity": 5, "price": 100.0,
+         "time": "2026-01-05T09:00:00"},
+    ]
+
+    async def fake_fills(session_id=None):
+        return {"fill_history": fills}
+
+    async def fake_account():
+        return {"positions": [{"symbol": "2330", "quantity": 1200}]}
+    monkeypatch.setattr(main.broker_client, "fills", fake_fills)
+    monkeypatch.setattr(main.broker_client, "account", fake_account)
+    body = client.get("/api/v1/positions/2330/history", headers=authed).json()
+    assert [(r["action"], r["quantity"], r["source"]) for r in body["records"]] == \
+        [("SELL", 100, "manual"), ("BUY", 300, "bot")]
+    assert (body["held"], body["unaccounted"]) == (1200, 1000)
+
+
 # ── the order payload must match what the broker parses ─────────────────────
 
 def test_order_payload_matches_the_broker_contract():

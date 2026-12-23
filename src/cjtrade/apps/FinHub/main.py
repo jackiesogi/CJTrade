@@ -694,35 +694,45 @@ async def broker_fills(session_id: Optional[str] = None,
     return await _broker_call(broker_client.fills(session_id=session_id))
 
 
+def _fill_source(fill: dict) -> str:
+    """Who placed a fill: manual (FinHub, CJShell), bot, or unknown."""
+    if "manual" in str(fill.get("source") or ""):
+        return "manual"
+    return "bot" if fill.get("bot_id") else "unknown"
+
+
 @app.get("/api/v1/positions/{symbol}/history", tags=["Broker"])
 async def position_history(symbol: str,
-                           begin: str = "2000-01-01", end: str = "2100-01-01",
                            current_user: models.User = Depends(get_current_user)):
-    """A position's executed buy/sell legs, with source, and a reconciliation.
+    """A position's fills on this broker, oldest first, and the shares they leave unexplained.
 
-    The legs are what the broker can report; the reconciliation compares their
-    net quantity against the current holding, and flags any shortfall (entry
-    legs from before the broker's window, or trades placed outside CJTrade) as
-    source unknown.
+    Shares held with no fill here (synced from the real account at start, or
+    traded outside CJTrade) are `unaccounted`.
     """
     code = symbol.strip().upper()
-    records = await _broker_call(broker_client.history(begin, end, symbol=code))
+    fills = (await _broker_call(broker_client.fills()))["fill_history"]
     account = await _broker_call(broker_client.account())
-    held = 0
-    for p in account.get("positions") or []:
-        if str(p.get("symbol")) == code:
-            held = int(p.get("quantity") or 0)
-            break
-    net = sum(r["quantity"] if r["action"] == "BUY" else -r["quantity"]
-              for r in records)
-    unaccounted = held - net
-    recon = {"current_quantity": held, "net_from_history": net,
-             "unaccounted_quantity": unaccounted}
-    if unaccounted:
-        recon["note"] = (
-            "部分數量無交易明細，來源不明 (older than the broker's window, "
-            "or placed outside CJTrade)")
-    return {"symbol": code, "records": records, "reconciliation": recon}
+    records = []
+    for f in fills:
+        if str(f.get("symbol")) != code:
+            continue
+        try:
+            datetime.fromisoformat(str(f.get("time")))
+        except ValueError:
+            continue                # a position seeded from the real account, not a fill
+        qty = int(f.get("quantity") or 0)
+        records.append({
+            "timestamp": f["time"], "action": f.get("action") or ("BUY" if qty > 0 else "SELL"),
+            "quantity": abs(qty), "price": float(f.get("price") or 0.0),
+            "fee": float(f.get("commission") or 0.0), "tax": float(f.get("tax") or 0.0),
+            "source": _fill_source(f),
+        })
+    records.sort(key=lambda r: r["timestamp"])
+    held = next((int(p.get("quantity") or 0) for p in account.get("positions") or []
+                 if str(p.get("symbol")) == code), 0)
+    net = sum(r["quantity"] if r["action"] == "BUY" else -r["quantity"] for r in records)
+    return {"symbol": code, "records": records,
+            "held": held, "unaccounted": held - net}
 
 
 @app.get("/api/v1/broker/snapshot", tags=["Broker"])

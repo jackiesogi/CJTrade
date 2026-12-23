@@ -102,10 +102,6 @@ def test_the_broker_pages_read_the_arenaxd_it_points_at(finhub, auth):
     assert str(clock["clock"]["mock_init_time"]).startswith("2025-04-14")
 
 
-def test_a_positions_trade_history_endpoint_reconciles_against_the_holding(finhub, auth):
+def test_a_position_s_history_lists_its_fills_on_the_broker(finhub, auth):
     body = get(finhub, "/api/v1/positions/2330/history", auth).json()
-    assert body["symbol"] == "2330"
-    assert isinstance(body["records"], list)
-    recon = body["reconciliation"]
-    # net_from_history + unaccounted must reconstruct the current holding.
-    assert recon["net_from_history"] + recon["unaccounted_quantity"] == recon["current_quantity"]
+    assert (body["symbol"], body["records"], body["held"], body["unaccounted"]) == ("2330", [], 0, 0)

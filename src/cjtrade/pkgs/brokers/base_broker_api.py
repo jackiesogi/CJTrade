@@ -236,19 +236,16 @@ class BrokerAPIBase(ABC):
         """
         pass
 
-    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
-        """Return executed trade legs between ``begin`` and ``end`` (YYYY-MM-DD).
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """Return the executed legs in ``[start, end)`` (YYYY-MM-DD), oldest first.
 
-        This is deep trade history, not ``list_orders`` (which is only the last
-        day or two of working/recent orders). The window is inclusive on both
-        ends. A broker that does not serve history returns an empty list.
-
-        Returns
-        -------
-        List[TradeRecord]
+        Raises
+        ------
+        NotImplementedError
+            If the broker does not serve trade history.
         """
         raise NotImplementedError(
-            f"{type(self).__name__} does not implement get_history")
+            f"{type(self).__name__} does not implement get_trade_history")
 
     @abstractmethod
     def is_market_open(self) -> bool:

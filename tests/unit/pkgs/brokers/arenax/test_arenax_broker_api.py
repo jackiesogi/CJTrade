@@ -364,37 +364,26 @@ def hist_api(tmp_db):
     return broker
 
 
-class TestGetHistory:
-    def test_window_filters_dated_legs_but_keeps_undated_seed(self, hist_api):
-        recs = hist_api.get_history("2024-01-01", "2024-01-31")
-        syms = sorted(r.symbol for r in recs)
-        # fill_1, fill_2 (January) and the undated seed init_x; fill_3 is Feb.
-        assert syms == ["2330", "2330", "2454"]
+class TestGetTradeHistory:
+    def test_the_window_is_half_open(self, hist_api):
+        assert [r.ref for r in hist_api.get_trade_history("2024-01-15", "2024-02-01")] == \
+            ["fill_1", "fill_2"]
+        assert [r.ref for r in hist_api.get_trade_history("2024-02-01", "2024-02-02")] == ["fill_3"]
 
-    def test_a_wider_window_includes_the_february_leg(self, hist_api):
-        recs = hist_api.get_history("2024-01-01", "2024-02-28")
-        assert any(r.symbol == "2317" for r in recs)
+    def test_a_position_seeded_from_the_real_account_is_not_a_fill(self, hist_api):
+        assert "init_x" not in {r.ref for r in hist_api.get_trade_history("2000-01-01", "2100-01-01")}
 
-    def test_quantity_is_unsigned_and_action_kept(self, hist_api):
-        recs = hist_api.get_history("2024-01-01", "2024-01-31")
-        sells = [r for r in recs if r.action == "SELL"]
-        assert len(sells) == 1
-        assert sells[0].quantity == 2          # abs of the signed -2
+    def test_a_sell_has_a_positive_quantity_and_its_costs(self, hist_api):
+        (sell,) = [r for r in hist_api.get_trade_history("2024-01-01", "2024-02-01")
+                   if r.action == OrderAction.SELL]
+        assert (sell.quantity, sell.price, sell.fee, sell.tax) == (2, 510.0, 20.0, 3.0)
 
-    def test_source_is_recovered_per_fill(self, hist_api):
-        recs = {r.ref: r for r in hist_api.get_history("2024-01-01", "2024-02-28")}
-        assert recs["fill_1"].source == "bot"          # explicit source
-        assert recs["fill_2"].source == "manual"       # finhub-manual normalised
-        assert recs["fill_3"].source == "unknown"      # nothing recorded
-        assert recs["init_x"].source == "unknown"      # live-sync seed
+    def test_the_order_s_opt_field_comes_back_with_its_fill(self, hist_api):
+        recs = {r.ref: r for r in hist_api.get_trade_history("2024-01-01", "2024-03-01")}
+        assert recs["fill_1"].opt_field == {"bot_id": "Bot_A", "session_id": "s1", "source": "bot"}
+        assert recs["fill_2"].opt_field == {"session_id": "s1", "source": "finhub-manual"}
+        assert recs["fill_3"].opt_field == {}
 
-    def test_fees_tax_and_ref_mapped(self, hist_api):
-        rec = next(r for r in hist_api.get_history("2024-01-01", "2024-01-31")
-                   if r.ref == "fill_2")
-        assert rec.fee == 20.0 and rec.tax == 3.0 and rec.price == 510.0
-
-    def test_sorted_ascending_with_undated_first(self, hist_api):
-        recs = hist_api.get_history("2024-01-01", "2024-02-28")
-        assert recs[0].ref == "init_x"                 # undated sorts first
-        dated = [r for r in recs if r.timestamp is not None]
-        assert dated == sorted(dated, key=lambda r: r.timestamp)
+    def test_legs_come_oldest_first(self, hist_api):
+        recs = hist_api.get_trade_history("2024-01-01", "2024-03-01")
+        assert [r.timestamp for r in recs] == sorted(r.timestamp for r in recs)

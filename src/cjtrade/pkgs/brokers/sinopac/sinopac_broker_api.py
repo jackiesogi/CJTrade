@@ -36,43 +36,6 @@ from cjtrade.pkgs.models.trade import *
 log = get_logger("brokers.sinopac")
 
 
-def _attr(obj, name: str, default=None):
-    """Read `name` from a shioaji object or a dict, with a fallback."""
-    if isinstance(obj, dict):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _parse_sinopac_date(val):
-    """A shioaji history date ('YYYY-MM-DD' or datetime) as a naive datetime."""
-    if not val:
-        return None
-    if isinstance(val, datetime):
-        return val
-    text = str(val)
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        try:
-            return datetime.strptime(text, "%Y-%m-%d")
-        except ValueError:
-            return None
-
-
-def _parse_sinopac_ts(val):
-    """A deal timestamp (datetime, or epoch seconds) as a naive datetime."""
-    if val is None:
-        return None
-    if isinstance(val, datetime):
-        return val
-    try:
-        # shioaji stamps deals in Taipei; fromtimestamp keeps the local wall
-        # clock, which is Taipei on a TW machine. No timezone conversion.
-        return datetime.fromtimestamp(float(val))
-    except (ValueError, TypeError, OSError):
-        return None
-
-
 def _is_session_lost(e: Exception) -> bool:
     """True when shioaji failed because its session is gone, not the request."""
     if isinstance(e, getattr(sj, "AuthError", ())):
@@ -962,57 +925,31 @@ class SinopacBrokerAPI(BrokerAPIBase):
             return []
 
 
-    # ── trade history (deep, unlike list_orders) ───────────────────────────
-    #
-    # WARNING: not verified against a live Sinopac account. The shioaji field
-    # names below follow the documented shapes (sinotrade.github.io); confirm
-    # them on a real account. Sinopac caps history at ~3 months and returns no
-    # order source, so every leg is tagged 'unknown'; recording source at order
-    # time (into the mirror) is an application-layer follow-up.
+    # ── trade history ──────────────────────────────────────────────────────
+    # NOTE: not run against a live account; fields follow shioaji's models.
 
-    def get_history(self, begin: str, end: str) -> List[TradeRecord]:
-        """Executed legs between `begin` and `end` (YYYY-MM-DD), from Sinopac.
+    def get_trade_history(self, start: str, end: str) -> List[TradeRecord]:
+        """See BrokerAPIBase.get_trade_history.
 
-        Combines today's deals (``list_trades``) with realised round-trips
-        (``list_profit_loss`` + ``list_profit_loss_detail``) in the window.
-        Entry legs of positions still open from before the window, and trades
-        placed outside CJTrade, are not recoverable here.
-
-        Returns
-        -------
-        List[TradeRecord]
+        Today's legs are today's deals (``list_trades``). Earlier legs are those
+        of round trips Sinopac has settled (``list_profit_loss`` and its
+        detail), so a buy whose position is still open shows only on its own
+        day. Sinopac keeps about three months.
 
         Warnings
         --------
-        Makes network calls to Sinopac (帳務 group, 25 calls / 5 s).
+        One 帳務 call per settled round trip (25 calls / 5 s).
         """
         if not self._connected:
             raise ConnectionError("Not connected to broker")
+        today = datetime.now().date().isoformat()
+        records = self._settled_legs(start, min(end, today), today) if start < today else []
+        if start <= today < end:
+            records += self._today_deals()
+        records.sort(key=lambda r: r.timestamp)
+        return records
 
-        records: List[TradeRecord] = []
-        try:
-            records.extend(self._today_fills())
-        except Exception as e:  # noqa: BLE001
-            log.error("get_history: today's fills failed: %s", e)
-        try:
-            records.extend(self._realised_legs(begin, end))
-        except Exception as e:  # noqa: BLE001
-            log.error("get_history: realised legs failed: %s", e)
-
-        # A same-day close can show up both as today's deal and as a realised
-        # leg; keep the first seen (today's deal) for each identical leg.
-        seen, deduped = set(), []
-        for r in records:
-            day = r.timestamp.date().isoformat() if r.timestamp else ""
-            key = (r.symbol, r.action, r.quantity, round(r.price, 4), day)
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(r)
-        deduped.sort(key=lambda r: (r.timestamp or datetime.min))
-        return deduped
-
-    def _today_fills(self) -> List[TradeRecord]:
+    def _today_deals(self) -> List[TradeRecord]:
         """Today's executions, one TradeRecord per deal."""
         def fetch(api):
             api.update_status()
@@ -1020,70 +957,41 @@ class SinopacBrokerAPI(BrokerAPIBase):
 
         out: List[TradeRecord] = []
         for trade in self._call(fetch) or []:
-            action = _attr(_attr(trade, "order"), "action")
-            action = str(_attr(action, "value", action) or "N/A").upper()
-            code = str(_attr(_attr(trade, "contract"), "code", "") or "")
-            lot = _attr(_attr(trade, "order"), "order_lot")
-            deals = list(_attr(_attr(trade, "status"), "deals") or [])
-            for d in deals:
-                ts = _parse_sinopac_ts(_attr(d, "datetime") or _attr(d, "ts"))
+            action = OrderAction.BUY if trade.order.action == sj.Action.Buy else OrderAction.SELL
+            for d in trade.status.deals or []:
+                if getattr(d, "datetime", None) is None:
+                    log.warning("deal %s of %s has no time, left out", d.seq, trade.contract.code)
+                    continue
                 out.append(TradeRecord(
-                    symbol=code,
-                    action=action,
-                    quantity=_to_shares(_attr(d, "quantity", 0), lot),
-                    price=float(_attr(d, "price", 0.0) or 0.0),
-                    timestamp=ts,
-                    source=OrderSource.UNKNOWN.value,
-                    ref=str(_attr(d, "seq", "") or ""),
-                ))
+                    symbol=trade.contract.code, action=action,
+                    quantity=_to_shares(d.quantity, trade.order.order_lot),
+                    price=float(d.price), timestamp=d.datetime, ref=str(d.seq)))
         return out
 
-    def _realised_legs(self, begin: str, end: str) -> List[TradeRecord]:
-        """Realised round-trips in the window, expanded to buy/sell legs."""
-        account = _attr(self.api, "stock_account")
-        rows = self._call(
-            lambda api: api.list_profit_loss(account, begin, end, unit=sj.Unit.Share)) or []
+    def _settled_legs(self, start: str, stop: str, today: str) -> List[TradeRecord]:
+        """Legs in ``[start, stop)`` of the round trips settled from `start` to today."""
+        account = self.api.stock_account
+        rows = self._call(lambda api: api.list_profit_loss(
+            account, start, today, unit=sj.Unit.Share)) or []
+
+        def leg(code, action, row, fee=0.0, tax=0.0, ref=""):
+            return TradeRecord(symbol=code, action=action, quantity=int(row.quantity),
+                               price=float(row.price), timestamp=datetime.fromisoformat(str(row.date)),
+                               fee=float(fee or 0.0), tax=float(tax or 0.0), ref=ref)
 
         out: List[TradeRecord] = []
+        opened = set()          # dseq: one buy closed by two sells is listed under both
         for r in rows:
-            code = str(_attr(r, "code", "") or "")
-            detail_id = _attr(r, "id")
-            legs = []
-            if detail_id is not None:
-                try:
-                    legs = self._call(lambda api: api.list_profit_loss_detail(
-                        account, detail_id, unit=sj.Unit.Share)) or []
-                except Exception as e:  # noqa: BLE001
-                    log.warning("profit_loss_detail %s failed: %s", detail_id, e)
-            # The detail rows opened the position; the round-trip row closed it.
-            short = _attr(r, "cond") == sj.StockOrderCond.ShortSelling
-            out.extend(self._opening_leg(code, lg, "SELL" if short else "BUY") for lg in legs)
-            out.append(TradeRecord(
-                symbol=code,
-                action="BUY" if short else "SELL",
-                quantity=int(_attr(r, "quantity", 0) or 0),
-                price=float(_attr(r, "price", 0.0) or 0.0),
-                timestamp=_parse_sinopac_date(_attr(r, "date")),
-                pnl=float(_attr(r, "pnl", 0.0) or 0.0),
-                source=OrderSource.UNKNOWN.value,
-                ref=str(_attr(r, "seqno", "") or detail_id or ""),
-            ))
+            short = r.cond == sj.StockOrderCond.ShortSelling
+            close, open_ = (OrderAction.BUY, OrderAction.SELL) if short else (OrderAction.SELL, OrderAction.BUY)
+            for d in self._call(lambda api: api.list_profit_loss_detail(
+                    account, r.id, unit=sj.Unit.Share)) or []:
+                if d.dseq not in opened and start <= str(d.date) < stop:
+                    opened.add(d.dseq)
+                    out.append(leg(r.code, open_, d, d.fee, d.tax, ref=str(d.dseq)))
+            if start <= str(r.date) < stop:
+                out.append(leg(r.code, close, r, ref=str(r.seqno or r.id)))
         return out
-
-    @staticmethod
-    def _opening_leg(code: str, lg, action: str) -> TradeRecord:
-        """One TradeRecord from a profit_loss_detail row."""
-        return TradeRecord(
-            symbol=str(_attr(lg, "code", code) or code),
-            action=action,
-            quantity=int(_attr(lg, "quantity", 0) or 0),
-            price=float(_attr(lg, "price", 0.0) or 0.0),
-            timestamp=_parse_sinopac_date(_attr(lg, "date")),
-            fee=float(_attr(lg, "fee", 0.0) or 0.0),
-            tax=float(_attr(lg, "tax", 0.0) or 0.0),
-            source=OrderSource.UNKNOWN.value,
-            ref=str(_attr(lg, "dseq", "") or ""),
-        )
 
 
     def is_market_open(self) -> bool:

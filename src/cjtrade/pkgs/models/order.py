@@ -7,7 +7,6 @@ from enum import Enum
 from typing import Any
 from typing import Dict
 from typing import List
-from typing import Optional
 
 from .product import Product
 
@@ -49,38 +48,6 @@ class OrderStatus(str, Enum):
     CANCELLED = "CANCELLED"
     REJECTED = "REJECTED"     # Failed
     UNKNOWN = "UNKNOWN"
-
-
-class OrderSource(str, Enum):
-    """Who placed an order, carried in ``Order.opt_field['source']``.
-
-    ``unknown`` also covers a trade placed outside CJTrade (e.g. in the
-    broker's own app), which get_history recovers from the broker but cannot
-    attribute.
-    """
-    BOT = "bot"          # a strategy/bot through the trading engine
-    MANUAL = "manual"    # a person, via CJShell or FinHub
-    AGENT = "agent"      # an AI agent driving CJTrade's tools
-    UNKNOWN = "unknown"  # not recorded, or placed outside CJTrade
-
-
-def source_of(opt_field: Optional[Dict[str, Any]]) -> str:
-    """Best-effort OrderSource for an order/fill, from its ``opt_field``.
-
-    Explicit ``source`` wins (``finhub-manual`` is normalised to ``manual``);
-    otherwise a ``bot_id`` marks a bot. Everything else is ``unknown``.
-    """
-    opt = opt_field or {}
-    raw = str(opt.get("source") or "").lower()
-    if raw:
-        if "manual" in raw:
-            return OrderSource.MANUAL.value
-        if raw in (OrderSource.BOT.value, OrderSource.AGENT.value,
-                   OrderSource.UNKNOWN.value):
-            return raw
-    if opt.get("bot_id"):
-        return OrderSource.BOT.value
-    return OrderSource.UNKNOWN.value
 
 
 # PARTIALLY ALIGNED WITH SINOPAC

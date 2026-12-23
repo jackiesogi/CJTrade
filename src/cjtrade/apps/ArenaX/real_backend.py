@@ -176,6 +176,7 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
             "time": datetime.now().isoformat(),
             "session_id": (order.opt_field or {}).get("session_id"),
             "bot_id": (order.opt_field or {}).get("bot_id"),
+            "source": (order.opt_field or {}).get("source"),
         })
         log.info("order %s executed %d @ %.4f", order.id, quantity, value / quantity)
 

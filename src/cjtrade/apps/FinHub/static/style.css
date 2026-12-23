@@ -347,7 +347,6 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .tbl.tight th, .tbl.tight td { padding: 6px 12px; }
 .tbl-empty { padding: 32px 16px; text-align: center; color: var(--faint); }
 .clickable { cursor: pointer; }
-.tbl tbody tr.clickable.selected > td { background: var(--hover); }
 
 /* ── inline position-history detail ──────────────────────────────────────── */
 .pos-detail:hover > td { background: var(--panel) !important; }

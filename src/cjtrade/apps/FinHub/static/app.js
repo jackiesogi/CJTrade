@@ -1191,27 +1191,26 @@ function positionDetailRow() {
     let inner;
     if (posState.history === null) {
         inner = `<p class="muted">Loading trade history…</p>`;
+    } else if (posState.history.error) {
+        inner = `<p class="recon-note">Could not read the trade history: ${esc(posState.history.error)}</p>`;
     } else {
-        const recs = posState.history.records || [];
-        const recon = posState.history.reconciliation || {};
-        const rows = recs.length ? recs.map(r => `<tr>
-            <td class="num muted">${esc(r.timestamp || '—')}</td>
+        const h = posState.history;
+        const rows = h.records.length ? h.records.map(r => `<tr>
+            <td class="num muted">${esc(r.timestamp)}</td>
             <td class="${r.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(r.action)}</td>
             <td class="r num">${int(r.quantity)}</td>
             <td class="r num">${num(r.price)}</td>
             <td class="r num hide-sm">${num(r.fee)}</td>
             <td class="r num hide-sm">${num(r.tax)}</td>
-            <td class="r num ${pnlClass(r.pnl)}">${r.pnl === null || r.pnl === undefined ? '—' : signed(r.pnl)}</td>
             <td><span class="src-badge src-${esc(r.source)}">${esc(r.source)}</span></td>
-        </tr>`).join('') : `<tr><td colspan="8" class="muted">No recorded legs in range.</td></tr>`;
-        const note = recon.unaccounted_quantity
-            ? `<p class="recon-note">⚠ ${int(recon.unaccounted_quantity)} 股無明細，來源不明 — `
-              + `holding ${int(recon.current_quantity)}, history nets ${int(recon.net_from_history)}.</p>`
+        </tr>`).join('') : `<tr><td colspan="7" class="muted">No fills on this broker.</td></tr>`;
+        const note = h.unaccounted
+            ? `<p class="recon-note">⚠ ${int(h.unaccounted)} of ${int(h.held)} shares have no fill here: 來源不明.</p>`
             : '';
         inner = `<table class="tbl sub-tbl"><thead><tr>
             <th>Time</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th>
             <th class="r hide-sm">Fee</th><th class="r hide-sm">Tax</th>
-            <th class="r">P&amp;L</th><th>Source</th></tr></thead>
+            <th>Source</th></tr></thead>
             <tbody>${rows}</tbody></table>${note}`;
     }
     return `<tr class="pos-detail"><td colspan="7"><div class="pos-detail-body">${inner}</div></td></tr>`;
@@ -1227,12 +1226,12 @@ async function selectPosition(symbol) {
     posState.symbol = symbol;
     posState.history = null;
     renderPositions();                       // shows "Loading…"
-    try {
-        posState.history = await api(`/api/v1/positions/${encodeURIComponent(symbol)}/history`);
-    } catch (e) {
-        posState.history = { records: [], reconciliation: {}, error: e.message };
-    }
-    if (posState.symbol === symbol) renderPositions();   // still the open one
+    let history;
+    try { history = await api(`/api/v1/positions/${encodeURIComponent(symbol)}/history`); }
+    catch (e) { history = { error: e.message }; }
+    if (posState.symbol !== symbol) return;     // another position was opened meanwhile
+    posState.history = history;
+    renderPositions();
 }
 
 /* An order's state as a status dot: done is green, resting is amber, and the
