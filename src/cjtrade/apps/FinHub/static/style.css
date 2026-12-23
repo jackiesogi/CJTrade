@@ -347,6 +347,20 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .tbl.tight th, .tbl.tight td { padding: 6px 12px; }
 .tbl-empty { padding: 32px 16px; text-align: center; color: var(--faint); }
 .clickable { cursor: pointer; }
+
+/* ── inline position-history detail ──────────────────────────────────────── */
+.pos-detail:hover > td { background: var(--panel) !important; }
+.pos-detail-body { padding: 6px 4px 10px; }
+.sub-tbl { width: 100%; font-size: 12px; margin-top: 2px; }
+.sub-tbl th { color: var(--faint); font-weight: 500; text-align: left; padding: 4px 10px; }
+.sub-tbl td { padding: 4px 10px; border-bottom: 1px solid var(--rule); }
+.sub-tbl tbody tr:last-child td { border-bottom: 0; }
+.recon-note { margin: 8px 4px 0; font-size: 12px; color: var(--warn, var(--loss)); }
+.src-badge { font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--hover); color: var(--faint); }
+.src-bot { color: var(--accent, #4a7); }
+.src-manual { color: var(--ink, inherit); }
+.src-unknown { color: var(--faint); font-style: italic; }
+
 .row-error td { background: var(--bad-bg); color: var(--bad); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 .row-error:hover td { background: var(--bad-bg) !important; }
 .row-error td { white-space: normal; }

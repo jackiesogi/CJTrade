@@ -100,3 +100,12 @@ def test_the_broker_pages_read_the_arenaxd_it_points_at(finhub, auth):
     assert health["available"] is True and health["running"] is True
     clock = get(finhub, "/api/v1/broker/clock", auth).json()
     assert str(clock["clock"]["mock_init_time"]).startswith("2025-04-14")
+
+
+def test_a_position_s_history_matches_the_broker_s_holding(finhub, auth):
+    body = get(finhub, "/api/v1/positions/2330/history", auth).json()
+    positions = get(finhub, "/api/v1/broker/account", auth).json()["positions"]
+    held = next((p["quantity"] for p in positions if p["symbol"] == "2330"), 0)
+    net = sum(r["quantity"] if r["action"] == "BUY" else -r["quantity"] for r in body["records"])
+    assert (body["held"], body["unaccounted"]) == (held, held - net)
+    assert [r["timestamp"] for r in body["records"]] == sorted(r["timestamp"] for r in body["records"])
