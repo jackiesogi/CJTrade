@@ -217,7 +217,7 @@ class BollingerStrategy(BaseStrategy):
 
         # BUY: price touches or breaks below lower band and we don't have a position
         if price <= lower and not holding:
-            qty = ctx.calc_qty(price, self._max_pct)
+            qty = ctx.tradable(bar.symbol, ctx.calc_qty(price, self._max_pct))
             if qty > 0:
                 self._n_signals += 1
                 self._last_reason = (f"BUY {qty} @ {price:.2f} on lower-band "
@@ -236,7 +236,7 @@ class BollingerStrategy(BaseStrategy):
 
         # SELL: price touches or rises above upper band and we hold a position
         elif price >= upper and holding:
-            qty = ctx.position_qty(bar.symbol)
+            qty = ctx.tradable(bar.symbol, ctx.position_qty(bar.symbol))
             self._n_signals += 1
             self._last_reason = (f"SELL {qty} @ {price:.2f} on upper-band "
                                  f"touch (upper={upper:.2f})")

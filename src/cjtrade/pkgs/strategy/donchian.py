@@ -177,7 +177,7 @@ class DonchianBreakoutStrategy(BaseStrategy):
             is_above_breakout = high > donchian_high and not ctx.has_position(symbol)
 
         if is_above_breakout and not ctx.has_position(symbol):
-            qty = ctx.calc_qty(close, self._max_position_pct)
+            qty = ctx.tradable(symbol, ctx.calc_qty(close, self._max_position_pct))
             if qty > 0:
                 self._entry_price[symbol] = close
                 self._peak[symbol] = close
@@ -207,7 +207,7 @@ class DonchianBreakoutStrategy(BaseStrategy):
             trailing_stop_level = peak * (1 - self._trailing_stop_pct)
 
             if self._trailing_stop_pct > 0 and close < trailing_stop_level:
-                qty = ctx.position_qty(symbol)
+                qty = ctx.tradable(symbol, ctx.position_qty(symbol))
                 log.info(
                     f"SELL {symbol} qty={qty} px={close:.2f} "
                     f"(trailing stop {self._trailing_stop_pct*100:.2f}% "
@@ -238,7 +238,7 @@ class DonchianBreakoutStrategy(BaseStrategy):
             is_below_breakout = low < donchian_low
 
         if is_below_breakout and ctx.has_position(symbol):
-            qty = ctx.position_qty(symbol)
+            qty = ctx.tradable(symbol, ctx.position_qty(symbol))
             log.info(
                 f"SELL {symbol} qty={qty} px={close:.2f} "
                 f"(Donchian breakout below {donchian_low:.2f})", extra=at(ts_str)

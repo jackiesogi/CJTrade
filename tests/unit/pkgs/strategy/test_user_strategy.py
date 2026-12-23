@@ -248,6 +248,26 @@ class TestSizing:
         assert _drive(s, [100.0]) == []
         assert "refusing" in s.monitors()["last_decision"]
 
+    def test_a_count_that_is_not_one_order_is_refused_not_changed(self):
+        s = _loaded("def on_bar(bar, account):\n    return buy(1500)\n")
+        assert _drive(s, [100.0]) == []
+        assert "BUY 1500 refused" in s.monitors()["last_decision"]
+
+    def test_a_forced_lot_sends_the_count_as_given(self):
+        s = _loaded("def on_bar(bar, account):\n    return buy(1500, lot='odd')\n")
+        assert _drive(s, [100.0])[0][2] == 1500
+
+    def test_an_amount_is_rounded_down_to_one_order(self):
+        s = _loaded("def on_bar(bar, account):\n"
+                    "    return buy(amount=150000)\n")
+        assert _drive(s, [100.0])[0][2] == 1000      # 1500 is not one order
+
+    def test_selling_everything_sends_what_one_order_can_carry(self):
+        s = _loaded("def on_bar(bar, account):\n    return sell()\n")
+        s.on_fill(Fill(symbol=SYM, action="BUY", quantity=1200, price=100.0,
+                       timestamp=T0), _ctx([100.0], qty=1200))
+        assert _drive(s, [100.0], qty=1200)[0][1:3] == ("SELL", 1000)
+
 
 class TestWhoseSharesTheseAre:
     """The B1 hazard, closed.

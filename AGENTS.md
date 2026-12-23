@@ -527,7 +527,7 @@ class MyStrategy(BaseStrategy):
         if len(prices) < self._window:
             return []
         if bar.close < min(prices[-self._window:]) and not ctx.has_position(bar.symbol):
-            qty = ctx.calc_qty(bar.close, 0.05)
+            qty = ctx.tradable(bar.symbol, ctx.calc_qty(bar.close, 0.05))
             return [Signal("BUY", bar.symbol, qty, bar.close, "new low")]
         return []
 
@@ -538,7 +538,9 @@ class MyStrategy(BaseStrategy):
 All four hooks are **synchronous**. `on_bar` returns `List[Signal]`.
 `StrategyContext` gives `timestamp, balance, equity, positions,
 price_history, bar_index, params` plus `has_position()`, `position_qty()`,
-`calc_qty()`, `prices()`.
+`calc_qty()`, `tradable()`, `prices()`. The engine refuses a size that is
+neither whole lots nor under one lot, so pass a computed size through
+`tradable()`.
 
 `ctx.positions` is `List[Dict]` with the keys of `Position.to_dict()` —
 not `Position` objects. See `pkgs/strategy/bb.py` for a complete real
