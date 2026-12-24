@@ -809,13 +809,15 @@ async def place_manual_order(order_in: schemas.OrderCreate,
             )
         except BrokerError as exc:
             if not records:
-                raise HTTPException(status_code=502, detail=str(exc))
+                log.exception("Manual order submission failed for %s %s x%s", order_in.action, symbol, order_in.quantity)
+                raise HTTPException(status_code=502, detail="Broker order submission failed.")
             # Earlier parts are live at the broker: say so instead of a bare 502,
             # which invites resending them.
             left = order_in.quantity - sum(r.quantity for r in records)
-            unsent = f"; INCOMPLETE, {left} not sent: {exc}"
+            log.exception("Manual order partially submitted for parent_id=%s; remaining=%s", parent_id, left)
+            unsent = f"; INCOMPLETE, {left} not sent due to broker error"
             _audit(db, current_user, "MANUAL_ORDER", parent_id,
-                   f"{order_in.action} {symbol} x{left} of {parent_id} not sent: {exc}")
+                   f"{order_in.action} {symbol} x{left} of {parent_id} not sent due to broker error")
             db.commit()
             break
         record = models.ManualOrder(
