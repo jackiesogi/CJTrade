@@ -347,10 +347,10 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .tbl.tight th, .tbl.tight td { padding: 6px 12px; }
 .tbl-empty { padding: 32px 16px; text-align: center; color: var(--faint); }
 .clickable { cursor: pointer; }
-/* An order sent as parts: the request's row, then each part under it. */
-.parent-row td { font-weight: 600; }
-.child-row td { color: var(--muted); font-size: 12px; }
-.child-row td:first-child { padding-left: 24px; }
+/* An order sent as parts: the request's row opens to show each part under it. */
+.tbl .caret { display: inline-block; width: 16px; color: var(--muted); }
+.child-row td { color: var(--muted); font-size: 12px; background: var(--bg); }
+.child-row td:first-child { padding-left: 40px; }
 .row-error td { background: var(--bad-bg); color: var(--bad); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 .row-error:hover td { background: var(--bad-bg) !important; }
 .row-error td { white-space: normal; }

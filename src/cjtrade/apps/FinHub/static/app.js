@@ -1283,14 +1283,26 @@ const CANCELLABLE = new Set(['PLACED', 'COMMITTED_WAIT_MARKET_OPEN',
 
 async function loadOrders() {
     const tbody = document.getElementById('ordersTable');
-    let body;
-    try { body = await api('/api/v1/broker/orders'); }
+    try { ordersShown = await api('/api/v1/broker/orders'); }
     catch (e) { emptyRow(tbody, 8, e.message); return; }
-    const orders = body.orders || [];
+    renderOrders();
+}
+
+let ordersShown = { orders: [], parents: {} };   // the broker's last answer
+const openParents = new Set();                    // parents whose parts are shown
+
+function toggleParent(parentId) {
+    if (!openParents.delete(parentId)) openParents.add(parentId);
+    renderOrders();                               // from the last answer: no broker call
+}
+
+function renderOrders() {
+    const tbody = document.getElementById('ordersTable');
+    const orders = ordersShown.orders || [];
     if (!orders.length) { emptyRow(tbody, 8, 'No orders.'); return; }
     /* An order sent as part of a larger request sits under its parent, which
      * is not a broker order itself: its row adds up its parts (server side). */
-    const parents = body.parents || {};
+    const parents = ordersShown.parents || {};
     const parts = {};
     const entries = [];
     for (const o of orders) {
@@ -1303,19 +1315,26 @@ async function loadOrders() {
         }
     }
     entries.sort((a, b) => String(b.order_datetime).localeCompare(String(a.order_datetime)));
-    tbody.innerHTML = entries.map(e => e.parent
-        ? orderRow(e.parent, e, parts[e.parent].filter(o => CANCELLABLE.has(String(o.status))).map(o => o.id), 'parent-row')
-          + parts[e.parent].map(o => orderRow(o.id || o.ordno || '', o,
-                CANCELLABLE.has(String(o.status)) ? [o.id] : [], 'child-row')).join('')
-        : orderRow(e.id || e.ordno || '', e, CANCELLABLE.has(String(e.status)) ? [e.id] : [], '')
-    ).join('');
+    tbody.innerHTML = entries.map(e => {
+        if (!e.parent) {
+            return orderRow(e.id || e.ordno || '', e, CANCELLABLE.has(String(e.status)) ? [e.id] : [], '');
+        }
+        const open = openParents.has(e.parent);
+        const live = parts[e.parent].filter(o => CANCELLABLE.has(String(o.status))).map(o => o.id);
+        return orderRow(e.parent, e, live, open ? 'parent-row open' : 'parent-row')
+            + (open ? parts[e.parent].map(o => orderRow(o.id || o.ordno || '', o,
+                  CANCELLABLE.has(String(o.status)) ? [o.id] : [], 'child-row')).join('') : '');
+    }).join('');
 }
 
 /* One row of the orders table; `cancel` is the order ids its Cancel button pulls back. */
 function orderRow(id, o, cancel, cls) {
-    const qty = cls === 'parent-row' ? `${int(o.filled_quantity)}/${int(o.quantity)}` : int(o.quantity);
-    return `<tr class="${cls}">
-        <td class="mono">${cls === 'child-row' ? '└ ' : ''}${esc(String(id).slice(0, 8))}</td>
+    const parent = cls.startsWith('parent-row');
+    const qty = parent ? `${int(o.filled_quantity)}/${int(o.quantity)}` : int(o.quantity);
+    const caret = parent ? (cls.includes('open') ? '▾' : '▸') : '';
+    return `<tr class="${cls}${parent ? ' clickable' : ''}"${parent
+            ? ` onclick="toggleParent('${esc(id)}')" title="Sent as several orders; click to show them"` : ''}>
+        <td class="mono"><span class="caret">${caret}</span>${esc(String(id).slice(0, 8))}</td>
         <td class="num muted">${esc(o.order_datetime)}</td>
         <td class="mono strong">${esc(o.symbol)}</td>
         <td class="${o.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(o.action)}</td>
@@ -1323,7 +1342,7 @@ function orderRow(id, o, cancel, cls) {
         <td class="r num">${num(o.price)}</td>
         <td><span class="status ${orderKind(o.status)}">${esc(o.status)}</span></td>
         <td class="r">${cancel.length
-            ? `<button onclick="cancelOrders(${esc(JSON.stringify(cancel))})" class="btn sm danger">Cancel</button>`
+            ? `<button onclick="event.stopPropagation(); cancelOrders(${esc(JSON.stringify(cancel))})" class="btn sm danger">Cancel</button>`
             : '<span class="faint">—</span>'}</td>
     </tr>`;
 }
