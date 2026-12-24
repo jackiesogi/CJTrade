@@ -809,7 +809,8 @@ async def place_manual_order(order_in: schemas.OrderCreate,
             )
         except BrokerError as exc:
             if not records:
-                log.exception("Manual order submission failed for %s %s x%s", order_in.action, symbol, order_in.quantity)
+                safe_action = str(order_in.action).replace("\r", "").replace("\n", "")
+                log.exception("Manual order submission failed for %s %s x%s", safe_action, symbol, order_in.quantity)
                 raise HTTPException(status_code=502, detail="Broker order submission failed.")
             # Earlier parts are live at the broker: say so instead of a bare 502,
             # which invites resending them.
