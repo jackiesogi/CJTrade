@@ -173,16 +173,20 @@ class ExecutionEngine:
             # Counted once against the per-bar and duplicate checks.
             self.gate.record_submitted(bot, parent.product.symbol, parent.action.value,
                                        parent.quantity, parent.price)
+        refused = []
         for child in children:
             self._placing[child.id] = bot
             try:
-                await self._place(replace(intent, order=child))
+                report = await self._place(replace(intent, order=child))
             finally:
                 self._placing.pop(child.id, None)
+            if report.event.new_status == OrderStatus.REJECTED:
+                refused.append(f"{child.quantity} refused: {report.event.message}")
         if self._closed or bot in self._fenced:
             for child_id in [cid for cid in self._parents[parent.id].children if cid in self._open]:
                 await self._cancel_late(child_id, self._open[child_id][1])
-        return await self._parent_report(parent.id, "sent as %d orders" % len(children))
+        message = f"sent as {len(children)} orders" + "".join(f"; {r}" for r in refused)
+        return await self._parent_report(parent.id, message)
 
     def _child_status(self, child_id: str, child: Order) -> OrderStatus:
         if child_id in self._open or child_id in self._placing:

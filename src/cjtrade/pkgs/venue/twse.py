@@ -9,6 +9,7 @@ from typing import Optional
 
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderLot
+from cjtrade.pkgs.models.order import PriceType
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.venue.rules import LOT_CHOICES
 from cjtrade.pkgs.venue.rules import OrderSlice
@@ -30,6 +31,8 @@ class TwseStockRules:
                     f"a TWSE lot is {size}")
         if quantity <= 0:
             return "quantity must be positive"
+        if order.price_type == PriceType.LMT and not (order.price or 0) > 0:
+            return "a limit order needs a positive price"
         if order.order_lot == OrderLot.Common:
             if quantity % size:
                 return f"a board-lot order takes whole lots of {size} shares, not {quantity} shares"
