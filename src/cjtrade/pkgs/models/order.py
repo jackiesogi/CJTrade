@@ -51,6 +51,19 @@ class OrderStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+_RESTING = frozenset((OrderStatus.PLACED, OrderStatus.COMMITTED_WAIT_MARKET_OPEN,
+                      OrderStatus.COMMITTED_WAIT_MATCHING, OrderStatus.PARTIAL))
+
+
+def resting(status: OrderStatus) -> bool:
+    """Whether the broker still has the order, with nothing final decided.
+
+    Anything else, UNKNOWN included, counts as ended: being wrongly done is
+    recoverable, being wrongly pending is not.
+    """
+    return status in _RESTING
+
+
 # PARTIALLY ALIGNED WITH SINOPAC
 # order = api.Order(
 #     price=17,
@@ -90,6 +103,11 @@ class Order:
         Creation time as a naive UTC+8 datetime.
     broker : str
         Broker name, ``'na'`` by default.
+    lot_policy : str
+        How a request larger than one order splits: 'auto' (whole lots, then
+        odd shares), 'board' or 'odd'.
+    parent_id : str, optional
+        On an order sent as part of a larger request, that request's id.
     opt_field : dict
         Optional broker-specific fields.
 
@@ -115,6 +133,9 @@ class Order:
 
     broker: str = 'na'
 
+    lot_policy: str = "auto"              # how a parent splits: auto | board | odd
+    parent_id: Optional[str] = None       # set on a child: the parent order it is part of
+
     # Optional custom field for broker-specific usage
     opt_field: Dict[str, Any] = field(default_factory=dict)
 
@@ -138,33 +159,6 @@ class Order:
 #     order_datetime: datetime.datetime
 #     message: str
 
-
-
-LOT_CHOICES = ("auto", "board", "odd")
-
-
-def tradable_quantity(quantity: int, product: Product) -> int:
-    """The most of `quantity` one order can carry: whole lots, or less than a lot."""
-    size = product.lot_size
-    return quantity if quantity < size else quantity - quantity % size
-
-
-def pick_lot(quantity: int, product: Product, lot: str = "auto") -> OrderLot:
-    """The book an order of `quantity` shares goes to: whole lots to the board
-    book, anything else to the odd-lot one, unless `lot` forces it."""
-    if lot not in LOT_CHOICES:
-        raise ValueError(f"lot must be one of {LOT_CHOICES}, not {lot!r}")
-    if lot == "auto":
-        lot = "odd" if quantity % product.lot_size else "board"
-    return OrderLot.Common if lot == "board" else OrderLot.IntraDayOdd
-
-
-def board_lot_error(order: Order) -> Optional[str]:
-    """Why a board-lot order's quantity is not whole lots, or None."""
-    size = order.product.lot_size
-    if order.order_lot == OrderLot.Common and int(order.quantity) % size:
-        return f"a board-lot order takes whole lots of {size} shares, not {order.quantity} shares"
-    return None
 
 
 # NOT ALIGNED WITH SINOPAC

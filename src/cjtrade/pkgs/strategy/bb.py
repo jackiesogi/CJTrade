@@ -223,12 +223,9 @@ class BollingerStrategy(BaseStrategy):
                 self._last_reason = (f"BUY {qty} @ {price:.2f} on lower-band "
                                      f"touch (lower={lower:.2f})")
                 log.info(f"BUY {bar.symbol} qty={qty} px={price:.2f} (BB lower={lower:.2f})", extra=at(ts_str))
-                return [type("Signal", (), {
-                    "action": "BUY", "symbol": bar.symbol,
-                    "quantity": qty, "price": price,
-                    "reason": f"BB lower touch (bw={bw*100:.2f}%)",
-                    "meta": {"upper": upper, "middle": middle, "lower": lower},
-                })]
+                return [Signal("BUY", bar.symbol, qty, price,
+                               f"BB lower touch (bw={bw*100:.2f}%)",
+                               {"upper": upper, "middle": middle, "lower": lower})]
             self._last_reason = (f"lower-band touch at {price:.2f} but size is "
                                  f"0: {self._max_pct:.0%} of equity "
                                  f"{ctx.equity:,.0f} buys nothing at this price")
@@ -241,12 +238,9 @@ class BollingerStrategy(BaseStrategy):
             self._last_reason = (f"SELL {qty} @ {price:.2f} on upper-band "
                                  f"touch (upper={upper:.2f})")
             log.info(f"SELL {bar.symbol} qty={qty} px={price:.2f} (BB upper={upper:.2f})", extra=at(ts_str))
-            return [type("Signal", (), {
-                "action": "SELL", "symbol": bar.symbol,
-                "quantity": qty, "price": price,
-                "reason": f"BB upper touch (bw={bw*100:.2f}%)",
-                "meta": {"upper": upper, "middle": middle, "lower": lower},
-            })]
+            return [Signal("SELL", bar.symbol, qty, price,
+                           f"BB upper touch (bw={bw*100:.2f}%)",
+                           {"upper": upper, "middle": middle, "lower": lower})]
 
         # No actionable signal this bar. Which of the three it was matters:
         # "between the bands" is the market doing nothing, while the other two

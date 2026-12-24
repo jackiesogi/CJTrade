@@ -14,8 +14,7 @@ from cjtrade.pkgs.brokers.sinopac._internal_func import _from_sinopac_result
 from cjtrade.pkgs.brokers.sinopac._internal_func import _to_sinopac_order
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import OrderLot
-from cjtrade.pkgs.models.order import pick_lot
-from cjtrade.pkgs.models.order import tradable_quantity
+from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy.authoring import buy
 from cjtrade.pkgs.strategy.authoring import sell
@@ -71,25 +70,29 @@ class TestOneBoardLotRoundTrip:
         assert broker.sent == [] and sub.held("00919") == 0
 
 
-class TestLotChoice:
-    @pytest.mark.parametrize("shares, lot, expected", [
-        (1000, "auto", (OrderLot.Common, 1000)), (2000, "auto", (OrderLot.Common, 2000)),
-        (999, "auto", (OrderLot.IntraDayOdd, 999)), (1500, "auto", (OrderLot.Common, 1000)),
-        (4255, "auto", (OrderLot.Common, 4000)),
-        (1000, "odd", (OrderLot.IntraDayOdd, 1000)), (500, "board", (OrderLot.Common, 500)),
-    ])
-    def test_auto_sends_one_tradable_order_and_a_forced_lot_the_size_given(self, shares, lot, expected):
-        order = order_for(buy(shares, lot=lot))
-        assert (order.order_lot, order.quantity) == expected
+class TestParentOrders:
+    """A request one order cannot carry goes out as children; the bot hears one report."""
 
-    def test_the_lot_size_comes_from_the_product(self):
-        assert pick_lot(100, Product("X", lot_size=100)) == OrderLot.Common
+    def test_a_sell_of_1200_goes_out_as_a_board_lot_and_200_odd_shares(self):
+        broker, sub = SinopacAccount(), SubAccount("Bot_A", 0, holdings={"00919": (1200, 20.0)})
+        order = order_for(sell(), shares=1200)
+        report = trade(broker, sub, order)
+        assert broker.sent == [(sj.StockOrderLot.Common, 1), (sj.StockOrderLot.IntradayOdd, 200)]
+        ev = report.event
+        assert (ev.order_id, ev.new_status, ev.filled_quantity) == (order.id, OrderStatus.FILLED, 1200)
+        assert sub.held("00919") == 0
 
-    @pytest.mark.parametrize("quantity, lot_size, expected", [
-        (999, 1000, 999), (1000, 1000, 1000), (1200, 1000, 1000), (7, 1, 7),
-    ])
-    def test_a_tradable_size_is_whole_lots_or_under_one(self, quantity, lot_size, expected):
-        assert tradable_quantity(quantity, Product("X", lot_size=lot_size)) == expected
+    def test_a_single_order_keeps_the_bots_id_and_its_book(self):
+        broker, sub = SinopacAccount(), SubAccount("Bot_A", 30_000)
+        order = order_for(buy(1000))
+        report = trade(broker, sub, order)
+        assert report.event.order_id == order.id and order.order_lot == OrderLot.Common
+
+    def test_a_forced_book_that_cannot_take_the_size_is_refused_unsent(self):
+        broker, sub = SinopacAccount(), SubAccount("Bot_A", 100_000)
+        report = trade(broker, sub, order_for(buy(1500, lot="odd")))
+        assert report.event.new_status == OrderStatus.REJECTED and "odd-lot" in report.event.message
+        assert broker.sent == []
 
     @pytest.mark.parametrize("bad", [0, -1000, "1000", 1000.0, True])
     def test_a_product_refuses_a_lot_size_that_is_not_a_positive_int(self, bad):

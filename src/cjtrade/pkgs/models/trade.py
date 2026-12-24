@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from typing import Any
 from typing import Dict
+from typing import Optional
 
 @dataclass
 class Trade:
@@ -35,6 +36,8 @@ class Trade:
         limit price. 0 with a nonzero filled_quantity means the broker does
         not report execution prices (Yuanta); readers then value the
         executions at the order's price.
+    parent_id : str, optional
+        The larger request this order was sent as part of, if any.
     """
     id: str
     symbol: str
@@ -50,6 +53,7 @@ class Trade:
     ordno: str
     filled_quantity: int = 0
     filled_value: float = 0.0
+    parent_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the trade as a dict."""
@@ -68,4 +72,5 @@ class Trade:
             "ordno": self.ordno,
             "filled_quantity": self.filled_quantity,
             "filled_value": self.filled_value,
+            "parent_id": self.parent_id,
         }

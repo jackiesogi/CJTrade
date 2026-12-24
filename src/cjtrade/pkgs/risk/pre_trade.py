@@ -214,8 +214,17 @@ class RiskGate:
         if self.limits.duplicate_window_bars:
             self._seen[self._fingerprint(bot_id, symbol, action, quantity, price)] = self._bar
         if order_id is not None:
-            self._resting[order_id] = (bot_id, symbol, action,
-                                       int(quantity), float(price))
+            self.track(order_id, bot_id, symbol, action, quantity, price)
+
+    def track(self, order_id: str, bot_id: str, symbol: str, action: str,
+              quantity: int, price: float) -> None:
+        """Hold an accepted order against the bot's allocation until record_outcome().
+
+        For the children of a split order, whose parent was counted once by
+        record_submitted() against the per-bar and duplicate checks.
+        """
+        self._bots.add(bot_id)
+        self._resting[order_id] = (bot_id, symbol, action, int(quantity), float(price))
 
     def record_outcome(self, order_id: str, filled: bool,
                        executed: Optional[int] = None) -> None:

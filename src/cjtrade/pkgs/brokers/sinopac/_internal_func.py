@@ -7,8 +7,7 @@ from typing import List
 import pandas as pd
 import shioaji as sj
 from cjtrade.pkgs.brokers._twse import LOT_SIZE
-from cjtrade.pkgs.brokers._twse import quantity_error
-from cjtrade.pkgs.brokers._twse import to_lots
+from cjtrade.pkgs.brokers._twse import to_wire_quantity
 from cjtrade.pkgs.brokers.base_broker_api import *
 from cjtrade.pkgs.db.db_api import *
 from cjtrade.pkgs.models.kbar import *
@@ -16,6 +15,7 @@ from cjtrade.pkgs.models.order import *
 from cjtrade.pkgs.models.product import *
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.rank_type import *
+from cjtrade.pkgs.venue import rules_for
 
 
 ##### Cjtrade -> Shioaji #####
@@ -322,7 +322,7 @@ def _from_sinopac_result(sj_result) -> OrderResult:
 # derived time_in_force); StockOrder only drops Order's futures-only `octype`,
 # which was never passed.
 def _to_sinopac_order(api, cj_order: Order) -> sj.StockOrder:
-    if error := quantity_error(cj_order):
+    if error := rules_for(cj_order.product).validate(cj_order):
         raise ValueError(error)
     try:
         action = ACTION_MAP[cj_order.action]
@@ -334,7 +334,7 @@ def _to_sinopac_order(api, cj_order: Order) -> sj.StockOrder:
 
     return sj.StockOrder(
         price=cj_order.price,
-        quantity=to_lots(cj_order),
+        quantity=to_wire_quantity(cj_order),
         action=action,
         price_type=price_type,
         order_type=order_type,

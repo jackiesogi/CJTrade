@@ -261,7 +261,8 @@ class TestOrderRoutes:
                                                ("odd-ish", "Common")])
     def test_an_order_lot_outside_the_enum_falls_back_to_a_boolean_reading(
             self, client, srv, lot, expected):
-        client.post("/api/v1/orders", json=_order_body(order_lot=lot, quantity=1000))
+        client.post("/api/v1/orders", json=_order_body(
+            order_lot=lot, quantity=1000 if expected == "Common" else 10))
         assert srv.backend.account_state.orders_committed[0].order_lot.value == expected
 
     def test_a_plain_string_product_is_read_as_a_symbol(self, client, srv):

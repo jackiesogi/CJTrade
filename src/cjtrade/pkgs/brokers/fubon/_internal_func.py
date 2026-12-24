@@ -20,7 +20,6 @@ from datetime import datetime
 from typing import Any
 from typing import Optional
 
-from cjtrade.pkgs.brokers._twse import quantity_error
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
@@ -32,6 +31,7 @@ from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.venue import rules_for
 from fubon_neo.constant import BSAction
 from fubon_neo.constant import MarketType
 from fubon_neo.constant import OrderType as FubonOrderType
@@ -67,7 +67,7 @@ def validate_order(order: Order) -> Optional[str]:
         return "GTC orders are not supported by Fubon"
     if order.action not in (OrderAction.BUY, OrderAction.SELL):
         return f"unsupported action {order.action}"
-    if error := quantity_error(order):
+    if error := rules_for(order.product).validate(order):
         return error
     if order.order_lot == OrderLot.IntraDayOdd:
         if order.order_type != OrderType.ROD:

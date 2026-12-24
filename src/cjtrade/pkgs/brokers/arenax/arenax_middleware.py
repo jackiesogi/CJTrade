@@ -601,6 +601,8 @@ class ArenaXMiddleWare:
             "order_lot": order.order_lot.value if hasattr(order.order_lot, 'value') else order.order_lot,
             "created_at": order.created_at.isoformat() if hasattr(order, 'created_at') else None,
             "id": order.id,
+            "lot_policy": order.lot_policy,
+            "parent_id": order.parent_id,
             "opt_field": order.opt_field,
         }
 

@@ -40,10 +40,12 @@ from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.backtest import BacktestResult
 from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.models.kbar import Kbar
+from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill
 from cjtrade.pkgs.strategy.base_strategy import Signal
 from cjtrade.pkgs.strategy.base_strategy import StrategyContext
+from cjtrade.pkgs.venue import rules_for
 
 log = get_logger("analytics.backtest")
 
@@ -297,16 +299,20 @@ class BacktestEngine:
             # Ask strategy for signals
             signals: List[Signal] = strategy.on_bar(bar, ctx) or []
 
-            # Execute signals
+            # Execute signals, each as the orders the exchange would take
             for sig in signals:
-                if sig.action == "BUY":
-                    fill = account.buy(sig.symbol, sig.quantity, sig.price,
-                                       bar.timestamp, reason=sig.reason)
-                    if fill:
-                        strategy.on_fill(fill, ctx)
-                elif sig.action == "SELL":
-                    fill = account.sell(sig.symbol, sig.quantity, sig.price,
-                                        bar.timestamp, reason=sig.reason)
+                if sig.action not in ("BUY", "SELL"):
+                    continue
+                product = Product(symbol=sig.symbol)
+                try:
+                    slices = rules_for(product).split(int(sig.quantity), product, sig.lot)
+                except ValueError as e:
+                    log.info("refused %s %s x%s: %s", sig.action, sig.symbol, sig.quantity, e,
+                             extra=at(bar.timestamp))
+                    continue
+                trade = account.buy if sig.action == "BUY" else account.sell
+                for s in slices:
+                    fill = trade(sig.symbol, s.quantity, sig.price, bar.timestamp, reason=sig.reason)
                     if fill:
                         strategy.on_fill(fill, ctx)
 

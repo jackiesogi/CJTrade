@@ -19,8 +19,7 @@ from datetime import datetime
 from typing import Any
 from typing import Optional
 
-from cjtrade.pkgs.brokers._twse import quantity_error
-from cjtrade.pkgs.brokers._twse import to_lots
+from cjtrade.pkgs.brokers._twse import to_wire_quantity
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
 from cjtrade.pkgs.models.order import OrderLot
@@ -32,6 +31,7 @@ from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.venue import rules_for
 
 BROKER = "yuanta"
 SUCCESS = ("0001", "00001")
@@ -131,7 +131,7 @@ def validate_order(order: Order) -> Optional[str]:
         return "GTC orders are not supported by Yuanta"
     if order.action not in SIDE:
         return f"unsupported action {order.action}"
-    if error := quantity_error(order):
+    if error := rules_for(order.product).validate(order):
         return error
     if order.order_lot == OrderLot.IntraDayOdd:
         if order.order_type != OrderType.ROD:
@@ -158,7 +158,7 @@ def fill_stock_order(obj: Any, order: Order, account: str, identify: int,
     obj.BuySell = SIDE[order.action]
     obj.PriceFlag = PRICE_MARKET if market else PRICE_LIMIT
     obj.Price = 0.0 if market else float(order.price)
-    obj.OrderQty = to_lots(order)            # lots for APCode 0, shares for APCode 4
+    obj.OrderQty = to_wire_quantity(order)   # lots for APCode 0, shares for APCode 4
     obj.BasketNo = tag_for(order)
     obj.Time_in_force = TIF[order.order_type]
     return obj

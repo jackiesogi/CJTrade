@@ -33,11 +33,13 @@ from typing import List
 from typing import Optional
 
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.strategy import authoring
 from cjtrade.pkgs.strategy.base_strategy import BaseStrategy
 from cjtrade.pkgs.strategy.base_strategy import Fill as EngineFill
 from cjtrade.pkgs.strategy.base_strategy import Signal
 from cjtrade.pkgs.strategy.base_strategy import StrategyContext
+from cjtrade.pkgs.venue import rules_for
 
 log = get_logger("strategy.user_strategy")
 
@@ -1024,6 +1026,13 @@ class UserStrategy(BaseStrategy):
                 self._sink.decision = (
                     f"{intent.action} wanted but size came out 0"
                     + (f" ({intent.reason})" if intent.reason else ""))
+                continue
+            product = Product(symbol=bar.symbol)
+            try:
+                rules_for(product).split(shares, product, intent.lot)    # the engine splits; this says why not
+            except ValueError as e:
+                self._sink.decision = f"{intent.action} {shares} refused: {e}"
+                log.warning("[%s] %s", self.name, self._sink.decision)
                 continue
 
             self._n_signals += 1

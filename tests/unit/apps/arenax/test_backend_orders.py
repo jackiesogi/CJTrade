@@ -162,23 +162,23 @@ class TestPlaceOrderValidation:
 class TestDailyTradingLimit:
     def test_orders_beyond_one_million_a_day_are_rejected(self, make_backend):
         b = make_backend(balance=5_000_000.0)
-        assert b.place_order(_order(qty=6000, price=96.0)).status != OrderStatus.REJECTED
-        r = b.place_order(_order(qty=5000, price=96.0))     # 576k + 480k > 1M
+        assert b.place_order(_order(qty=6000, price=96.0, lot=OrderLot.Common)).status != OrderStatus.REJECTED
+        r = b.place_order(_order(qty=5000, price=96.0, lot=OrderLot.Common))     # 576k + 480k > 1M
         assert r.status == OrderStatus.REJECTED
         assert "trading limit" in r.message
 
     def test_a_cancelled_order_frees_its_share_of_the_limit(self, make_backend):
         b = make_backend(balance=5_000_000.0)
-        first = _order(qty=6000, price=96.0)
+        first = _order(qty=6000, price=96.0, lot=OrderLot.Common)
         b.place_order(first)
         b.cancel_order(first.id)
-        assert b.place_order(_order(qty=5000, price=96.0)).status != OrderStatus.REJECTED
+        assert b.place_order(_order(qty=5000, price=96.0, lot=OrderLot.Common)).status != OrderStatus.REJECTED
 
     def test_orders_created_on_another_day_do_not_count(self, make_backend):
         b = make_backend(balance=5_000_000.0)
-        b.place_order(_order(qty=6000, price=96.0, order_type=OrderType.GTC,
+        b.place_order(_order(qty=6000, price=96.0, lot=OrderLot.Common, order_type=OrderType.GTC,
                              created_at=at(9, 30, day=-3)))
-        assert b.place_order(_order(qty=5000, price=96.0)).status != OrderStatus.REJECTED
+        assert b.place_order(_order(qty=5000, price=96.0, lot=OrderLot.Common)).status != OrderStatus.REJECTED
 
 
 class TestPlaceOrderAcceptance:
