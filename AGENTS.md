@@ -242,6 +242,13 @@ that format, so parse defensively (see `_parse_kbar` in
 all count shares; `order_lot` only picks the book (整股 or 盤中零股). A broker
 that counts lots (張) is converted in its adapter, both ways, and nowhere else.
 
+**Venue rules live in `pkgs/venue`.** Whether one order's size, book or price
+is acceptable, and how a larger request splits into orders, is answered by
+`rules_for(product)` alone; ArenaX, the engine, the one-shot backtest and the
+adapters all call it. A request one order cannot carry (2,500 shares) goes
+out as children with `parent_id` set; the bot hears one report for the
+parent. `tests/unit/contract/` fails when any order path disagrees.
+
 **Prices come from a MarketData, not from a broker.** `pkgs/marketdata/base.py`
 fixes the conventions: half-open `[start, end)` windows, intraday bars stamped
 at their closing minute, daily bars at 09:00, raw prices, volume in lots. A

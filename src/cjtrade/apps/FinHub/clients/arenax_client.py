@@ -150,7 +150,8 @@ class ArenaXClient:
 
     def build_order(self, symbol: str, action: str, quantity: int, price: float,
                     odd_lot: bool = True, opt_field: Optional[dict] = None,
-                    created_at: Optional[str] = None) -> dict:
+                    created_at: Optional[str] = None,
+                    parent_id: Optional[str] = None) -> dict:
         """The wire payload for one order. Separate from `place_order` so a
         caller can see exactly what will be sent before sending it.
 
@@ -173,12 +174,16 @@ class ArenaXClient:
             # it, so it must be market time, as ArenaXBrokerAPI.place_order
             # stamps it.
             "created_at": created_at or datetime.now().isoformat(),
+            # Set on each order a larger request was sent as.
+            "parent_id": parent_id,
+            "lot_policy": "odd" if odd_lot else "board",
             "opt_field": opt_field or {},
         }
 
     async def place_order(self, symbol: str, action: str, quantity: int,
                           price: float, odd_lot: bool = True,
-                          opt_field: Optional[dict] = None) -> dict:
+                          opt_field: Optional[dict] = None,
+                          parent_id: Optional[str] = None) -> dict:
         """Place one order and return the broker's verdict.
 
         The broker does the real checking — positive price and quantity,
@@ -194,7 +199,8 @@ class ArenaXClient:
         clock = await self.clock()
         payload = self.build_order(symbol, action, quantity, price,
                                    odd_lot=odd_lot, opt_field=opt_field,
-                                   created_at=clock.get("mock_current_time"))
+                                   created_at=clock.get("mock_current_time"),
+                                   parent_id=parent_id)
         body = await self._request("POST", "/api/v1/orders", json=payload)
         result = body.get("result") or {}
         return {

@@ -410,14 +410,15 @@
                             <div class="field">
                                 <label for="ordLot">Lot</label>
                                 <select id="ordLot">
-                                    <option value="1" selected>Intraday odd lot</option>
-                                    <option value="0">Board lot (whole lots of 1,000 shares)</option>
+                                    <option value="auto" selected>Auto: whole lots as board lots, the rest odd</option>
+                                    <option value="odd">Intraday odd lot only (1 to 999 shares)</option>
+                                    <option value="board">Board lot only (whole lots of 1,000 shares)</option>
                                 </select>
                                 <!-- The broker only ever sends a limit ROD order on
                                      this path, so there is no order-type selector:
                                      offering one would imply a choice that is not
                                      wired through. -->
-                                <p class="hint">Always a limit ROD order on TSE, which is the only shape this broker path sends. The quantity is always in shares: 1 to 999 for an odd lot, 1000 for one board lot. No tick-size or lot-size rounding is applied; the price goes through as typed.</p>
+                                <p class="hint">Always a limit ROD order on TSE, which is the only shape this broker path sends. The quantity is always in shares. On Auto, 2,500 goes out as two orders: 2,000 as board lots and 500 as an odd lot, shown together on the Orders page. No tick-size rounding is applied; the price goes through as typed.</p>
                             </div>
                             <label class="check">
                                 <input type="checkbox" id="ordConfirm">

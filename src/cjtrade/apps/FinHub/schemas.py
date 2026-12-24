@@ -103,6 +103,9 @@ class OrderCreate(BaseModel):
     quantity: int = Field(gt=0, le=10_000_000)
     price: float = Field(gt=0, le=1_000_000)
     odd_lot: bool = True
+    # auto: whole lots to the board book and the rest as an odd lot, in as many
+    # orders as needed. Unset reads odd_lot, as older callers send.
+    lot: Optional[str] = Field(default=None, pattern="^(auto|board|odd)$")
     confirm: bool = Field(
         default=False,
         description="Must be true. A manual order bypasses the engine's risk "
@@ -127,6 +130,14 @@ class ManualOrderSchema(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ManualOrderPlacement(BaseModel):
+    """What a manual request became: one order, or a parent sent as several."""
+    order_id: str                    # the order's id, or the parent's when split
+    status: str
+    message: str
+    orders: list[ManualOrderSchema]  # in the order they were sent
 
 
 # ── Audit ─────────────────────────────────────────────────────────────────────

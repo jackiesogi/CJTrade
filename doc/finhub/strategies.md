@@ -161,11 +161,12 @@ value, use `state`.
 
 Every order is a limit ROD order, priced at the bar's close unless you pass
 `price=`. Sizes are always shares. Whole lots of 1,000 go to the board-lot
-(整股) book and less than 1,000 goes as an intraday odd lot (盤中零股). One
-order cannot be both, so a size that is neither is rounded down to whole lots:
-`buy(1500)` sends 1,000, and `sell()` holding 1,200 sells 1,000 now and the
-200 on a later `sell()`. `lot="board"` or `lot="odd"` forces a book and sends
-the size as given. `reason="..."` on `buy` or `sell` is shown in
+(整股) book and the rest as an intraday odd lot (盤中零股), so a size one order
+cannot carry goes out as several: `buy(2500)` sends 2,000 as board lots and
+500 as an odd lot, and the bot hears one result for the whole request.
+`lot="board"` or `lot="odd"` sends it all to one book; a size that book cannot
+take (`buy(1500, lot="board")`) is refused, and the last decision says why.
+`reason="..."` on `buy` or `sell` is shown in
 the bot's history and the run log. A decision whose size comes out as 0 (not
 enough cash for one share, or `sell()` with nothing held) is dropped, and the
 last decision says so.

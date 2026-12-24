@@ -328,7 +328,7 @@ def test_a_broker_rejection_is_reported_not_raised(client, authed, monkeypatch):
                 "message": "Insufficient balance", "metadata": {}, "request": {}}
     monkeypatch.setattr(main.broker_client, "place_order", rejected)
     res = client.post("/api/v1/broker/orders", headers=authed, json={
-        "symbol": "2317", "action": "BUY", "quantity": 999999, "price": 252.5,
+        "symbol": "2317", "action": "BUY", "quantity": 999, "price": 252.5,
         "odd_lot": True, "confirm": True})
     assert res.status_code == 200
     assert res.json()["status"] == "REJECTED"
@@ -398,7 +398,48 @@ def test_a_manual_order_records_market_time_not_finhubs_clock(
         client, authed, monkeypatch):
     order_id = uuid.uuid4().hex
     placed = _place(client, authed, monkeypatch, order_id)
-    assert placed["market_time"] == "2025-12-23 10:09:28"
+    assert placed["orders"][0]["market_time"] == "2025-12-23 10:09:28"
+
+
+def test_a_manual_order_too_big_for_one_order_goes_out_as_parts_of_one_parent(
+        client, authed, monkeypatch):
+    sent = []
+
+    async def place(**kw):
+        sent.append(kw)
+        return {"order_id": uuid.uuid4().hex, "status": "COMMITTED_WAIT_MATCHING",
+                "message": "", "metadata": {}, "request": {}}
+    monkeypatch.setattr(main.broker_client, "place_order", place)
+    body = client.post("/api/v1/broker/orders", headers=authed, json={
+        "symbol": "2317", "action": "BUY", "quantity": 2500, "price": 252.5,
+        "lot": "auto", "confirm": True}).json()
+    assert [(kw["quantity"], kw["odd_lot"]) for kw in sent] == [(2000, False), (500, True)]
+    assert {kw["parent_id"] for kw in sent} == {body["order_id"]}
+    assert (body["status"], [o["quantity"] for o in body["orders"]]) == \
+        ("COMMITTED_WAIT_MATCHING", [2000, 500])
+
+
+def test_a_manual_order_no_set_of_orders_can_carry_is_a_422(client, authed):
+    res = client.post("/api/v1/broker/orders", headers=authed, json={
+        "symbol": "2317", "action": "BUY", "quantity": 1500, "price": 252.5,
+        "lot": "board", "confirm": True})
+    assert res.status_code == 422 and "whole lots" in res.json()["detail"]
+
+
+def test_the_order_list_adds_up_the_parts_of_each_parent(client, authed, monkeypatch):
+    async def listed():
+        return [{"id": "c1", "parent_id": "p1", "symbol": "2317", "action": "SELL",
+                 "price": 250.0, "quantity": 2000, "filled_quantity": 2000, "status": "FILLED",
+                 "order_datetime": "2025-12-23 10:09:28"},
+                {"id": "c2", "parent_id": "p1", "symbol": "2317", "action": "SELL",
+                 "price": 250.0, "quantity": 500, "filled_quantity": 0,
+                 "status": "COMMITTED_WAIT_MATCHING", "order_datetime": "2025-12-23 10:09:28"},
+                {"id": "o3", "parent_id": None, "symbol": "2330", "status": "FILLED"}]
+    monkeypatch.setattr(main.broker_client, "orders", listed)
+    parents = client.get("/api/v1/broker/orders", headers=authed).json()["parents"]
+    assert parents == {"p1": {"symbol": "2317", "action": "SELL", "price": 250.0,
+                              "quantity": 2500, "filled_quantity": 2000,
+                              "order_datetime": "2025-12-23 10:09:28", "status": "PARTIAL"}}
 
 
 def test_the_manual_order_list_shows_the_brokers_current_status(
