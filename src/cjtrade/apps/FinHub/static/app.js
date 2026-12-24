@@ -1283,28 +1283,83 @@ const CANCELLABLE = new Set(['PLACED', 'COMMITTED_WAIT_MARKET_OPEN',
 
 async function loadOrders() {
     const tbody = document.getElementById('ordersTable');
-    let body;
-    try { body = await api('/api/v1/broker/orders'); }
+    try { ordersShown = await api('/api/v1/broker/orders'); }
     catch (e) { emptyRow(tbody, 8, e.message); return; }
-    const orders = (body.orders || []).slice().sort(
-        (a, b) => String(b.order_datetime).localeCompare(String(a.order_datetime)));
+    renderOrders();
+}
+
+let ordersShown = { orders: [], parents: {} };   // the broker's last answer
+const openParents = new Set();                    // parents whose parts are shown
+
+function toggleParent(parentId) {
+    if (!openParents.delete(parentId)) openParents.add(parentId);
+    renderOrders();                               // from the last answer: no broker call
+}
+
+function renderOrders() {
+    const tbody = document.getElementById('ordersTable');
+    const orders = ordersShown.orders || [];
     if (!orders.length) { emptyRow(tbody, 8, 'No orders.'); return; }
-    tbody.innerHTML = orders.map(o => {
-        const id = o.id || o.ordno || '';
-        const live = CANCELLABLE.has(String(o.status));
-        return `<tr>
-            <td class="mono">${esc(String(id).slice(0, 8))}</td>
-            <td class="num muted">${esc(o.order_datetime)}</td>
-            <td class="mono strong">${esc(o.symbol)}</td>
-            <td class="${o.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(o.action)}</td>
-            <td class="r num">${int(o.quantity)}</td>
-            <td class="r num">${num(o.price)}</td>
-            <td><span class="status ${orderKind(o.status)}">${esc(o.status)}</span></td>
-            <td class="r">${live
-                ? `<button onclick="cancelOne('${esc(id)}')" class="btn sm danger">Cancel</button>`
-                : '<span class="faint">—</span>'}</td>
-        </tr>`;
+    /* An order sent as part of a larger request sits under its parent, which
+     * is not a broker order itself: its row adds up its parts (server side). */
+    const parents = ordersShown.parents || {};
+    const parts = {};
+    const entries = [];
+    for (const o of orders) {
+        const pid = o.parent_id;
+        if (pid && parents[pid]) {
+            if (!parts[pid]) { parts[pid] = []; entries.push({ parent: pid, ...parents[pid] }); }
+            parts[pid].push(o);
+        } else {
+            entries.push(o);
+        }
+    }
+    entries.sort((a, b) => String(b.order_datetime).localeCompare(String(a.order_datetime)));
+    tbody.innerHTML = entries.map(e => {
+        if (!e.parent) {
+            return orderRow(e.id || e.ordno || '', e, CANCELLABLE.has(String(e.status)) ? [e.id] : [], '');
+        }
+        const open = openParents.has(e.parent);
+        const live = parts[e.parent].filter(o => CANCELLABLE.has(String(o.status))).map(o => o.id);
+        return orderRow(e.parent, e, live, open ? 'parent-row open' : 'parent-row')
+            + (open ? parts[e.parent].map(o => orderRow(o.id || o.ordno || '', o,
+                  CANCELLABLE.has(String(o.status)) ? [o.id] : [], 'child-row')).join('') : '');
     }).join('');
+}
+
+/* One row of the orders table; `cancel` is the order ids its Cancel button pulls back. */
+function orderRow(id, o, cancel, cls) {
+    const parent = cls.startsWith('parent-row');
+    const qty = parent ? `${int(o.filled_quantity)}/${int(o.quantity)}` : int(o.quantity);
+    const caret = parent ? (cls.includes('open') ? '▾' : '▸') : '';
+    return `<tr class="${cls}${parent ? ' clickable' : ''}"${parent
+            ? ` data-parent="${esc(id)}" onclick="toggleParent(this.dataset.parent)" title="Sent as several orders; click to show them"` : ''}>
+        <td class="mono"><span class="caret">${caret}</span>${esc(String(id).slice(0, 8))}</td>
+        <td class="num muted">${esc(o.order_datetime)}</td>
+        <td class="mono strong">${esc(o.symbol)}</td>
+        <td class="${o.action === 'BUY' ? 'side-buy' : 'side-sell'}">${esc(o.action)}</td>
+        <td class="r num">${qty}</td>
+        <td class="r num">${num(o.price)}</td>
+        <td><span class="status ${orderKind(o.status)}">${esc(o.status)}</span></td>
+        <td class="r">${cancel.length
+            ? `<button onclick="event.stopPropagation(); cancelOrders(${esc(JSON.stringify(cancel))})" class="btn sm danger">Cancel</button>`
+            : '<span class="faint">—</span>'}</td>
+    </tr>`;
+}
+
+async function cancelOrders(ids) {
+    if (ids.length === 1) return cancelOne(ids[0]);
+    if (!confirm(`Cancel the ${ids.length} open parts of this order?`)) return;
+    for (const id of ids) {
+        try {
+            const res = await api(`/api/v1/broker/orders/${encodeURIComponent(id)}`,
+                                  { method: 'DELETE' });
+            if (res.status !== 'CANCELLED') {
+                toast(`${id.slice(0, 8)}: ${res.status}${res.message ? ` (${res.message})` : ''}`, 'warn');
+            }
+        } catch (e) { toast(`${id.slice(0, 8)}: ${e.message}`, 'error'); }
+    }
+    loadOrders(); loadManualOrders();
 }
 
 async function cancelOne(orderId) {
@@ -1501,7 +1556,7 @@ async function submitOrder(event) {
         action: document.getElementById('ordAction').value,
         price: Number(document.getElementById('ordPrice').value),
         quantity: Number(document.getElementById('ordQty').value),
-        odd_lot: document.getElementById('ordLot').value === '1',
+        lot: document.getElementById('ordLot').value,
         confirm: true,
     };
     if (!confirm(`${payload.action} ${payload.quantity} share(s) of ` +

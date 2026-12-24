@@ -6,6 +6,8 @@ from typing import List
 
 import pandas as pd
 import shioaji as sj
+from cjtrade.pkgs.brokers._twse import LOT_SIZE
+from cjtrade.pkgs.brokers._twse import to_wire_quantity
 from cjtrade.pkgs.brokers.base_broker_api import *
 from cjtrade.pkgs.db.db_api import *
 from cjtrade.pkgs.models.kbar import *
@@ -13,6 +15,7 @@ from cjtrade.pkgs.models.order import *
 from cjtrade.pkgs.models.product import *
 from cjtrade.pkgs.models.quote import BidAsk
 from cjtrade.pkgs.models.rank_type import *
+from cjtrade.pkgs.venue import rules_for
 
 
 ##### Cjtrade -> Shioaji #####
@@ -73,6 +76,17 @@ ORDER_LOT_MAP = {
     OrderLot.IntraDayOdd: sj.StockOrderLot.IntradayOdd,
     OrderLot.Common: sj.StockOrderLot.Common,
 }
+
+# Shioaji counts lots (張) for Common and Fixing (定盤) orders and their deals,
+# shares for the odd-lot books; CJTrade counts shares.
+_LOT_BOOKS = (sj.StockOrderLot.Common.value, sj.StockOrderLot.Fixing.value)
+
+
+def _to_shares(sj_quantity, sj_lot) -> int:
+    """A Shioaji order or deal quantity in shares."""
+    lot = getattr(sj_lot, "value", sj_lot)
+    return int(sj_quantity or 0) * (LOT_SIZE if lot in _LOT_BOOKS else 1)
+
 
 # Since the conversion from sj to cj loses information, we need to keep a mapping
 # between cj Order IDs and sj Order objects to track order status
@@ -146,7 +160,7 @@ def _from_sinopac_order(sj_order: sj.StockOrder, sj_contract: sj.Contract) -> Or
         product=product,
         action=action,
         price=sj_order.price,
-        quantity=sj_order.quantity,
+        quantity=_to_shares(sj_order.quantity, sj_order.order_lot),
         price_type=price_type,
         order_type=order_type,
         order_lot=order_lot,
@@ -253,12 +267,12 @@ def _from_sinopac_product(sj_contract) -> Product:
         raise ValueError(f"Cannot convert Shioaji contract to Product: {e}") from e
 
 
-def _deal_to_dict(deal) -> Dict[str, Any]:
-    """One shioaji fill as plain JSON-ready values: seq, price, quantity, ts."""
+def _deal_to_dict(deal, sj_lot=None) -> Dict[str, Any]:
+    """One shioaji fill as plain JSON-ready values: seq, price, quantity (shares), ts."""
     return {
         "seq": str(getattr(deal, "seq", "")),
         "price": float(getattr(deal, "price", 0) or 0),
-        "quantity": int(getattr(deal, "quantity", 0) or 0),
+        "quantity": _to_shares(getattr(deal, "quantity", 0), sj_lot),
         "ts": getattr(deal, "ts", None),
     }
 
@@ -287,13 +301,14 @@ def _from_sinopac_result(sj_result) -> OrderResult:
     # DealsView is not JSON serializable", so the caller saw an error for an
     # order that had in fact been placed.
     sj_status = sj_result.status.status
+    sj_lot = getattr(getattr(sj_result, "order", None), "order_lot", None)
     return OrderResult(
         status=cj_status,
         message="",
         metadata={
             "broker": "sinopac",
             "raw_status": str(getattr(sj_status, "value", sj_status)),
-            "deals": [_deal_to_dict(d) for d in (getattr(sj_result.status, "deals", None) or [])],
+            "deals": [_deal_to_dict(d, sj_lot) for d in (getattr(sj_result.status, "deals", None) or [])],
         },
         linked_order=getattr(sj_result.status, "id", "")
     )
@@ -307,6 +322,8 @@ def _from_sinopac_result(sj_result) -> OrderResult:
 # derived time_in_force); StockOrder only drops Order's futures-only `octype`,
 # which was never passed.
 def _to_sinopac_order(api, cj_order: Order) -> sj.StockOrder:
+    if error := rules_for(cj_order.product).validate(cj_order):
+        raise ValueError(error)
     try:
         action = ACTION_MAP[cj_order.action]
         price_type = PRICE_TYPE_MAP[cj_order.price_type]
@@ -317,7 +334,7 @@ def _to_sinopac_order(api, cj_order: Order) -> sj.StockOrder:
 
     return sj.StockOrder(
         price=cj_order.price,
-        quantity=cj_order.quantity,
+        quantity=to_wire_quantity(cj_order),
         action=action,
         price_type=price_type,
         order_type=order_type,
@@ -337,6 +354,13 @@ def _to_sinopac_product(api, cj_product: Product) -> sj.Contract:
             f"Cannot resolve Sinopac contract: "
             f"{cj_product.type}.{cj_product.exchange}.{cj_product.symbol}"
         ) from e
+
+
+def _check_lot_size(contract, cj_order: Order) -> None:
+    """Refuse a board-lot order on a listing whose lot is not LOT_SIZE shares."""
+    unit = int(getattr(contract, "unit", 0) or 0)
+    if cj_order.order_lot == OrderLot.Common and unit not in (0, LOT_SIZE):
+        raise ValueError(f"{cj_order.product.symbol} trades in lots of {unit}, only {LOT_SIZE} is supported")
 
 
 def _to_sinopac_ranktype(cj_rank_type: RankType) -> sj.ScannerType:

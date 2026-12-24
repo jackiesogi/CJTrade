@@ -769,3 +769,96 @@ class TestThreads:
 
         assert "r1" in eng._open
         assert seen == [loop_thread]
+
+
+class TestParentOrders:
+    """A bot order one exchange order cannot carry goes out as children."""
+
+    @staticmethod
+    def sell(qty=1200, order_id="p1"):
+        it = intent(action=OrderAction.SELL, qty=qty, price=100.0, order_id=order_id)
+        it.order.order_lot = OrderLot.IntraDayOdd        # the bot's placeholder
+        return it
+
+    @staticmethod
+    def holding(broker, qty=1200, g=None):
+        return engine(broker, gate=g, holdings={"Bot_A": {"2330": (qty, 90.0)}})
+
+    def test_a_sell_of_1200_goes_out_as_a_board_lot_and_200_odd_shares(self):
+        broker = FakeBroker(OrderStatus.FILLED)
+        report = run(self.holding(broker).execute(self.sell()))
+        assert [(o.quantity, o.order_lot, o.parent_id) for o in broker.placed] == \
+            [(1000, OrderLot.Common, "p1"), (200, OrderLot.IntraDayOdd, "p1")]
+        ev = report.event
+        assert (ev.order_id, ev.new_status, ev.filled_quantity, ev.filled_price) == \
+            ("p1", OrderStatus.FILLED, 1200, 100.0)
+
+    def test_a_refused_child_leaves_its_sibling_and_the_parent_says_why(self):
+        broker = FakeBroker(OrderStatus.FILLED)
+        placed = broker.place_order
+
+        def place(order):
+            if order.order_lot == OrderLot.Common:
+                broker.placed.append(order)
+                return result(OrderStatus.REJECTED, linked=order.id, message="over the limit")
+            return placed(order)
+        broker.place_order = place
+        ev = run(self.holding(broker).execute(self.sell())).event
+        assert (ev.new_status, ev.filled_quantity) == (OrderStatus.CANCELLED, 200)
+        assert "1000 refused: over the limit" in ev.message
+
+    def test_the_bot_hears_the_parent_once_its_last_child_resolves(self):
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = self.holding(broker)
+        first = run(eng.execute(self.sell())).event
+        board, odd = (o.id for o in broker.placed)
+        broker.trades = [SimpleNamespace(id=board, status="FILLED", filled_quantity=1000,
+                                         filled_value=100_000.0),
+                         SimpleNamespace(id=odd, status="COMMITTED_WAIT_MATCHING")]
+        (partial,) = run(eng.poll_open_orders(T1))
+        broker.trades[1] = SimpleNamespace(id=odd, status="FILLED", filled_quantity=200,
+                                           filled_value=20_000.0)
+        (done,) = run(eng.poll_open_orders(T1))
+        assert [(e.order_id, e.new_status, e.filled_quantity)
+                for e in (first, partial.event, done.event)] == [
+            ("p1", OrderStatus.COMMITTED_WAIT_MATCHING, 0),
+            ("p1", OrderStatus.PARTIAL, 1000),
+            ("p1", OrderStatus.FILLED, 1200)]
+
+    def test_cancelling_open_orders_cancels_every_child(self):
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = self.holding(broker)
+        run(eng.execute(self.sell()))
+        (report,) = run(eng.cancel_open_orders(T1))
+        assert sorted(broker.cancelled) == sorted(o.id for o in broker.placed)
+        assert (report.event.order_id, report.event.new_status) == ("p1", OrderStatus.CANCELLED)
+
+    def test_a_split_order_counts_once_against_the_per_bar_limit(self):
+        g = gate(max_orders_per_bar=1)
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        run(self.holding(broker, g=g).execute(self.sell()))
+        assert len(broker.placed) == 2
+        assert g.check("Bot_A", "2330", "SELL", 1, 100.0) == "Bot_A already sent 1 order(s) this bar"
+
+    def test_a_buy_that_splits_must_afford_every_child_s_commission(self):
+        # 1,001 @ 10 is 10,030 as one order, 10,050 as 1,000 + 1: NT$20 minimum each.
+        broker = FakeBroker(OrderStatus.FILLED)
+        it = intent(qty=1001, price=10.0)
+        ev = run(engine(broker, budget=10_040.0).execute(it)).event
+        assert ev.new_status == OrderStatus.REJECTED
+        assert "needs 10,050" in ev.message
+        assert broker.placed == []
+
+    def test_a_bot_stopped_while_a_child_is_out_sends_no_further_child(self):
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = self.holding(broker)
+        placed = broker.place_order
+        def place(order):
+            eng.fence("Bot_A")              # the operator stops the bot meanwhile
+            return placed(order)
+        broker.place_order = place
+        ev = run(eng.execute(self.sell())).event
+        assert [o.quantity for o in broker.placed] == [1000]
+        assert broker.cancelled == [broker.placed[0].id]
+        assert "200 not sent: Bot_A was stopped" in ev.message
+        assert eng.accounts.of("Bot_A")._resting == {}

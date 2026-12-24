@@ -493,7 +493,7 @@ class FubonBrokerAPI(BrokerAPIBase):
             order_id=cj_id,
             symbol=str(getattr(result, "stock_no", "") or ""),
             action=OrderAction(action) if action in ("BUY", "SELL") else None,
-            quantity=fx.to_cj_quantity(result, qty_shares),
+            quantity=int(qty_shares or 0),
             price=float(getattr(result, "after_price", None) or getattr(result, "price", None)
                         or getattr(result, "filled_price", 0) or 0.0),
             old_status=old,
@@ -556,7 +556,7 @@ class FubonBrokerAPI(BrokerAPIBase):
             status = OrderStatus.FILLED if working and total >= working else OrderStatus.PARTIAL
             ref = known if known is not None else content
             self._emit(cj_id, ref, status,
-                       filled_qty=fx.to_cj_quantity(ref, fill_shares),
+                       filled_qty=fill_shares,
                        filled_price=fx.to_number(getattr(content, "filled_price", None)) or None,
                        kind="fill", raw=content)
         except Exception as e:  # noqa: BLE001
@@ -607,7 +607,7 @@ class FubonBrokerAPI(BrokerAPIBase):
 
     def buy_stock(self, symbol: str, quantity: int, price: float, intraday_odd: bool = True,
                   opt_field: dict = None) -> OrderResult:
-        """Limit buy, ROD. Odd lots (shares) by default; ``intraday_odd=False`` for lots.
+        """Limit buy, ROD. `quantity` is in shares; ``intraday_odd=False`` sends whole lots.
 
         Warnings
         --------
@@ -617,7 +617,7 @@ class FubonBrokerAPI(BrokerAPIBase):
 
     def sell_stock(self, symbol: str, quantity: int, price: float, intraday_odd: bool = True,
                    opt_field: dict = None) -> OrderResult:
-        """Limit sell, ROD. Odd lots (shares) by default; ``intraday_odd=False`` for lots.
+        """Limit sell, ROD. `quantity` is in shares; ``intraday_odd=False`` sends whole lots.
 
         Warnings
         --------

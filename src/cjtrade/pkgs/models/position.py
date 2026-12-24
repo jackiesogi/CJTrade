@@ -13,7 +13,7 @@ class Position:
     symbol : str
         Ticker.
     quantity : int
-        Held quantity; ``__str__`` reports it as ``quantity * 1000`` shares.
+        Shares held.
     avg_cost : float
         Average cost.
     current_price : float
@@ -31,7 +31,7 @@ class Position:
     unrealized_pnl: float = 0.0  # Unrealized profit/loss
 
     def __str__(self) -> str:
-        return (f"Hold {self.quantity * 1000} shares of {self.symbol} with avg cost {self.avg_cost}")
+        return (f"Hold {self.quantity} shares of {self.symbol} with avg cost {self.avg_cost}")
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the position as a dict."""

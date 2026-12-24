@@ -70,6 +70,7 @@ from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
+from cjtrade.pkgs.models.order import resting
 from cjtrade.pkgs.models.position import Position
 from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.models.quote import BidAsk
@@ -390,10 +391,7 @@ def is_resting(status: OrderStatus) -> bool:
     leaving it in limbo. Being wrongly done is recoverable; being wrongly
     pending is not.
     """
-    return status in (OrderStatus.PLACED,
-                      OrderStatus.COMMITTED_WAIT_MARKET_OPEN,
-                      OrderStatus.COMMITTED_WAIT_MATCHING,
-                      OrderStatus.PARTIAL)
+    return resting(status)
 
 
 def event_type_for(status: OrderStatus) -> EventType:

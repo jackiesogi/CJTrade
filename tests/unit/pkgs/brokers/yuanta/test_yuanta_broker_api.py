@@ -253,7 +253,7 @@ class TestOrders:
         assert mod.get_cj_order_id_from_db(conn=api.db, bkr_order_id="2026/11/27:H00001") == r.linked_order
 
     def test_a_board_lot_market_order_is_sent_in_lots_at_market(self, api):
-        api.place_order(order(order_lot=OrderLot.Common, quantity=2, price_type=PriceType.MKT,
+        api.place_order(order(order_lot=OrderLot.Common, quantity=2000, price_type=PriceType.MKT,
                               price=None, order_type=OrderType.IOC))
         sent = next(c[1] for c in api.trader.calls if c[0] == "SendStockOrder")
         assert (sent.APCode, sent.OrderQty, sent.PriceFlag, sent.Price, sent.Time_in_force) == \
@@ -311,6 +311,16 @@ class TestReports:
         api.trader.push_report(NS(**{**vars(fill), "OrderQty": 3}))
         assert [e.new_status for e in events] == [OrderStatus.PARTIAL, OrderStatus.FILLED]
         assert [e.filled_quantity for e in events] == [2, 3] and events[1].filled_value == 2997.0
+
+    def test_board_lot_fills_are_counted_in_shares(self, api, world):
+        events = []
+        api.register_order_callback(events.append)
+        r = api.buy_stock("2330", 2000, 1000.0, intraday_odd=False)
+        fill = NS(RptType=yx.RPT_STOCK_FILL, BasketNo=r.linked_order, OrderNo="H00001", OrderDate=DAY,
+                  CompanyNo="2330", BS="B", Price=999.0, OrderQty=1000, APCode=0, OrderStatus=8)
+        api.trader.push_report(fill)
+        assert [(e.new_status, e.filled_quantity, e.quantity) for e in events] == \
+            [(OrderStatus.PARTIAL, 1000, 2000)]
 
     def test_order_reports_carry_cancel_and_failure(self, api):
         events = []

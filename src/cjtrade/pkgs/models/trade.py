@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from typing import Any
 from typing import Dict
+from typing import Optional
 
 @dataclass
 class Trade:
@@ -16,7 +17,7 @@ class Trade:
     action, status, order_type, price_type : str
         String forms of the order's enums.
     quantity : int
-        Order quantity.
+        Order quantity in shares, board lot or not.
     price : float
         Order price.
     order_lot : int
@@ -28,13 +29,15 @@ class Trade:
     ordno : str
         Broker order number.
     filled_quantity : int
-        How much of the order has executed so far, in the order's units.
+        How much of the order has executed so far, in shares.
     filled_value : float
         Sum of price x quantity over those executions. With filled_quantity
         it gives the average execution price, which need not be the order's
         limit price. 0 with a nonzero filled_quantity means the broker does
         not report execution prices (Yuanta); readers then value the
         executions at the order's price.
+    parent_id : str, optional
+        The larger request this order was sent as part of, if any.
     """
     id: str
     symbol: str
@@ -50,6 +53,7 @@ class Trade:
     ordno: str
     filled_quantity: int = 0
     filled_value: float = 0.0
+    parent_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the trade as a dict."""
@@ -68,4 +72,5 @@ class Trade:
             "ordno": self.ordno,
             "filled_quantity": self.filled_quantity,
             "filled_value": self.filled_value,
+            "parent_id": self.parent_id,
         }

@@ -79,7 +79,9 @@ def _order_from_payload(payload: dict) -> Order:
         created_at=datetime.fromisoformat(payload.get("created_at")),
         # The caller's id, kept so client and server talk about the same order.
         id=payload.get("id"),
-        opt_field=payload.get("opt_field"),
+        lot_policy=payload.get("lot_policy") or "auto",
+        parent_id=payload.get("parent_id"),
+        opt_field=payload.get("opt_field") or {},
     )
 
 

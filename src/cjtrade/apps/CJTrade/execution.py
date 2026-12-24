@@ -7,6 +7,10 @@ Usage::
 """
 import asyncio
 import time
+import uuid
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import replace
 from datetime import datetime
 
 from cjtrade.apps.CJTrade import protocol
@@ -18,8 +22,11 @@ from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.event import OrderEvent
 from cjtrade.pkgs.models.order import Order
+from cjtrade.pkgs.models.order import OrderLot
 from cjtrade.pkgs.models.order import OrderStatus
 from cjtrade.pkgs.risk import RiskGate
+from cjtrade.pkgs.venue import aggregate_status
+from cjtrade.pkgs.venue import rules_for
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log = get_logger("engine")
@@ -30,6 +37,15 @@ log_risk = get_logger("engine.risk")
 UNLISTED_POLLS = 3
 
 NOTHING = (0, 0.0)               # (quantity, value) executed by an order never placed
+
+
+@dataclass
+class _Parent:
+    """A bot order sent as several children; what the bot hears about."""
+    bot_id: str
+    order: Order
+    children: dict[str, Order] = field(default_factory=dict)    # id -> child, in send order
+    last: tuple | None = None                                    # (status, filled) last reported
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -89,6 +105,10 @@ class ExecutionEngine:
         self._placing: dict[str, str] = {}
         # Every order id this run has sent, so none is sent twice.
         self._seen_ids: set[str] = set()
+        # Bot orders sent as several children, by the bot's order id, and the
+        # children the broker refused.
+        self._parents: dict[str, _Parent] = {}
+        self._rejected: set[str] = set()
 
     async def execute(self, intent: OrderIntent) -> OrderReport:
         if self._closed or intent.bot_id in self._fenced:
@@ -107,16 +127,114 @@ class ExecutionEngine:
         refusal = await self._refuse(intent)
         if refusal is not None:
             return refusal
-        self._seen_ids.add(intent.order.id)
+        order = intent.order
+        try:
+            slices = rules_for(order.product).split(order.quantity, order.product,
+                                                    order.lot_policy)
+        except ValueError as e:
+            log_risk.warning("refused %s %s x%d for %s: %s", order.action.value,
+                             order.product.symbol, order.quantity, intent.bot_id, e,
+                             extra=at(order.created_at))
+            return await self._broker_report(intent, OrderStatus.REJECTED, NOTHING, str(e))
+        self._seen_ids.add(order.id)
         bot = intent.bot_id
-        # Reserved from here, so a second intent cannot spend the same cash.
-        self.accounts.of(bot).hold(intent.order.id, intent.order)
-        self._owner[intent.order.id] = bot
         self._in_flight[bot] = self._in_flight.get(bot, 0) + 1
         try:
+            if len(slices) > 1:
+                return await self._execute_parent(intent, slices)
+            order.order_lot = slices[0].order_lot
+            # Reserved from here, so a second intent cannot spend the same cash.
+            self.accounts.of(bot).hold(order.id, order)
+            self._owner[order.id] = bot
             return await self._execute_via_broker(intent)
         finally:
             self._in_flight[bot] -= 1
+
+    # ── parent orders ─────────────────────────────────────────────────────────
+    # A request one exchange order cannot carry (2,500 shares on TWSE) goes out
+    # as children (2,000 board + 500 odd), each a real order with parent_id
+    # set. The bot hears about the parent only, with its children's totals.
+
+    async def _execute_parent(self, intent: OrderIntent, slices) -> OrderReport:
+        parent, bot = intent.order, intent.bot_id
+        children = [replace(parent, id=uuid.uuid4().hex, quantity=s.quantity,
+                            order_lot=s.order_lot, parent_id=parent.id,
+                            lot_policy="board" if s.order_lot == OrderLot.Common else "odd",
+                            opt_field=dict(parent.opt_field))
+                    for s in slices]
+        self._parents[parent.id] = _Parent(bot, parent, {c.id: c for c in children})
+        sub = self.accounts.of(bot)
+        # Every child reserved before any is sent, so nothing else spends it meanwhile.
+        for child in children:
+            sub.hold(child.id, child)
+            self._owner[child.id] = bot
+            self._seen_ids.add(child.id)
+        if self.gate is not None:
+            # Counted once against the per-bar and duplicate checks.
+            self.gate.record_submitted(bot, parent.product.symbol, parent.action.value,
+                                       parent.quantity, parent.price)
+        refused = []
+        for child in children:
+            if self._closed or bot in self._fenced:
+                # Stopped while an earlier child was out: the rest stay unsent.
+                sub.release(child.id)
+                refused.append(f"{child.quantity} not sent: {bot} was stopped")
+                continue
+            self._placing[child.id] = bot
+            try:
+                report = await self._place(replace(intent, order=child))
+            finally:
+                self._placing.pop(child.id, None)
+            if report.event.new_status == OrderStatus.REJECTED:
+                refused.append(f"{child.quantity} refused: {report.event.message}")
+        if self._closed or bot in self._fenced:
+            for child_id in [cid for cid in self._parents[parent.id].children if cid in self._open]:
+                await self._cancel_late(child_id, self._open[child_id][1])
+        message = f"sent as {len(children)} orders" + "".join(f"; {r}" for r in refused)
+        return await self._parent_report(parent.id, message)
+
+    def _child_status(self, child_id: str, child: Order) -> OrderStatus:
+        if child_id in self._open or child_id in self._placing:
+            return OrderStatus.COMMITTED_WAIT_MATCHING
+        if child_id in self._rejected:
+            return OrderStatus.REJECTED
+        done = self._executed(child_id)[0]
+        return OrderStatus.FILLED if done >= child.quantity else OrderStatus.CANCELLED
+
+    async def _parent_report(self, parent_id: str, message: str,
+                             timestamp: datetime | None = None) -> OrderReport | None:
+        """The parent's report from its children; None if nothing changed since the last."""
+        p = self._parents.get(parent_id)
+        if p is None:
+            return None
+        statuses = [self._child_status(cid, c) for cid, c in p.children.items()]
+        executed = [self._executed(cid) for cid in p.children]
+        filled = (sum(q for q, _ in executed), sum(v for _, v in executed))
+        status = aggregate_status(statuses, filled[0], p.order.quantity)
+        if (status, filled[0]) == p.last:
+            return None
+        p.last = (status, filled[0])
+        if not protocol.is_resting(status):
+            del self._parents[parent_id]
+        return await self._broker_report(OrderIntent(bot_id=p.bot_id, order=p.order),
+                                         status, filled, message, timestamp=timestamp)
+
+    async def _report(self, bot_id: str, order: Order, status: OrderStatus,
+                      message: str, timestamp: datetime | None = None) -> OrderReport | None:
+        """An order's report, or its parent's when it is a child (None once the parent ended)."""
+        if order.parent_id is not None:
+            return await self._parent_report(order.parent_id, message, timestamp)
+        return await self._broker_report(OrderIntent(bot_id=bot_id, order=order), status,
+                                         self._executed(order.id), message, timestamp=timestamp)
+
+    def _record_submitted(self, bot_id: str, order: Order, order_id: str) -> None:
+        if self.gate is None:
+            return
+        args = (bot_id, order.product.symbol, order.action.value, order.quantity, order.price)
+        if order.parent_id is not None:
+            self.gate.track(order_id, *args)        # its parent was counted
+        else:
+            self.gate.record_submitted(*args, order_id=order_id)
 
     def fence(self, bot_id: str | None = None) -> None:
         """Refuse new orders from `bot_id`, or from every bot with None."""
@@ -159,7 +277,12 @@ class ExecutionEngine:
                                      order.action.value, order.quantity, order.price)
         if reason is None:
             sub = self.accounts.of(intent.bot_id)
-            reason = (sub.admit(order) if sub is not None
+            try:
+                parts = [s.quantity for s in rules_for(order.product).split(
+                    order.quantity, order.product, order.lot_policy)]
+            except ValueError:
+                parts = None        # execute() refuses it with the reason
+            reason = (sub.admit(order, parts) if sub is not None
                       else f"{intent.bot_id} has no SubAccount in this run")
         if reason is None:
             return None
@@ -213,10 +336,7 @@ class ExecutionEngine:
                   order_id[:8], why, extra=at(order.created_at))
         self._open[order_id] = (intent.bot_id, order)
         self._uncertain.add(order_id)
-        if self.gate is not None:
-            self.gate.record_submitted(intent.bot_id, order.product.symbol,
-                                       order.action.value, order.quantity,
-                                       order.price, order_id=order_id)
+        self._record_submitted(intent.bot_id, order, order_id)
         # PLACED, a resting status, so the bot holds the symbol as it does
         # for any order still at the broker. UNKNOWN would end the order in
         # the bot's eyes and let it send another while this one may be live.
@@ -302,6 +422,7 @@ class ExecutionEngine:
             result = await asyncio.to_thread(self.client.place_order, order)
         except ValueError as e:
             # The server answered and said no (ArenaXMiddleWare.place_order).
+            self._rejected.add(order.id)
             self._note_outcome(order.id, OrderStatus.REJECTED)
             return await self._broker_report(intent, OrderStatus.REJECTED, NOTHING, str(e))
         except Exception as e:
@@ -318,6 +439,11 @@ class ExecutionEngine:
         if order_id != order.id:
             self.accounts.of(intent.bot_id).rekey(order.id, order_id)
             self._owner[order_id] = intent.bot_id
+            if order.parent_id in self._parents:
+                siblings = self._parents[order.parent_id].children
+                siblings[order_id] = siblings.pop(order.id)
+        if result.status == OrderStatus.REJECTED:
+            self._rejected.add(order_id)
         if result.status == OrderStatus.UNKNOWN:
             # The broker answered but could not say: Sinopac returns UNKNOWN
             # for an order it accepted and could not record. As live as a
@@ -328,10 +454,8 @@ class ExecutionEngine:
         if protocol.is_resting(result.status):
             self._open[order_id] = (intent.bot_id, order)
 
-        if self.gate is not None and result.status != OrderStatus.REJECTED:
-            self.gate.record_submitted(intent.bot_id, order.product.symbol,
-                                       order.action.value, order.quantity,
-                                       order.price, order_id=order_id)
+        if result.status != OrderStatus.REJECTED:
+            self._record_submitted(intent.bot_id, order, order_id)
         self._note_outcome(order_id, result.status)
 
         return await self._broker_report(intent, result.status,
@@ -371,12 +495,11 @@ class ExecutionEngine:
                 continue
             if self._open.pop(trade.id, None) is None:
                 continue            # settled meanwhile on the worker thread
+            if status == OrderStatus.REJECTED:
+                self._rejected.add(trade.id)
             self._note_outcome(trade.id, status)
-            reports.append(await self._broker_report(
-                OrderIntent(bot_id=bot_id, order=order), status,
-                self._executed(trade.id),
-                "resolved on refresh", timestamp=as_of,
-            ))
+            if report := await self._report(bot_id, order, status, "resolved on refresh", as_of):
+                reports.append(report)
 
         # An order we are waiting on that the broker does not list at all is
         # gone, and no further poll will ever say so. Report it rather than
@@ -408,11 +531,9 @@ class ExecutionEngine:
                     self._note_outcome(order_id, OrderStatus.UNKNOWN)
                 log.warning("order %s no longer listed by broker, "
                             "reporting UNKNOWN", order_id[:8], extra=at(as_of))
-                reports.append(await self._broker_report(
-                    OrderIntent(bot_id=bot_id, order=order),
-                    OrderStatus.UNKNOWN, self._executed(order_id),
-                    "broker no longer lists this order", timestamp=as_of,
-                ))
+                if report := await self._report(bot_id, order, OrderStatus.UNKNOWN,
+                                                "broker no longer lists this order", as_of):
+                    reports.append(report)
         return reports
 
     async def cancel_open_orders(self, as_of: datetime | None,
@@ -465,10 +586,8 @@ class ExecutionEngine:
             else:
                 log.warning("cancel %s answered %s; capital stays reserved",
                             order_id[:8], status.value, extra=at(as_of))
-                reports.append(await self._broker_report(
-                    OrderIntent(bot_id=bot_id, order=order), status,
-                    self._executed(order_id), message, timestamp=as_of,
-                ))
+                if report := await self._report(bot_id, order, status, message, as_of):
+                    reports.append(report)
 
         if settled:
             # A cancelled order may have filled in part first, and a cancel
@@ -483,10 +602,8 @@ class ExecutionEngine:
             self._note_outcome(order_id, status)
             # After booking, so the cash and position it carries are the
             # ledger's as this pass leaves it.
-            reports.append(await self._broker_report(
-                OrderIntent(bot_id=bot_id, order=order), status,
-                self._executed(order_id), message, timestamp=as_of,
-            ))
+            if report := await self._report(bot_id, order, status, message, as_of):
+                reports.append(report)
 
         # Scoped to what this call was asked to cancel. Unscoped, stopping one
         # bot would report every other bot's live orders as a failure.

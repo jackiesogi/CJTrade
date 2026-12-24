@@ -152,14 +152,21 @@ value, use `state`.
 |---|---|
 | `buy()` | as many shares as the risk budget allows: 20% of `account.equity` at this bar's close |
 | `buy(100)` | exactly 100 shares |
+| `buy(2000)` | exactly 2,000 shares, sent as 2 board lots |
 | `buy(amount=10_000)` | about NT$10,000 worth, whole shares, rounded down |
 | `buy(price=250.0)` | a limit at 250 instead of this bar's close (combine with any of the above) |
 | `sell()` | everything this bot holds |
 | `sell(50)` | exactly 50 shares |
 | `hold("reason")` | nothing this bar, and why |
 
-Every order is a limit ROD order for intraday odd lots, priced at the bar's
-close unless you pass `price=`. `reason="..."` on `buy` or `sell` is shown in
+Every order is a limit ROD order, priced at the bar's close unless you pass
+`price=`. Sizes are always shares. Whole lots of 1,000 go to the board-lot
+(整股) book and the rest as an intraday odd lot (盤中零股), so a size one order
+cannot carry goes out as several: `buy(2500)` sends 2,000 as board lots and
+500 as an odd lot, and the bot hears one result for the whole request.
+`lot="board"` or `lot="odd"` sends it all to one book; a size that book cannot
+take (`buy(1500, lot="board")`) is refused, and the last decision says why.
+`reason="..."` on `buy` or `sell` is shown in
 the bot's history and the run log. A decision whose size comes out as 0 (not
 enough cash for one share, or `sell()` with nothing held) is dropped, and the
 last decision says so.

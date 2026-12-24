@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import Optional
 
 from .product import Product
 
@@ -50,6 +51,19 @@ class OrderStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+_RESTING = frozenset((OrderStatus.PLACED, OrderStatus.COMMITTED_WAIT_MARKET_OPEN,
+                      OrderStatus.COMMITTED_WAIT_MATCHING, OrderStatus.PARTIAL))
+
+
+def resting(status: OrderStatus) -> bool:
+    """Whether the broker still has the order, with nothing final decided.
+
+    Anything else, UNKNOWN included, counts as ended: being wrongly done is
+    recoverable, being wrongly pending is not.
+    """
+    return status in _RESTING
+
+
 # PARTIALLY ALIGNED WITH SINOPAC
 # order = api.Order(
 #     price=17,
@@ -75,19 +89,25 @@ class Order:
     price : float
         Order price.
     quantity : int
-        Order quantity.
+        Shares, whatever `order_lot` is: one board lot is 1000. An adapter
+        converts to its broker's unit, and back, at the wire.
     price_type : PriceType
         LMT or MKT.
     order_type : OrderType
         Time in force, e.g. ROD.
     order_lot : OrderLot
-        Common or intraday odd lot.
+        Which book it goes to: board lot (整股) or intraday odd lot (盤中零股).
     id : str
         CJ order id; a random uuid4 hex by default.
     created_at : datetime
         Creation time as a naive UTC+8 datetime.
     broker : str
         Broker name, ``'na'`` by default.
+    lot_policy : str
+        How a request larger than one order splits: 'auto' (whole lots, then
+        odd shares), 'board' or 'odd'.
+    parent_id : str, optional
+        On an order sent as part of a larger request, that request's id.
     opt_field : dict
         Optional broker-specific fields.
 
@@ -112,6 +132,9 @@ class Order:
     # created_at: datetime = field(default_factory=datetime.utcnow)
 
     broker: str = 'na'
+
+    lot_policy: str = "auto"              # how a parent splits: auto | board | odd
+    parent_id: Optional[str] = None       # set on a child: the parent order it is part of
 
     # Optional custom field for broker-specific usage
     opt_field: Dict[str, Any] = field(default_factory=dict)

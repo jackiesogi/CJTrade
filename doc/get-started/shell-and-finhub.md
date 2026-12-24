@@ -55,7 +55,7 @@ Common commands:
 | `balance` | show cash |
 | `lspos` | list positions with their profit or loss |
 | `lsodr [n]` | list the last orders and their status |
-| `buy <symbol> <price> <quantity>` | place a limit buy (odd lots, so quantity is in shares) |
+| `buy <symbol> <price> <quantity> [0]` | place a limit buy in shares: odd lot, or board lot with `0` (`1000` is one lot) |
 | `sell <symbol> <price> <quantity>` | place a limit sell |
 | `cancel` | cancel every open order |
 | `ohlcv <symbol>` | latest quote |

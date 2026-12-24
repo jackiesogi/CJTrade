@@ -263,7 +263,9 @@ def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
         quantity=int(sig.quantity),
         price_type=PriceType.LMT,
         order_type=OrderType.ROD,
+        # A placeholder: master splits the request by lot_policy and sets each order's book.
         order_lot=OrderLot.IntraDayOdd,
+        lot_policy=sig.lot,
         created_at=bar.timestamp,
         opt_field={"bot_id": bot_id, "session_id": session_id},
     )

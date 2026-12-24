@@ -174,7 +174,7 @@ class TestPosition:
                        current_price=550.0, market_value=2750.0)
         s = str(pos)
         assert "2330" in s
-        assert "5000" in s  # quantity * 1000
+        assert "5 shares" in s
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

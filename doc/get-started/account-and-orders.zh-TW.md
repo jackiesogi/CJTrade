@@ -145,8 +145,8 @@ order = Order(
 result = client.place_order(order)
 ```
 
-!!! warning "`quantity` 的單位取決於 `order_lot`"
-    `OrderLot.IntraDayOdd` 以**股**計算，`OrderLot.Common` 以**張（1,000 股）**計算。在正式帳戶上，`quantity=1` 可能是一股，也可能是一千股。
+!!! warning "`quantity` 一律以股為單位"
+    `OrderLot.IntraDayOdd` 接受 1 到 999 股；`OrderLot.Common` 只接受整張，所以一張是 `quantity=1000`，`quantity=1` 會被拒絕。券商以張計算時，由 adapter 負責換算。
 
 ## 常用呼叫一覽
 

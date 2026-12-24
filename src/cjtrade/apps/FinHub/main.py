@@ -13,6 +13,7 @@ detail.
 """
 import asyncio
 import json
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,11 @@ from cjtrade.apps.FinHub.database import engine as db_engine
 from cjtrade.apps.FinHub.database import get_db
 from cjtrade.pkgs import paths
 from cjtrade.pkgs.logger import get_logger
+from cjtrade.pkgs.models.order import OrderLot
+from cjtrade.pkgs.models.order import OrderStatus
+from cjtrade.pkgs.models.product import Product
+from cjtrade.pkgs.venue import aggregate_status
+from cjtrade.pkgs.venue import rules_for
 from fastapi import Depends
 from fastapi import FastAPI
 from fastapi import HTTPException
@@ -681,10 +687,38 @@ async def broker_account(current_user: models.User = Depends(get_current_user)):
     return await _broker_call(broker_client.account())
 
 
+def _as_order_status(raw) -> OrderStatus:
+    try:
+        return OrderStatus(raw)
+    except ValueError:
+        return OrderStatus.UNKNOWN
+
+
+def _parents_of(orders: list) -> dict:
+    """Parent id -> what the orders sent as its parts add up to."""
+    groups: dict[str, list] = {}
+    for o in orders:
+        if isinstance(o, dict) and o.get("parent_id"):
+            groups.setdefault(o["parent_id"], []).append(o)
+    parents = {}
+    for parent_id, parts in groups.items():
+        quantity = sum(int(p.get("quantity") or 0) for p in parts)
+        filled = sum(int(p.get("filled_quantity") or 0) for p in parts)
+        parents[parent_id] = {
+            "symbol": parts[0].get("symbol"), "action": parts[0].get("action"),
+            "price": parts[0].get("price"), "quantity": quantity, "filled_quantity": filled,
+            "order_datetime": min(str(p.get("order_datetime") or "") for p in parts),
+            "status": aggregate_status([_as_order_status(p.get("status")) for p in parts],
+                                       filled, quantity).value,
+        }
+    return parents
+
+
 @app.get("/api/v1/broker/orders", tags=["Broker"])
 async def broker_orders(current_user: models.User = Depends(get_current_user)):
-    """lsodr."""
-    return {"orders": await _broker_call(broker_client.orders())}
+    """lsodr, plus the parent of each order sent as part of a larger request."""
+    orders = await _broker_call(broker_client.orders())
+    return {"orders": orders, "parents": _parents_of(orders)}
 
 
 @app.get("/api/v1/broker/fills", tags=["Broker"])
@@ -723,7 +757,7 @@ async def broker_clock(current_user: models.User = Depends(get_current_user)):
             "market_open": await _broker_call(broker_client.is_market_open())}
 
 
-@app.post("/api/v1/broker/orders", response_model=schemas.ManualOrderSchema,
+@app.post("/api/v1/broker/orders", response_model=schemas.ManualOrderPlacement,
           tags=["Broker"])
 async def place_manual_order(order_in: schemas.OrderCreate,
                              db: Session = Depends(get_db),
@@ -748,39 +782,78 @@ async def place_manual_order(order_in: schemas.OrderCreate,
             detail="A manual order bypasses the engine's risk gate. "
                    "Set confirm=true to acknowledge.")
 
-    result = await _broker_call(broker_client.place_order(
-        symbol=order_in.symbol.strip().upper(),
-        action=order_in.action,
-        quantity=order_in.quantity,
-        price=order_in.price,
-        odd_lot=order_in.odd_lot,
-        # Tagged, so this order is identifiable in the broker's fill history
-        # as not having come from a bot. The engine filters its own report by
-        # session_id, so an untagged manual fill would be silently excluded
-        # from the run report while still having moved the balance.
-        opt_field={"source": "finhub-manual", "user": current_user.username},
-    ))
+    symbol = order_in.symbol.strip().upper()
+    product = Product(symbol=symbol)
+    lot = order_in.lot or ("odd" if order_in.odd_lot else "board")
+    try:
+        slices = rules_for(product).split(order_in.quantity, product, lot)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    parent_id = uuid.uuid4().hex if len(slices) > 1 else None
 
-    record = models.ManualOrder(
-        owner_id=current_user.id,
-        run_id=supervisor.run_id,
-        order_id=result["order_id"],
-        symbol=order_in.symbol.strip().upper(),
-        action=order_in.action,
-        quantity=order_in.quantity,
-        price=order_in.price,
-        order_lot="IntraDayOdd" if order_in.odd_lot else "Common",
-        status=result["status"],
-        message=result["message"],
-        market_time=_order_time(result.get("placed_at")),
-    )
-    db.add(record)
-    _audit(db, current_user, "MANUAL_ORDER", result["order_id"],
-           f"{order_in.action} {order_in.symbol} x{order_in.quantity} "
-           f"@ {order_in.price} -> {result['status']}")
-    db.commit()
-    db.refresh(record)
-    return record
+    records, unsent = [], ""
+    for s in slices:
+        try:
+            result = await broker_client.place_order(
+                symbol=symbol,
+                action=order_in.action,
+                quantity=s.quantity,
+                price=order_in.price,
+                odd_lot=s.order_lot == OrderLot.IntraDayOdd,
+                # Tagged, so this order is identifiable in the broker's fill history
+                # as not having come from a bot. The engine filters its own report by
+                # session_id, so an untagged manual fill would be silently excluded
+                # from the run report while still having moved the balance.
+                opt_field={"source": "finhub-manual", "user": current_user.username},
+                parent_id=parent_id,
+            )
+        except BrokerError as exc:
+            if not records:
+                safe_action = str(order_in.action).replace("\r", "").replace("\n", "")
+                safe_symbol = str(symbol).replace("\r", "").replace("\n", "")
+                safe_quantity = str(order_in.quantity).replace("\r", "").replace("\n", "")
+                log.exception("Manual order submission failed for %s %s x%s", safe_action, safe_symbol, safe_quantity)
+                raise HTTPException(status_code=502, detail="Broker order submission failed.")
+            # Earlier parts are live at the broker: say so instead of a bare 502,
+            # which invites resending them.
+            left = order_in.quantity - sum(r.quantity for r in records)
+            log.exception("Manual order partially submitted for parent_id=%s; remaining=%s", parent_id, left)
+            unsent = f"; INCOMPLETE, {left} not sent due to broker error"
+            _audit(db, current_user, "MANUAL_ORDER", parent_id,
+                   f"{order_in.action} {symbol} x{left} of {parent_id} not sent due to broker error")
+            db.commit()
+            break
+        record = models.ManualOrder(
+            owner_id=current_user.id,
+            run_id=supervisor.run_id,
+            order_id=result["order_id"],
+            symbol=symbol,
+            action=order_in.action,
+            quantity=s.quantity,
+            price=order_in.price,
+            order_lot=s.order_lot.value,
+            status=result["status"],
+            message=result["message"],
+            market_time=_order_time(result.get("placed_at")),
+        )
+        db.add(record)
+        _audit(db, current_user, "MANUAL_ORDER", result["order_id"],
+               f"{order_in.action} {symbol} x{s.quantity} @ {order_in.price} -> "
+               f"{result['status']}" + (f" (part of {parent_id})" if parent_id else ""))
+        db.commit()                 # each child as it goes: a later one may fail
+        db.refresh(record)
+        records.append(record)
+
+    if parent_id is None:
+        return {"order_id": records[0].order_id, "status": records[0].status,
+                "message": records[0].message, "orders": records}
+    status = aggregate_status([_as_order_status(r.status) for r in records],
+                              sum(r.quantity for r in records if r.status == "FILLED"),
+                              order_in.quantity)
+    return {"order_id": parent_id, "status": status.value,
+            "message": "; ".join(f"{r.quantity}: {r.status}" + (f" ({r.message})" if r.message else "")
+                                 for r in records) + unsent,
+            "orders": records}
 
 
 @app.get("/api/v1/broker/manual-orders",

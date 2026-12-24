@@ -37,6 +37,7 @@ from cjtrade.pkgs.models.product import Product
 from cjtrade.pkgs.models.product import ProductType
 from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
+from cjtrade.pkgs.venue import rules_for
 
 log = get_logger("ArenaX.backend")
 log_state = log.getChild("state")
@@ -580,6 +581,7 @@ class ArenaX_BackendBase:
                     ordno=order.id,
                     filled_quantity=executed.get(order.id, (0, 0.0))[0],
                     filled_value=executed.get(order.id, (0, 0.0))[1],
+                    parent_id=order.parent_id,
                 )
             )
         return trades
@@ -589,6 +591,8 @@ class ArenaX_BackendBase:
             return _rejected(order.id, "Order rejected due to invalid price (must be positive).", order.opt_field)
         if not self._is_valid_quantity(order):
             return _rejected(order.id, "Order rejected due to invalid quantity (must be positive).", order.opt_field)
+        if error := rules_for(order.product).validate(order):
+            return _rejected(order.id, f"Order rejected: {error}.", order.opt_field)
 
         if not self._is_within_trading_limit(order):
             return _rejected(order.id, "Order rejected due to exceeding trading limit.", order.opt_field)
