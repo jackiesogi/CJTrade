@@ -435,7 +435,7 @@ def test_a_part_that_cannot_be_sent_still_reports_the_parts_that_were(
     body = res.json()
     assert res.status_code == 200
     assert [o["order_id"] for o in body["orders"]] == ["a" * 32]
-    assert "INCOMPLETE, 500 not sent: broker unreachable" in body["message"]
+    assert "INCOMPLETE, 500 not sent due to broker error" in body["message"]
 
 
 def test_a_manual_order_no_set_of_orders_can_carry_is_a_422(client, authed):
