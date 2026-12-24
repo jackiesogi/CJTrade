@@ -83,6 +83,11 @@ class SubAccount:
         with self._lock:
             return self._booked.get(order_id, (0, 0.0))[0]
 
+    def booked_value(self, order_id: str) -> float:
+        """What the booked quantity of `order_id` executed for, before costs."""
+        with self._lock:
+            return self._booked.get(order_id, (0, 0.0))[1]
+
     def buy_cost(self, price: float, quantity: int) -> float:
         """What buying takes from cash, commission included."""
         notional = price * quantity
