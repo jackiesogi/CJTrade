@@ -96,18 +96,21 @@ of arguments.
 | `bar.open`, `bar.high`, `bar.low`, `bar.close` | float | this bar's prices |
 | `bar.volume` | int | this bar's volume, in lots (張) |
 | `bar.closes` | list of float | every close since the run began, **oldest first**, including this one: `bar.closes[-1] == bar.close` |
-| `bar.highs`, `bar.lows` | list of float | the same for highs and lows; always as long as `closes` |
+| `bar.opens`, `bar.highs`, `bar.lows` | list of float | the same for opens, highs and lows; always as long as `closes` |
+| `bar.times` | list of datetime | when each of those bars closed; as long as `closes` |
 | `bar.day_high`, `bar.day_low` | float | the trading day's high and low so far, from the bars this bot has received; not this bar's |
 | `bar.volumes` | list of int | the same for volumes, in lots |
 | `bar.day_open`, `bar.day_volume` | float, int | the trading day's first open and its volume so far |
 | `bar.vwap` | float | the trading day's volume-weighted average price so far, by `(high + low + close) / 3` |
 | `bar.prev_close` | float or None | the previous trading day's last close; `None` on the first day |
 | `bar.daily_closes` | list of float | the last close of every earlier trading day, oldest first; today joins it tomorrow |
+| `bar.daily_opens`, `bar.daily_highs`, `bar.daily_lows` | list of float | the open, high and low of those same days; as long as `daily_closes` |
 | `bar.bars_seen` | int | `len(bar.closes)` |
 | `bar.ago(n)` | float or None | the close `n` bars ago; `ago(0)` is this bar, `None` while history is shorter |
 
 One bar is one minute: the engine replays 1m bars. A window of 20 is 20
-minutes, and the history starts empty at the first bar of the run.
+minutes. Before the first bar the engine fills the history with up to 300
+earlier bars, when the broker has them; `on_bar` is not called for those.
 
 A replay starts at 09:00, so `day_high` and `day_low` cover the whole day. A
 paper or real run started mid-session does not: on its first day they start

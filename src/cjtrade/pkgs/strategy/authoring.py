@@ -132,6 +132,11 @@ class Bar:
         The trading day's low up to this bar, not this bar's own.
     volumes : sequence of int
         Volumes seen so far, oldest first; the same length as `closes`.
+    opens : sequence of float
+        Opens seen so far, oldest first; the same length as `closes`.
+    times : sequence of datetime
+        When each of those bars closed; the same length as `closes`. None for
+        a bar the runner gave a close for but no bar.
     day_open : float
         Open of the trading day's first bar this bot received.
     day_volume : int
@@ -144,6 +149,8 @@ class Bar:
     daily_closes : sequence of float
         The last close of every earlier trading day, oldest first; today is
         not in it until the day is over.
+    daily_opens, daily_highs, daily_lows : sequence of float
+        The open, high and low of those same days; as long as `daily_closes`.
 
     Warnings
     --------
@@ -171,6 +178,11 @@ class Bar:
     vwap: float = 0.0
     prev_close: Optional[float] = None
     daily_closes: Sequence[float] = ()
+    opens: Sequence[float] = ()
+    times: Sequence[datetime] = ()
+    daily_opens: Sequence[float] = ()
+    daily_highs: Sequence[float] = ()
+    daily_lows: Sequence[float] = ()
 
     def ago(self, n: int) -> Optional[float]:
         """The close `n` bars before this one. `ago(0)` is this bar.
@@ -736,18 +748,20 @@ class _Indicators:
     def ema(self, closes: Sequence[float], timeperiod: int = 20):
         """Exponential moving average, or None until there is enough history.
 
-        Unlike an SMA an EMA depends on every bar before it, so this is fed
-        the whole series rather than the last `timeperiod` values.
+        Fed the last `_SETTLE * timeperiod` bars: by then the bars before them
+        weigh less than 1e-8, and the cost does not grow with the run.
         """
         if len(closes) < timeperiod:
             return None
-        return self._latest([_talib.ema(_as_array(closes), timeperiod=timeperiod)], 1)
+        return self._latest([_talib.ema(_as_array(closes, _SETTLE * timeperiod),
+                                        timeperiod=timeperiod)], 1)
 
     def rsi(self, closes: Sequence[float], timeperiod: int = 14):
         """Relative strength index 0-100, or None until there is enough history."""
         if len(closes) < timeperiod + 1:
             return None
-        return self._latest([_talib.rsi(_as_array(closes), timeperiod=timeperiod)], 1)
+        return self._latest([_talib.rsi(_as_array(closes, _SETTLE * timeperiod),
+                                        timeperiod=timeperiod)], 1)
 
     def macd(self, closes: Sequence[float], fastperiod: int = 12,
              slowperiod: int = 26, signalperiod: int = 9):
@@ -762,7 +776,7 @@ class _Indicators:
         need = slowperiod + signalperiod
         if len(closes) < need:
             return (None, None, None)
-        arrays = _talib.macd(_as_array(closes), fastperiod=fastperiod,
+        arrays = _talib.macd(_as_array(closes, _SETTLE * need), fastperiod=fastperiod,
                              slowperiod=slowperiod, signalperiod=signalperiod)
         return self._latest(arrays, 3)
 
@@ -788,16 +802,18 @@ class _Indicators:
         """Wilder's average directional index 0-100, or None until `2 * timeperiod` bars."""
         if self._same_length(highs, lows, closes) < 2 * timeperiod:
             return None
-        return self._latest([_talib.adx(_as_array(highs), _as_array(lows),
-                                        _as_array(closes), timeperiod=timeperiod)], 1)
+        tail = _SETTLE * 2 * timeperiod
+        return self._latest([_talib.adx(_as_array(highs, tail), _as_array(lows, tail),
+                                        _as_array(closes, tail), timeperiod=timeperiod)], 1)
 
     def atr(self, highs: Sequence[float], lows: Sequence[float],
             closes: Sequence[float], timeperiod: int = 14):
         """Average true range, in price units, or None until `timeperiod + 1` bars."""
         if self._same_length(highs, lows, closes) < timeperiod + 1:
             return None
-        return self._latest([_talib.atr(_as_array(highs), _as_array(lows),
-                                        _as_array(closes), timeperiod=timeperiod)], 1)
+        tail = _SETTLE * timeperiod
+        return self._latest([_talib.atr(_as_array(highs, tail), _as_array(lows, tail),
+                                        _as_array(closes, tail), timeperiod=timeperiod)], 1)
 
     def stoch(self, highs: Sequence[float], lows: Sequence[float],
               closes: Sequence[float], fastk_period: int = 5,
@@ -813,7 +829,9 @@ class _Indicators:
         need = fastk_period + slowk_period + slowd_period - 2
         if self._same_length(highs, lows, closes) < need:
             return (None, None)
-        arrays = _talib.stoch(_as_array(highs), _as_array(lows), _as_array(closes),
+        # Every stage is a finite window, so `need` bars give the exact value.
+        arrays = _talib.stoch(_as_array(highs, need), _as_array(lows, need),
+                              _as_array(closes, need),
                               fastk_period=fastk_period, slowk_period=slowk_period,
                               slowd_period=slowd_period)
         return self._latest(arrays, 2)
@@ -853,6 +871,11 @@ class _Indicators:
             f"ta.{name} does not exist. Available: "
             + ", ".join(sorted(_CLOSE_ONLY + _RANGE_BASED
                                + ("highest", "lowest", "efficiency"))))
+
+
+# Periods of history a recursive indicator (EMA, Wilder) is fed; older bars
+# no longer move its value by more than about 1e-4 of itself.
+_SETTLE = 10
 
 
 def _as_array(closes: Sequence[float], tail: Optional[int] = None):

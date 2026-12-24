@@ -90,7 +90,8 @@ import 那一行可以省略（不寫這些名稱也都在），寫了可以避�
 | `bar.open`、`bar.high`、`bar.low`、`bar.close` | float | 這根 K 棒的價格 |
 | `bar.volume` | int | 這根 K 棒的成交量，單位是張 |
 | `bar.closes` | float 的 list | run 開始以來每一根的收盤價，**由舊到新**，包含這一根：`bar.closes[-1] == bar.close` |
-| `bar.highs`、`bar.lows` | float 的 list | 最高價與最低價的同樣歷史；長度永遠和 `closes` 一樣 |
+| `bar.opens`、`bar.highs`、`bar.lows` | float 的 list | 開盤價、最高價與最低價的同樣歷史；長度永遠和 `closes` 一樣 |
+| `bar.times` | datetime 的 list | 每根 K 棒收盤的時間；長度和 `closes` 一樣 |
 | `bar.day_high`、`bar.day_low` | float | 當天到目前為止的最高與最低，只依據這個 bot 收到的 K 棒；不是這根 K 棒的 |
 | `bar.bars_seen` | int | `len(bar.closes)` |
 | `bar.ago(n)` | float 或 None | `n` 根之前的收盤價；`ago(0)` 是這一根，歷史還不夠長時是 `None` |
@@ -99,9 +100,10 @@ import 那一行可以省略（不寫這些名稱也都在），寫了可以避�
 | `bar.vwap` | float | 當天到目前為止的成交量加權平均價，每根用 `(high + low + close) / 3` |
 | `bar.prev_close` | float 或 None | 前一個交易日的最後收盤價；第一天是 `None` |
 | `bar.daily_closes` | float 的 list | 之前每個交易日的最後收盤價，舊的在前；今天收完後才會加進去 |
+| `bar.daily_opens`、`bar.daily_highs`、`bar.daily_lows` | float 的 list | 那些交易日的開盤、最高與最低；長度和 `daily_closes` 一樣 |
 
-一根 K 棒是一分鐘：引擎重播的是 1 分 K。窗口 20 就是 20 分鐘，而且歷史從 run 的第一根
-K 棒開始累積。
+一根 K 棒是一分鐘：引擎重播的是 1 分 K。窗口 20 就是 20 分鐘。在第一根 K 棒之前，引擎會先
+把最多 300 根更早的 K 棒放進歷史（券商有資料的話）；這些 K 棒不會呼叫 `on_bar`。
 
 重播一律從 09:00 開始，所以 `day_high` 和 `day_low` 涵蓋整天。在盤中途啟動的 paper 或
 real run 則不然：第一天的高低點從它收到的第一根 K 棒開始算，所以拿 `day_high` 判斷突破時，

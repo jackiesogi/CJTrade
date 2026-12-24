@@ -404,6 +404,52 @@ class TestDayFigures:
         assert s.monitors()["vwap"] == 100.0
 
 
+class TestBarHistory:
+    """Every per-bar series and every per-day series line up."""
+
+    SHOW = ("def on_bar(bar, account):\n"
+            "    state.bar = bar\n"
+            "    return hold()\n")
+
+    def _k(self, at, o, h, l, c):
+        return Kbar(symbol=SYM, timestamp=at, open=o, high=h, low=l, close=c, volume=1)
+
+    def _seen(self, bars, warm=()):
+        s = _loaded(self.SHOW)
+        prices = [b.close for b in warm]
+        s.on_history(list(warm), _ctx(prices))
+        for b in bars:
+            prices.append(b.close)
+            s.on_bar(b, _ctx(prices))
+        return authoring.state.bar
+
+    def test_opens_and_times_run_alongside_the_closes(self):
+        bars = [self._k(T0 + timedelta(minutes=i), 10.0 + i, 11.0 + i, 9.0 + i, 10.5 + i)
+                for i in range(3)]
+        bar = self._seen(bars)
+        assert list(bar.opens) == [10.0, 11.0, 12.0]
+        assert list(bar.times) == [b.timestamp for b in bars]
+        assert len(bar.opens) == len(bar.times) == len(bar.closes)
+
+    def test_warm_up_bars_are_in_the_history_too(self):
+        warm = [self._k(T0, 5.0, 6.0, 4.0, 5.5)]
+        bar = self._seen([self._k(T0 + timedelta(minutes=1), 7.0, 8.0, 6.0, 7.5)], warm)
+        assert list(bar.opens) == [5.0, 7.0]
+        assert bar.times[0] == T0
+
+    def test_a_finished_day_lands_in_the_daily_series(self):
+        day2 = T0 + timedelta(days=1)
+        bar = self._seen([self._k(T0, 100.0, 103.0, 99.0, 101.0),
+                          self._k(T0 + timedelta(minutes=1), 101.0, 105.0, 97.0, 104.0),
+                          self._k(day2, 104.0, 106.0, 103.0, 105.0)])
+        assert (list(bar.daily_opens), list(bar.daily_highs),
+                list(bar.daily_lows), list(bar.daily_closes)) == ([100.0], [105.0], [97.0], [104.0])
+
+    def test_today_is_not_in_the_daily_series(self):
+        bar = self._seen([self._k(T0, 100.0, 103.0, 99.0, 101.0)])
+        assert (bar.daily_opens, bar.daily_highs, bar.daily_lows) == ([], [], [])
+
+
 class TestObservation:
 
     def test_watched_values_reach_monitors(self):
@@ -606,6 +652,23 @@ class TestIndicators:
         assert authoring.ta.adx(few, few, few) is None
         assert authoring.ta.atr(few, few, few) is None
         assert authoring.ta.stoch(few, few, few) == (None, None)
+
+    def test_a_long_history_gives_the_same_value_as_the_whole_series(self):
+        import numpy as np
+        from cjtrade.pkgs.analytics.technical import ta as raw
+        rng = np.random.default_rng(3)
+        c = 100 * np.exp(np.cumsum(rng.normal(0, 0.001, 20_000)))
+        h, l = c * 1.001, c * 0.999
+        ta = authoring.ta
+        assert ta.ema(list(c), 20) == pytest.approx(raw.ema(c, timeperiod=20)[-1], rel=1e-6)
+        assert ta.rsi(list(c), 14) == pytest.approx(raw.rsi(c, timeperiod=14)[-1], rel=1e-4)
+        assert ta.macd(list(c))[0] == pytest.approx(raw.macd(c)[0][-1], rel=1e-6)
+        assert ta.adx(list(h), list(l), list(c)) == pytest.approx(
+            raw.adx(h, l, c, timeperiod=14)[-1], rel=1e-4)
+        assert ta.atr(list(h), list(l), list(c)) == pytest.approx(
+            raw.atr(h, l, c, timeperiod=14)[-1], rel=1e-4)
+        assert ta.stoch(list(h), list(l), list(c))[0] == pytest.approx(
+            raw.stoch(h, l, c, fastk_period=5, slowk_period=3, slowd_period=3)[0][-1])
 
     def test_range_indicators_refuse_series_of_different_lengths(self):
         with pytest.raises(ValueError, match="same length"):
