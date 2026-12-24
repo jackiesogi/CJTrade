@@ -55,6 +55,9 @@ MODULE_NAME = "<strategy>"
 # exactly what it provides.
 AUTHORING_MODULE = "cjtrade.pkgs.strategy.authoring"
 
+# _history fill for a series with no stand-in value: the front is None.
+_UNKNOWN = object()
+
 
 class StrategyError(Exception):
     """A strategy's source could not be used.
@@ -348,9 +351,9 @@ def collect_params(source: str) -> List[dict]:
 # with three drifting summaries of the same API is how a reference goes stale.
 _CHEAT_SHEET = """What you can use here:
   bar      .close .open .high .low .volume .time .bars_seen .ago(n)
-           .closes .highs .lows .volumes  (history, oldest first, same length)
+           .opens .highs .lows .closes .volumes .times  (history, oldest first, same length)
            .day_open .day_high .day_low .day_volume .vwap  (the DAY so far)
-           .prev_close .daily_closes  (earlier days' last closes)
+           .prev_close .daily_opens .daily_highs .daily_lows .daily_closes  (earlier days)
   account  .cash .equity .shares .avg_cost .holding .pending .entry_time
            .budget .start_value .initial_shares .pnl .pnl_pct .unrealised_pnl
            all of it is THIS strategy's SubAccount, not the whole account
@@ -746,12 +749,15 @@ class UserStrategy(BaseStrategy):
         # symbol -> [date, open, high, low, volume, typical price * volume]
         # of the session so far, for bar.day_*, bar.vwap. Built from the bars.
         self._day: Dict[str, list] = {}
-        # symbol -> [date, last close, closes of earlier sessions]
+        # symbol -> [date, last close, then the closes, opens, highs and lows
+        # of earlier sessions]
         self._daily: Dict[str, list] = {}
-        # symbol -> per-bar highs, lows and volumes, as long as the closes.
+        # symbol -> per-bar opens, highs, lows, volumes and times, as long as the closes.
+        self._opens: Dict[str, List[float]] = {}
         self._highs: Dict[str, List[float]] = {}
         self._lows: Dict[str, List[float]] = {}
         self._volumes: Dict[str, List[int]] = {}
+        self._times: Dict[str, List[datetime]] = {}
 
     def plots(self) -> Dict[str, float]:
         """See BaseStrategy.plots -- whatever plot() was called with."""
@@ -772,6 +778,7 @@ class UserStrategy(BaseStrategy):
         authoring.state._reset()
         self._day, self._daily = {}, {}
         self._highs, self._lows, self._volumes = {}, {}, {}
+        self._opens, self._times = {}, {}
         # What the run gave this bot: its cash, and any shares assigned to it.
         self._own, self._initial, self._entered = {}, {}, {}
         for p in ctx.positions:
@@ -798,12 +805,15 @@ class UserStrategy(BaseStrategy):
         high, low, close = float(bar.high), float(bar.low), float(bar.close)
         volume = int(bar.volume or 0)
         typical = (high + low + close) / 3 * volume
-        daily = self._daily.setdefault(bar.symbol, [day, close, []])
+        daily = self._daily.setdefault(bar.symbol, [day, close, [], [], [], []])
+        seen = self._day.get(bar.symbol)
         if daily[0] != day:
             daily[2].append(daily[1])
+            daily[3].append(seen[1])
+            daily[4].append(seen[2])
+            daily[5].append(seen[3])
             daily[0] = day
         daily[1] = close
-        seen = self._day.get(bar.symbol)
         if seen is None or seen[0] != day:
             seen = [day, float(bar.open), high, low, 0, 0.0]
             self._day[bar.symbol] = seen
@@ -826,8 +836,13 @@ class UserStrategy(BaseStrategy):
         series.append(value)
         missing = len(closes) - len(series)
         if missing > 0:
-            series[:0] = ([fill] * missing if fill is not None
-                          else [float(c) for c in closes[:missing]])
+            if fill is _UNKNOWN:
+                front = [None] * missing
+            elif fill is not None:
+                front = [fill] * missing
+            else:
+                front = [float(c) for c in closes[:missing]]
+            series[:0] = front
         return series
 
     def on_history(self, bars, ctx: StrategyContext) -> None:
@@ -837,6 +852,8 @@ class UserStrategy(BaseStrategy):
             self._highs.setdefault(b.symbol, []).append(float(b.high))
             self._lows.setdefault(b.symbol, []).append(float(b.low))
             self._volumes.setdefault(b.symbol, []).append(int(b.volume or 0))
+            self._opens.setdefault(b.symbol, []).append(float(b.open))
+            self._times.setdefault(b.symbol, []).append(b.timestamp)
 
     def on_bar(self, bar, ctx: StrategyContext) -> List[Signal]:
         """Call the user's on_bar and turn its intents into sized signals.
@@ -862,11 +879,14 @@ class UserStrategy(BaseStrategy):
         self._last_close[bar.symbol] = float(bar.close)
         account = self._account(ctx, bar.symbol, clamp=True)
         _day, day_open, day_high, day_low, day_volume, day_pv = self._session(bar)
-        earlier = self._daily[bar.symbol][2]
+        _d, _c, earlier, d_opens, d_highs, d_lows = self._daily[bar.symbol]
         highs = self._history(self._highs, bar.symbol, float(bar.high), closes)
         lows = self._history(self._lows, bar.symbol, float(bar.low), closes)
+        opens = self._history(self._opens, bar.symbol, float(bar.open), closes)
         volumes = self._history(self._volumes, bar.symbol, int(bar.volume or 0),
                                 closes, fill=0)
+        times = self._history(self._times, bar.symbol, bar.timestamp, closes,
+                              fill=_UNKNOWN)
         user_bar = authoring.Bar(
             symbol=bar.symbol, time=bar.timestamp, open=float(bar.open),
             high=float(bar.high), low=float(bar.low),
@@ -876,7 +896,8 @@ class UserStrategy(BaseStrategy):
             volumes=volumes, day_open=day_open, day_volume=day_volume,
             vwap=day_pv / day_volume if day_volume else float(bar.close),
             prev_close=earlier[-1] if earlier else None,
-            daily_closes=earlier,
+            daily_closes=earlier, opens=opens, times=times,
+            daily_opens=d_opens, daily_highs=d_highs, daily_lows=d_lows,
         )
 
         self._sink.plotted = {}
