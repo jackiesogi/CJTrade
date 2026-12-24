@@ -1,4 +1,5 @@
 """Unit tests for cjtrade.pkgs.models — pure dataclass/enum tests, no I/O."""
+import json
 import uuid
 from datetime import datetime
 
@@ -109,6 +110,21 @@ class TestOrder:
         o2 = self._make_order()
         o1.opt_field["key"] = "val"
         assert "key" not in o2.opt_field
+
+    def test_a_none_opt_field_becomes_an_empty_dict(self):
+        assert self._make_order(opt_field=None).opt_field == {}
+
+    def test_an_order_survives_a_round_trip_through_json(self):
+        o = self._make_order(opt_field={"bot_id": "b1", "session_id": "s1"},
+                             created_at=datetime(2025, 9, 1, 9, 30))
+        back = Order.from_dict(json.loads(json.dumps(o.to_dict())))
+        assert back == o
+
+    def test_a_legacy_flat_symbol_entry_is_read(self):
+        o = Order.from_dict({"id": "o", "symbol": "2330", "action": "SELL", "price": 1.0,
+                             "quantity": 2, "order_lot": "Common",
+                             "created_at": "2025-09-01T09:30:00"})
+        assert (o.product.symbol, o.action, o.opt_field) == ("2330", OrderAction.SELL, {})
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

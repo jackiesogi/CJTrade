@@ -73,8 +73,9 @@ def _rest(backend, *, lot=OrderLot.Common, order_type=OrderType.ROD,
         product=Product(symbol="2317"), action=OrderAction.BUY,
         price=price, quantity=10, price_type=PriceType.LMT,
         order_type=order_type, order_lot=lot, created_at=placed_at,
-        opt_field={"last_check_for_fill": placed_at}, id=oid,
+        id=oid,
     )
+    backend.account_state.match_cursor[o.id] = placed_at
     backend.account_state.orders_committed.append(o)
     backend.account_state.all_order_status[o.id] = OrderStatus.COMMITTED_WAIT_MATCHING
     return o

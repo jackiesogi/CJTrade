@@ -26,15 +26,9 @@ from cjtrade.pkgs.models.cost import CostModel
 from cjtrade.pkgs.models.kbar import Kbar
 from cjtrade.pkgs.models.order import Order
 from cjtrade.pkgs.models.order import OrderAction
-from cjtrade.pkgs.models.order import OrderLot
 from cjtrade.pkgs.models.order import OrderResult
 from cjtrade.pkgs.models.order import OrderStatus
-from cjtrade.pkgs.models.order import OrderType
-from cjtrade.pkgs.models.order import PriceType
 from cjtrade.pkgs.models.position import Position
-from cjtrade.pkgs.models.product import Exchange
-from cjtrade.pkgs.models.product import Product
-from cjtrade.pkgs.models.product import ProductType
 from cjtrade.pkgs.models.quote import Snapshot
 from cjtrade.pkgs.models.trade import Trade
 from cjtrade.pkgs.venue import rules_for
@@ -66,6 +60,7 @@ class ArenaX_AccountState:
     orders_cancelled: List[object] = None
     all_order_status: Dict[str, object] = None
     fill_history: List[Dict] = None
+    match_cursor: Dict[str, datetime] = None   # order id -> end of the window already matched
 
     def __post_init__(self) -> None:
         self.positions = self.positions or []
@@ -75,6 +70,7 @@ class ArenaX_AccountState:
         self.orders_cancelled = self.orders_cancelled or []
         self.all_order_status = self.all_order_status or {}
         self.fill_history = self.fill_history or []
+        self.match_cursor = self.match_cursor or {}
 
 
 class ReplayDataError(RuntimeError):
@@ -606,9 +602,9 @@ class ArenaX_BackendBase:
 
         self._ensure_market(order.product.symbol)
         if hasattr(self, "market"):
-            order.opt_field["last_check_for_fill"] = self.market.get_market_time()["mock_current_time"]
+            self.account_state.match_cursor[order.id] = self.market.get_market_time()["mock_current_time"]
         else:
-            order.opt_field["last_check_for_fill"] = datetime.now()
+            self.account_state.match_cursor[order.id] = datetime.now()
 
         # Commit immediately: skip the PLACED staging area entirely.
         # PLACED is an ArenaX server-side implementation detail; callers should
@@ -691,6 +687,7 @@ class ArenaX_BackendBase:
             return _rejected(order_id, "Specified order id not found for cancel.")
 
         source_list.remove(order_to_cancel)
+        self.account_state.match_cursor.pop(order_id, None)
         self.account_state.orders_cancelled.append(order_to_cancel)
         self.account_state.all_order_status[order_id] = OrderStatus.CANCELLED
         return OrderResult(status=OrderStatus.CANCELLED, message="Order cancelled successfully.",
@@ -775,21 +772,26 @@ class ArenaX_BackendBase:
                         self.market.create_historical_market(pos.symbol, self.num_days_preload)
 
             self.account_state.orders_placed = [
-                self._deserialize_order(order_data)
+                Order.from_dict(order_data)
                 for order_data in data.get("orders_placed", [])
             ]
             self.account_state.orders_committed = [
-                self._deserialize_order(order_data)
+                Order.from_dict(order_data)
                 for order_data in data.get("orders_committed", [])
             ]
             self.account_state.orders_filled = [
-                self._deserialize_order(order_data)
+                Order.from_dict(order_data)
                 for order_data in data.get("orders_filled", [])
             ]
             self.account_state.orders_cancelled = [
-                self._deserialize_order(order_data)
+                Order.from_dict(order_data)
                 for order_data in data.get("orders_cancelled", [])
             ]
+
+            self.account_state.match_cursor = {
+                order_id: datetime.fromisoformat(ts)
+                for order_id, ts in data.get("match_cursor", {}).items()
+            }
 
             self.account_state.all_order_status = {}
             for order_id, status in data.get("all_order_status", {}).items():
@@ -800,35 +802,6 @@ class ArenaX_BackendBase:
 
         if self.account_state.positions and not self.skip_data_preload:
             self._update_position_prices()
-
-    def _deserialize_order(self, order_data: Dict) -> Order:
-        order_lot_value = order_data.get("order_lot")
-        if isinstance(order_lot_value, bool):
-            order_lot = OrderLot.IntraDayOdd if order_lot_value else OrderLot.Common
-        else:
-            order_lot = OrderLot(order_lot_value)
-
-        created_at = order_data.get("created_at")
-        if created_at:
-            created_time = datetime.fromisoformat(created_at)
-        else:
-            created_time = datetime.now()
-
-        return Order(
-            id=order_data.get("id", ""),
-            product=Product(
-                symbol=order_data.get("symbol", ""),
-                type=ProductType.STOCK,
-                exchange=Exchange.TSE,
-            ),
-            action=OrderAction(order_data.get("action", "BUY")),
-            price=order_data.get("price", 0),
-            quantity=order_data.get("quantity", 0),
-            price_type=PriceType(order_data.get("price_type", "LMT")),
-            order_type=OrderType(order_data.get("order_type", "ROD")),
-            order_lot=order_lot,
-            created_at=created_time,
-        )
 
     def _serialize_state_to_json(self):
         data = {
@@ -843,61 +816,17 @@ class ArenaX_BackendBase:
                     "unrealized_pnl": pos.unrealized_pnl
                 } for pos in self.account_state.positions
             ],
-            "orders_placed": [
-                {
-                    "id": order.id,
-                    "symbol": order.product.symbol,
-                    "action": order.action.value,
-                    "price": order.price,
-                    "quantity": order.quantity,
-                    "price_type": order.price_type.value,
-                    "order_type": order.order_type.value,
-                    "order_lot": order.order_lot,
-                    "created_at": order.created_at.isoformat()
-                } for order in self.account_state.orders_placed
-            ],
-            "orders_committed": [
-                {
-                    "id": order.id,
-                    "symbol": order.product.symbol,
-                    "action": order.action.value,
-                    "price": order.price,
-                    "quantity": order.quantity,
-                    "price_type": order.price_type.value,
-                    "order_type": order.order_type.value,
-                    "order_lot": order.order_lot,
-                    "created_at": order.created_at.isoformat()
-                } for order in self.account_state.orders_committed
-            ],
-            "orders_filled": [
-                {
-                    "id": order.id,
-                    "symbol": order.product.symbol,
-                    "action": order.action.value,
-                    "price": order.price,
-                    "quantity": order.quantity,
-                    "price_type": order.price_type.value,
-                    "order_type": order.order_type.value,
-                    "order_lot": order.order_lot,
-                    "created_at": order.created_at.isoformat()
-                } for order in self.account_state.orders_filled
-            ],
-            "orders_cancelled": [
-                {
-                    "id": order.id,
-                    "symbol": order.product.symbol,
-                    "action": order.action.value,
-                    "price": order.price,
-                    "quantity": order.quantity,
-                    "price_type": order.price_type.value,
-                    "order_type": order.order_type.value,
-                    "order_lot": order.order_lot,
-                    "created_at": order.created_at.isoformat()
-                } for order in self.account_state.orders_cancelled
-            ],
+            "orders_placed": [o.to_dict() for o in self.account_state.orders_placed],
+            "orders_committed": [o.to_dict() for o in self.account_state.orders_committed],
+            "orders_filled": [o.to_dict() for o in self.account_state.orders_filled],
+            "orders_cancelled": [o.to_dict() for o in self.account_state.orders_cancelled],
             "all_order_status": {
                 order_id: status.value
                 for order_id, status in self.account_state.all_order_status.items()
+            },
+            "match_cursor": {
+                order_id: ts.isoformat()
+                for order_id, ts in self.account_state.match_cursor.items()
             },
             "fill_history": self.account_state.fill_history
         }
@@ -1047,10 +976,8 @@ class ArenaX_BackendBase:
         committed_copy = list(self.account_state.orders_committed)
         for order in committed_copy:
             target_price = order.price
-            cmp_time_range_start = order.opt_field.get(
-                "last_check_for_fill",
-                self.market.get_market_time()["mock_init_time"],
-            )
+            cmp_time_range_start = self.account_state.match_cursor.get(
+                order.id, self.market.get_market_time()["mock_init_time"])
             cmp_time_range_end = self.market.get_market_time()["mock_current_time"]
 
             # An order cannot fill after the moment its time-in-force ends it,
@@ -1076,7 +1003,7 @@ class ArenaX_BackendBase:
                 target_price,
             )
 
-            order.opt_field["last_check_for_fill"] = cmp_time_range_end
+            self.account_state.match_cursor[order.id] = cmp_time_range_end
 
             if fill_time is not None:
                 self._apply_fill(order, order.price, fill_time)
@@ -1098,6 +1025,7 @@ class ArenaX_BackendBase:
             if order in self.account_state.orders_placed:
                 self.account_state.orders_placed.remove(order)
             self.account_state.orders_filled.append(order)
+            self.account_state.match_cursor.pop(order.id, None)
             self.account_state.all_order_status[order.id] = OrderStatus.FILLED
 
             value = fill_price * order.quantity

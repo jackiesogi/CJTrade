@@ -265,6 +265,15 @@ class TestOrderRoutes:
             order_lot=lot, quantity=1000 if expected == "Common" else 10))
         assert srv.backend.account_state.orders_committed[0].order_lot.value == expected
 
+    def test_an_order_posted_without_opt_field_still_matches(self, client, srv):
+        body = _order_body()
+        del body["opt_field"]
+        assert client.post("/api/v1/orders", json=body).status_code == 200
+        srv.backend.market.set_market_time(at(10, 15))
+        client.get("/api/v1/orders/client-id-1")
+        assert srv.backend.account_state.all_order_status["client-id-1"].value == "FILLED"
+        assert srv.backend.account_state.orders_filled[0].opt_field == {}
+
     def test_a_plain_string_product_is_read_as_a_symbol(self, client, srv):
         client.post("/api/v1/orders", json=_order_body(product="2317"))
         assert srv.backend.account_state.orders_committed[0].product.symbol == "2317"
