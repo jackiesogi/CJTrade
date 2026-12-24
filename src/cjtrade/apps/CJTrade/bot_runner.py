@@ -191,6 +191,23 @@ def pending_of(inflight: dict[str, InFlight]) -> dict[str, str]:
     return {sym: f.action for sym, f in inflight.items()}
 
 
+def new_fill(event, notified: dict[str, tuple[int, float]]) -> Fill | None:
+    """The part of `event`'s executions not yet passed to on_fill, or None.
+
+    A report carries an order's executions so far, so a PARTIAL then FILLED
+    order is two fills of the increments, and a part fill whose order then
+    ended CANCELLED is still a fill. `notified` remembers what was passed on.
+    """
+    seen_qty, seen_value = notified.get(event.order_id, (0, 0.0))
+    new_qty = (event.filled_quantity or 0) - seen_qty
+    if new_qty <= 0:
+        return None
+    notified[event.order_id] = (event.filled_quantity, event.filled_value or 0.0)
+    return Fill(symbol=event.symbol, action=event.action.value, quantity=new_qty,
+                price=((event.filled_value or 0.0) - seen_value) / new_qty,
+                timestamp=event.timestamp, reason=event.message)
+
+
 def warm_up(strategy: BaseStrategy, bars: list[Kbar], price_history: dict,
             price_map: dict, ctx: StrategyContext) -> int:
     """Seed the close history with `bars` and hand them to strategy.on_history.
@@ -343,6 +360,9 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
     last_seq = -1
     bars_dropped = 0
     inflight: dict[str, InFlight] = {}
+    # Order id -> (quantity, value) already passed to on_fill. Kept for the
+    # run: a refused cancel can report an order ended before a refresh does.
+    notified: dict[str, tuple[int, float]] = {}
     silent_since: float | None = None
     feed_held = False            # master has told us the market is shut
     warmed = False               # a PriceHistory was taken (once, before bar 0)
@@ -426,12 +446,8 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                         # Resolved — the symbol is free to trade again.
                         del inflight[event.symbol]
 
-                if event.is_filled():
-                    fill = Fill(
-                        symbol=event.symbol, action=event.action.value,
-                        quantity=event.filled_quantity, price=event.filled_price,
-                        timestamp=event.timestamp, reason=event.message,
-                    )
+                fill = new_fill(event, notified)
+                if fill is not None:
                     ctx = StrategyContext(
                         timestamp=fill.timestamp, balance=ledger.balance,
                         equity=ledger.equity(price_map),
