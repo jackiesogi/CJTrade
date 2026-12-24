@@ -389,6 +389,33 @@ class TestRealExecutions:
         assert eng.accounts.held("2330") == 8 and eng._open == {}
         assert [f["quantity"] for f in eng.accounts.fills] == [8]      # booked once
 
+    def test_a_part_filled_order_that_ends_cancelled_reports_what_executed(self):
+        """It used to report 0 for anything not FILLED, so the bot never heard of the 8."""
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="o1")))
+        broker.trades = [SimpleNamespace(id="o1", status="CANCELLED",
+                                         filled_quantity=8, filled_value=792.0)]
+        (report,) = run(eng.poll_open_orders(T1))
+        ev = report.event
+        assert (ev.new_status, ev.filled_quantity, ev.filled_price, ev.filled_value) == \
+            (OrderStatus.CANCELLED, 8, 99.0, 792.0)
+
+    def test_a_fill_below_the_limit_reports_the_execution_price(self):
+        eng, broker = real_engine(FakeBroker(OrderStatus.FILLED))
+        broker.place_order = lambda order: OrderResult(
+            status=OrderStatus.FILLED, message="", linked_order=order.id,
+            metadata={"deals": [{"price": 95.0, "quantity": 10}]})
+        ev = run(eng.execute(intent(qty=10, price=100))).event
+        assert (ev.filled_quantity, ev.filled_price) == (10, 95.0)
+
+    def test_an_order_cancelled_at_shutdown_reports_its_part_fill(self):
+        eng, broker = real_engine()
+        run(eng.execute(intent(qty=10, price=100, order_id="o1")))
+        broker.trades = [SimpleNamespace(id="o1", status="CANCELLED",
+                                         filled_quantity=3, filled_value=297.0)]
+        (report,) = run(eng.cancel_open_orders(T1))
+        assert (report.event.filled_quantity, report.event.filled_price) == (3, 99.0)
+
     def test_an_execution_reported_without_a_value_is_booked_at_the_order_price(self):
         """Yuanta reports how much executed but not at what price. Booked at
         0 it would have been free shares."""
@@ -633,7 +660,7 @@ class TestUnreadableAccount:
         from cjtrade.apps.CJTrade.protocol import OrderReport
         ledger = LocalLedgerMirror(800.0)
         ledger.positions["2330"] = Position("2330", 2, 100.0, 100.0, 200.0)
-        event = engine(FakeBroker())._event(intent().order, OrderStatus.PLACED, 0, "x")
+        event = engine(FakeBroker())._event(intent().order, OrderStatus.PLACED, execution.NOTHING, "x")
         ledger.apply(OrderReport(bot_id="Bot_A", event=event, balance=None))
         assert ledger.balance == 800.0 and ledger.positions["2330"].quantity == 2
 

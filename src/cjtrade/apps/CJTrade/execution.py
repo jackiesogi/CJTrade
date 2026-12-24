@@ -29,6 +29,8 @@ log_risk = get_logger("engine.risk")
 # answer was lost before it is taken as never placed.
 UNLISTED_POLLS = 3
 
+NOTHING = (0, 0.0)               # (quantity, value) executed by an order never placed
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  ExecutionEngine — the only place that ever holds a broker session.
@@ -94,13 +96,13 @@ class ExecutionEngine:
             # _open, so nothing may be placed once it has started.
             why = "the run is stopping" if self._closed else f"{intent.bot_id} is stopped"
             return OrderReport(bot_id=intent.bot_id, balance=None,
-                               event=self._event(intent.order, OrderStatus.REJECTED, 0, why))
+                               event=self._event(intent.order, OrderStatus.REJECTED, NOTHING, why))
         if intent.order.id in self._seen_ids:
             # One id, one placement: tracking, bookings and reservations are
             # all keyed by it, and a second order under the same id would be
             # taken for the first.
             return OrderReport(bot_id=intent.bot_id, balance=None, event=self._event(
-                intent.order, OrderStatus.REJECTED, 0,
+                intent.order, OrderStatus.REJECTED, NOTHING,
                 f"order id {intent.order.id[:8]} was already used in this run"))
         refusal = await self._refuse(intent)
         if refusal is not None:
@@ -165,7 +167,7 @@ class ExecutionEngine:
                          order.action.value,
                          order.product.symbol, order.quantity, order.price,
                          intent.bot_id, reason, extra=at(order.created_at))
-        return await self._broker_report(intent, OrderStatus.REJECTED, 0, reason)
+        return await self._broker_report(intent, OrderStatus.REJECTED, NOTHING, reason)
 
     def _book(self, order_id: str, order: Order, filled: tuple[int, float],
               when: datetime | None) -> None:
@@ -218,7 +220,7 @@ class ExecutionEngine:
         # PLACED, a resting status, so the bot holds the symbol as it does
         # for any order still at the broker. UNKNOWN would end the order in
         # the bot's eyes and let it send another while this one may be live.
-        return await self._broker_report(intent, OrderStatus.PLACED, 0,
+        return await self._broker_report(intent, OrderStatus.PLACED, self._executed(order_id),
                                          f"outcome unknown, still tracked: {why}")
 
     def _note_outcome(self, order_id: str, status: OrderStatus) -> None:
@@ -301,7 +303,7 @@ class ExecutionEngine:
         except ValueError as e:
             # The server answered and said no (ArenaXMiddleWare.place_order).
             self._note_outcome(order.id, OrderStatus.REJECTED)
-            return await self._broker_report(intent, OrderStatus.REJECTED, 0, str(e))
+            return await self._broker_report(intent, OrderStatus.REJECTED, NOTHING, str(e))
         except Exception as e:
             # No answer, or an answer lost after the server acted on it: the
             # order may be live. Calling that REJECTED released its budget and
@@ -333,8 +335,7 @@ class ExecutionEngine:
         self._note_outcome(order_id, result.status)
 
         return await self._broker_report(intent, result.status,
-                                         self._filled_qty(order, result.status),
-                                         result.message)
+                                         self._executed(order_id), result.message)
 
     async def poll_open_orders(self, as_of: datetime | None) -> list[OrderReport]:
         """Reports for any resting order that has since resolved.
@@ -373,7 +374,7 @@ class ExecutionEngine:
             self._note_outcome(trade.id, status)
             reports.append(await self._broker_report(
                 OrderIntent(bot_id=bot_id, order=order), status,
-                self._filled_qty(order, status),
+                self._executed(trade.id),
                 "resolved on refresh", timestamp=as_of,
             ))
 
@@ -409,7 +410,7 @@ class ExecutionEngine:
                             "reporting UNKNOWN", order_id[:8], extra=at(as_of))
                 reports.append(await self._broker_report(
                     OrderIntent(bot_id=bot_id, order=order),
-                    OrderStatus.UNKNOWN, 0,
+                    OrderStatus.UNKNOWN, self._executed(order_id),
                     "broker no longer lists this order", timestamp=as_of,
                 ))
         return reports
@@ -465,8 +466,8 @@ class ExecutionEngine:
                 log.warning("cancel %s answered %s; capital stays reserved",
                             order_id[:8], status.value, extra=at(as_of))
                 reports.append(await self._broker_report(
-                    OrderIntent(bot_id=bot_id, order=order), status, 0, message,
-                    timestamp=as_of,
+                    OrderIntent(bot_id=bot_id, order=order), status,
+                    self._executed(order_id), message, timestamp=as_of,
                 ))
 
         if settled:
@@ -483,8 +484,8 @@ class ExecutionEngine:
             # After booking, so the cash and position it carries are the
             # ledger's as this pass leaves it.
             reports.append(await self._broker_report(
-                OrderIntent(bot_id=bot_id, order=order), status, 0, message,
-                timestamp=as_of,
+                OrderIntent(bot_id=bot_id, order=order), status,
+                self._executed(order_id), message, timestamp=as_of,
             ))
 
         # Scoped to what this call was asked to cancel. Unscoped, stopping one
@@ -526,32 +527,23 @@ class ExecutionEngine:
                       "until a refresh finds them", missing, extra=at(as_of))
         return found
 
-    def _filled_qty(self, order: Order, status: OrderStatus) -> int:
-        """How much of `order` is done, as far as we can tell.
-
-        ArenaX fills whole orders at the limit price or not at all, and neither
-        OrderResult nor Trade carries a filled quantity, so FILLED means all of
-        it and anything else means none of it. A broker that reports partial
-        fills would need a real number here, which is why PARTIAL says so out
-        loud instead of quietly reporting zero.
-        """
-        if status == OrderStatus.FILLED:
-            return order.quantity
-        if status == OrderStatus.PARTIAL:
-            log.warning("order %s PARTIAL: fill qty unreadable, bot told 0 "
-                        "filled until it completes", order.id[:8], extra=at(order.created_at))
-        return 0
+    def _executed(self, order_id: str) -> tuple[int, float]:
+        """(quantity, value) booked for `order_id` so far, whatever its status."""
+        sub = self.accounts.of(self._owner.get(order_id, ""))
+        if sub is None:
+            return 0, 0.0
+        return sub.booked(order_id), sub.booked_value(order_id)
 
     async def _broker_report(self, intent: OrderIntent, status: OrderStatus,
-                             filled_qty: int, message: str,
+                             filled: tuple[int, float], message: str,
                              timestamp: datetime | None = None) -> OrderReport:
         """The report for an order outcome, with the bot's SubAccount cash and position.
 
         No broker read: the numbers are the SubAccount's, and the bot marks
-        positions at its own last price.
+        positions at its own last price. `filled` is (quantity, value) executed.
         """
         order = intent.order
-        event = self._event(order, status, filled_qty, message, timestamp)
+        event = self._event(order, status, filled, message, timestamp)
         sub = self.accounts.of(intent.bot_id)
         if sub is None:
             return OrderReport(bot_id=intent.bot_id, event=event, balance=None)
@@ -562,8 +554,9 @@ class ExecutionEngine:
 
     # ── shared ────────────────────────────────────────────────────────────────
 
-    def _event(self, order: Order, status: OrderStatus, filled_qty: int,
+    def _event(self, order: Order, status: OrderStatus, filled: tuple[int, float],
                message: str, timestamp: datetime | None = None) -> OrderEvent:
+        filled_qty, filled_value = filled
         # order.created_at is the market time the broker stamped on submission
         # (arenax_broker_api.place_order overwrites it from get_market_time), so
         # it is correct under replay where datetime.now() would be years off.
@@ -578,8 +571,9 @@ class ExecutionEngine:
             old_status=OrderStatus.PLACED,
             new_status=status,
             filled_quantity=filled_qty,
-            filled_price=order.price if filled_qty else None,
-            filled_value=order.price * filled_qty if filled_qty else None,
+            # What it executed at, which a limit order can beat.
+            filled_price=filled_value / filled_qty if filled_qty else None,
+            filled_value=filled_value if filled_qty else None,
             message=message,
         )
 
