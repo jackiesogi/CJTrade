@@ -175,6 +175,11 @@ class ExecutionEngine:
                                        parent.quantity, parent.price)
         refused = []
         for child in children:
+            if self._closed or bot in self._fenced:
+                # Stopped while an earlier child was out: the rest stay unsent.
+                sub.release(child.id)
+                refused.append(f"{child.quantity} not sent: {bot} was stopped")
+                continue
             self._placing[child.id] = bot
             try:
                 report = await self._place(replace(intent, order=child))
@@ -272,7 +277,12 @@ class ExecutionEngine:
                                      order.action.value, order.quantity, order.price)
         if reason is None:
             sub = self.accounts.of(intent.bot_id)
-            reason = (sub.admit(order) if sub is not None
+            try:
+                parts = [s.quantity for s in rules_for(order.product).split(
+                    order.quantity, order.product, order.lot_policy)]
+            except ValueError:
+                parts = None        # execute() refuses it with the reason
+            reason = (sub.admit(order, parts) if sub is not None
                       else f"{intent.bot_id} has no SubAccount in this run")
         if reason is None:
             return None

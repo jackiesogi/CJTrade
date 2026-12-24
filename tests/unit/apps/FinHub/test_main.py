@@ -419,6 +419,25 @@ def test_a_manual_order_too_big_for_one_order_goes_out_as_parts_of_one_parent(
         ("COMMITTED_WAIT_MATCHING", [2000, 500])
 
 
+def test_a_part_that_cannot_be_sent_still_reports_the_parts_that_were(
+        client, authed, monkeypatch):
+    sent = []
+    async def place(**kw):
+        if sent:
+            raise BrokerError("broker unreachable at http://127.0.0.1:8802")
+        sent.append(kw)
+        return {"order_id": "a" * 32, "status": "COMMITTED_WAIT_MATCHING",
+                "message": "", "metadata": {}, "request": {}}
+    monkeypatch.setattr(main.broker_client, "place_order", place)
+    res = client.post("/api/v1/broker/orders", headers=authed, json={
+        "symbol": "2317", "action": "BUY", "quantity": 2500, "price": 252.5,
+        "lot": "auto", "confirm": True})
+    body = res.json()
+    assert res.status_code == 200
+    assert [o["order_id"] for o in body["orders"]] == ["a" * 32]
+    assert "INCOMPLETE, 500 not sent: broker unreachable" in body["message"]
+
+
 def test_a_manual_order_no_set_of_orders_can_carry_is_a_422(client, authed):
     res = client.post("/api/v1/broker/orders", headers=authed, json={
         "symbol": "2317", "action": "BUY", "quantity": 1500, "price": 252.5,

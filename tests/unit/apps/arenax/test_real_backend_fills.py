@@ -95,6 +95,15 @@ def test_listing_orders_records_them_too(backend):
     assert len(backend.account_state.fill_history) == 1
 
 
+def test_a_listed_child_order_keeps_its_parent(backend):
+    child = order()
+    child.parent_id = "p1"
+    backend.account_state.orders_placed.append(child)
+    backend.real_account.listing = [trade("o1", "COMMITTED_WAIT_MATCHING"),
+                                    trade("not-ours", "FILLED")]
+    assert [t.parent_id for t in backend.list_trades()] == ["p1", None]
+
+
 def test_the_matching_loop_asks_only_while_something_is_open_and_not_too_often(backend):
     assert backend._check_if_any_order_filled() is False
     assert backend.real_account.listed == 0          # nothing open: no round trip

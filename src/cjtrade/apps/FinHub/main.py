@@ -791,21 +791,33 @@ async def place_manual_order(order_in: schemas.OrderCreate,
         raise HTTPException(status_code=422, detail=str(exc))
     parent_id = uuid.uuid4().hex if len(slices) > 1 else None
 
-    records = []
+    records, unsent = [], ""
     for s in slices:
-        result = await _broker_call(broker_client.place_order(
-            symbol=symbol,
-            action=order_in.action,
-            quantity=s.quantity,
-            price=order_in.price,
-            odd_lot=s.order_lot == OrderLot.IntraDayOdd,
-            # Tagged, so this order is identifiable in the broker's fill history
-            # as not having come from a bot. The engine filters its own report by
-            # session_id, so an untagged manual fill would be silently excluded
-            # from the run report while still having moved the balance.
-            opt_field={"source": "finhub-manual", "user": current_user.username},
-            parent_id=parent_id,
-        ))
+        try:
+            result = await broker_client.place_order(
+                symbol=symbol,
+                action=order_in.action,
+                quantity=s.quantity,
+                price=order_in.price,
+                odd_lot=s.order_lot == OrderLot.IntraDayOdd,
+                # Tagged, so this order is identifiable in the broker's fill history
+                # as not having come from a bot. The engine filters its own report by
+                # session_id, so an untagged manual fill would be silently excluded
+                # from the run report while still having moved the balance.
+                opt_field={"source": "finhub-manual", "user": current_user.username},
+                parent_id=parent_id,
+            )
+        except BrokerError as exc:
+            if not records:
+                raise HTTPException(status_code=502, detail=str(exc))
+            # Earlier parts are live at the broker: say so instead of a bare 502,
+            # which invites resending them.
+            left = order_in.quantity - sum(r.quantity for r in records)
+            unsent = f"; INCOMPLETE, {left} not sent: {exc}"
+            _audit(db, current_user, "MANUAL_ORDER", parent_id,
+                   f"{order_in.action} {symbol} x{left} of {parent_id} not sent: {exc}")
+            db.commit()
+            break
         record = models.ManualOrder(
             owner_id=current_user.id,
             run_id=supervisor.run_id,
@@ -835,7 +847,7 @@ async def place_manual_order(order_in: schemas.OrderCreate,
                               order_in.quantity)
     return {"order_id": parent_id, "status": status.value,
             "message": "; ".join(f"{r.quantity}: {r.status}" + (f" ({r.message})" if r.message else "")
-                                 for r in records),
+                                 for r in records) + unsent,
             "orders": records}
 
 

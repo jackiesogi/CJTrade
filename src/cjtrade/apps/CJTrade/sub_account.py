@@ -112,12 +112,13 @@ class SubAccount:
 
     # ── orders ───────────────────────────────────────────────────────────────
 
-    def admit(self, order: Order) -> str | None:
+    def admit(self, order: Order, parts: list[int] | None = None) -> str | None:
         """Why this order must not be sent, or None.
 
         Limit orders with a positive, finite price only, so the price bounds
         what a buy costs. A buy must fit the cash left after resting buys; a
-        sell must be of shares held and not already offered.
+        sell must be of shares held and not already offered. `parts` are the
+        quantities it goes out as when split; each pays its own commission.
         """
         if (order.price_type != PriceType.LMT or not isinstance(order.price, (int, float))
                 or not math.isfinite(order.price) or order.price <= 0):
@@ -134,7 +135,7 @@ class SubAccount:
                             f"shares it did not buy are not its to sell")
                 return None
             left = self._cash - self._reserved_cash()
-            need = self.buy_cost(order.price, order.quantity)
+            need = sum(self.buy_cost(order.price, q) for q in (parts or [order.quantity]))
             if need > left:
                 return (f"{self.name} has {left:,.0f} of its budget left; this buy "
                         f"needs {need:,.0f} with commission")

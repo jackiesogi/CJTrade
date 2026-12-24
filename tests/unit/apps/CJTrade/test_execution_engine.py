@@ -839,3 +839,26 @@ class TestParentOrders:
         run(self.holding(broker, g=g).execute(self.sell()))
         assert len(broker.placed) == 2
         assert g.check("Bot_A", "2330", "SELL", 1, 100.0) == "Bot_A already sent 1 order(s) this bar"
+
+    def test_a_buy_that_splits_must_afford_every_child_s_commission(self):
+        # 1,001 @ 10 is 10,030 as one order, 10,050 as 1,000 + 1: NT$20 minimum each.
+        broker = FakeBroker(OrderStatus.FILLED)
+        it = intent(qty=1001, price=10.0)
+        ev = run(engine(broker, budget=10_040.0).execute(it)).event
+        assert ev.new_status == OrderStatus.REJECTED
+        assert "needs 10,050" in ev.message
+        assert broker.placed == []
+
+    def test_a_bot_stopped_while_a_child_is_out_sends_no_further_child(self):
+        broker = FakeBroker(OrderStatus.COMMITTED_WAIT_MATCHING)
+        eng = self.holding(broker)
+        placed = broker.place_order
+        def place(order):
+            eng.fence("Bot_A")              # the operator stops the bot meanwhile
+            return placed(order)
+        broker.place_order = place
+        ev = run(eng.execute(self.sell())).event
+        assert [o.quantity for o in broker.placed] == [1000]
+        assert broker.cancelled == [broker.placed[0].id]
+        assert "200 not sent: Bot_A was stopped" in ev.message
+        assert eng.accounts.of("Bot_A")._resting == {}

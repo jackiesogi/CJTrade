@@ -1333,7 +1333,7 @@ function orderRow(id, o, cancel, cls) {
     const qty = parent ? `${int(o.filled_quantity)}/${int(o.quantity)}` : int(o.quantity);
     const caret = parent ? (cls.includes('open') ? '▾' : '▸') : '';
     return `<tr class="${cls}${parent ? ' clickable' : ''}"${parent
-            ? ` onclick="toggleParent('${esc(id)}')" title="Sent as several orders; click to show them"` : ''}>
+            ? ` data-parent="${esc(id)}" onclick="toggleParent(this.dataset.parent)" title="Sent as several orders; click to show them"` : ''}>
         <td class="mono"><span class="caret">${caret}</span>${esc(String(id).slice(0, 8))}</td>
         <td class="num muted">${esc(o.order_datetime)}</td>
         <td class="mono strong">${esc(o.symbol)}</td>
@@ -1351,10 +1351,15 @@ async function cancelOrders(ids) {
     if (ids.length === 1) return cancelOne(ids[0]);
     if (!confirm(`Cancel the ${ids.length} open parts of this order?`)) return;
     for (const id of ids) {
-        try { await api(`/api/v1/broker/orders/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
-        catch (e) { toast(`${id.slice(0, 8)}: ${e.message}`, 'error'); }
+        try {
+            const res = await api(`/api/v1/broker/orders/${encodeURIComponent(id)}`,
+                                  { method: 'DELETE' });
+            if (res.status !== 'CANCELLED') {
+                toast(`${id.slice(0, 8)}: ${res.status}${res.message ? ` (${res.message})` : ''}`, 'warn');
+            }
+        } catch (e) { toast(`${id.slice(0, 8)}: ${e.message}`, 'error'); }
     }
-    loadOrders();
+    loadOrders(); loadManualOrders();
 }
 
 async function cancelOne(orderId) {

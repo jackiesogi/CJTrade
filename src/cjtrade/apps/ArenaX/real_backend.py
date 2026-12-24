@@ -295,7 +295,14 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
                 # The same listing records this server's executions, so what
                 # the orders say and what the fill history says agree.
                 self._record_executions(broker_trades)
+                # Brokers know nothing of parent orders; the link is ours.
+                parents = {o.id: o.parent_id for o in (self.account_state.orders_placed
+                                                       + self.account_state.orders_committed
+                                                       + self.account_state.orders_filled
+                                                       + self.account_state.orders_cancelled)
+                           if o.parent_id}
                 for trade in broker_trades:
+                    trade.parent_id = parents.get(trade.id, getattr(trade, "parent_id", None))
                     if (trade.id in self._expired()
                             and self.account_state.all_order_status.get(trade.id) == OrderStatus.CANCELLED):
                         trade.status = OrderStatus.CANCELLED.value
