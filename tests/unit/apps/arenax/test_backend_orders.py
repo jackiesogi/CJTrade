@@ -201,7 +201,22 @@ class TestPlaceOrderAcceptance:
         b = make_backend()
         o = _order()
         b.place_order(o)
-        assert o.opt_field["last_check_for_fill"] == at(9, 30)
+        assert b.account_state.match_cursor[o.id] == at(9, 30)
+
+    def test_the_match_cursor_stays_out_of_the_order_and_its_result(self, make_backend):
+        b = make_backend()
+        o = _order(opt_field={"bot_id": "b1"})
+        assert b.place_order(o).metadata == {"bot_id": "b1"}
+        assert o.opt_field == {"bot_id": "b1"}
+
+    def test_a_cancelled_or_filled_order_drops_its_match_cursor(self, make_backend):
+        b = make_backend()
+        filled = _buy_and_fill(b)
+        resting = _order(price=1.0)
+        b.place_order(resting)
+        b.cancel_order(resting.id)
+        assert _status(b, filled) == OrderStatus.FILLED
+        assert b.account_state.match_cursor == {}
 
 
 class TestFillAndSettlement:
@@ -439,8 +454,7 @@ class TestSnapshotRoundTrip:
                                                (False, OrderLot.Common),
                                                ("Common", OrderLot.Common)])
     def test_a_legacy_boolean_order_lot_is_understood(self, lot, expected):
-        bare = ArenaX_BackendBase.__new__(ArenaX_BackendBase)
-        o = bare._deserialize_order({"id": "o", "symbol": "2330", "action": "SELL",
+        o = Order.from_dict({"id": "o", "symbol": "2330", "action": "SELL",
                                      "price": 1.0, "quantity": 2, "order_lot": lot,
                                      "created_at": "2025-09-01T09:30:00"})
         assert o.order_lot == expected

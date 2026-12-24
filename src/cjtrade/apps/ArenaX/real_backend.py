@@ -174,8 +174,8 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
             "commission": round(commission, 2),
             "tax": round(tax, 2),
             "time": datetime.now().isoformat(),
-            "session_id": (order.opt_field or {}).get("session_id"),
-            "bot_id": (order.opt_field or {}).get("bot_id"),
+            "session_id": order.opt_field.get("session_id"),
+            "bot_id": order.opt_field.get("bot_id"),
         })
         log.info("order %s executed %d @ %.4f", order.id, quantity, value / quantity)
 
@@ -327,8 +327,6 @@ class ArenaX_Backend_RealTrade(ArenaX_BackendBase):
 
         # Track locally so sync_state / cancel_order can follow up
         if result.status != OrderStatus.REJECTED:
-            order.opt_field = order.opt_field or {}
-            order.opt_field["last_check_for_fill"] = datetime.now()
             self.account_state.orders_placed.append(order)
             self.account_state.all_order_status[order.id] = result.status
 

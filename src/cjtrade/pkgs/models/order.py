@@ -1,6 +1,7 @@
 import uuid
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import fields
 from datetime import datetime
 from datetime import timedelta
 from enum import Enum
@@ -89,7 +90,8 @@ class Order:
     broker : str
         Broker name, ``'na'`` by default.
     opt_field : dict
-        Optional broker-specific fields.
+        Caller-defined fields carried with the order (``bot_id``,
+        ``session_id``, ...). Brokers pass them through; ``None`` becomes ``{}``.
 
     Warnings
     --------
@@ -115,6 +117,49 @@ class Order:
 
     # Optional custom field for broker-specific usage
     opt_field: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.opt_field is None:
+            self.opt_field = {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return the order as a JSON-friendly dict; `from_dict` reads it back."""
+        d = {f.name: getattr(self, f.name) for f in fields(self)}
+        d["product"] = self.product.to_dict()
+        for key in ("action", "price_type", "order_type", "order_lot"):
+            d[key] = getattr(d[key], "value", d[key])
+        d["created_at"] = self.created_at.isoformat()
+        d["opt_field"] = dict(self.opt_field)
+        return d
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "Order":
+        """Rebuild an order from `to_dict` output.
+
+        Also reads ArenaX's older snapshot entries: a flat ``symbol`` instead
+        of ``product``, and ``order_lot`` as a bool (True = odd lot).
+        """
+        known = {f.name for f in fields(cls)}
+        d = {k: v for k, v in data.items() if k in known and v is not None}
+        product = data.get("product") or {"symbol": data.get("symbol", "")}
+        if not isinstance(product, Product):
+            product_keys = {f.name for f in fields(Product)}
+            product = Product(**{k: v for k, v in product.items() if k in product_keys})
+        lot = data.get("order_lot", OrderLot.Common)
+        if isinstance(lot, bool):
+            lot = OrderLot.IntraDayOdd if lot else OrderLot.Common
+        d.update(
+            product=product,
+            action=OrderAction(data.get("action", "BUY")),
+            price=data.get("price", 0),
+            quantity=data.get("quantity", 0),
+            price_type=PriceType(data.get("price_type", "LMT")),
+            order_type=OrderType(data.get("order_type", "ROD")),
+            order_lot=OrderLot(lot),
+        )
+        if data.get("created_at"):
+            d["created_at"] = datetime.fromisoformat(data["created_at"])
+        return cls(**d)
 
     # def __str__(self) -> str:
     #     return (f"ID: {self.id} [{self.action}] {self}")

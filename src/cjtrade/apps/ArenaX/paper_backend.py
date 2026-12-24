@@ -129,7 +129,7 @@ class ArenaX_Backend_PaperTrade(ArenaX_BackendBase):
 
 		for order in committed_copy:
 			target_price = order.price
-			last_check_time = order.opt_field.get("last_check_for_fill", order.created_at)
+			last_check_time = self.account_state.match_cursor.get(order.id, order.created_at)
 
 			kbars = self._kbar_buffer.get(order.product.symbol, [])
 			new_kbars = [kbar for kbar in kbars if kbar.timestamp > last_check_time]
@@ -145,7 +145,7 @@ class ArenaX_Backend_PaperTrade(ArenaX_BackendBase):
 			if not new_kbars:
 				continue
 
-			order.opt_field["last_check_for_fill"] = new_kbars[-1].timestamp
+			self.account_state.match_cursor[order.id] = new_kbars[-1].timestamp
 
 			fill_kbar = None
 			for kbar in new_kbars:
