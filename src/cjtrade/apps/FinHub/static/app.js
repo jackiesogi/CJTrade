@@ -831,7 +831,54 @@ function sharesPriceAxis(series, price) {
     return series.hi >= price.lo - pad && series.lo <= price.hi + pad;
 }
 
+/* Candles or the close line, remembered in this browser. */
+const BOT_CHART_KEY = 'finhub_bot_chart';
+let botChartKind = 'candles';
+try { if (localStorage.getItem(BOT_CHART_KEY) === 'line') botChartKind = 'line'; } catch (e) {}
+let botChartRows = [];
+
+function setBotChartKind(kind) {
+    botChartKind = kind;
+    try { localStorage.setItem(BOT_CHART_KEY, kind); } catch (e) {}
+    drawBotChart(botChartRows);
+}
+
+/* Did this report bring its whole bar? An older engine sends only the close. */
+const hasBar = r => r.open > 0 && r.high > 0 && r.low > 0 && r.close > 0;
+
+/* A candle (K線) is two floating bars, the wick behind the body, over a volume
+ * panel of its own. Red is up and green is down, as in Taiwan. */
+function candleDatasets(rows) {
+    const colour = c => {
+        const r = rows[c.dataIndex];
+        return !r || r.close >= r.open ? chartTheme.gain : chartTheme.loss;
+    };
+    const bar = pick => rows.map(r => hasBar(r) ? pick(r) : null);
+    return [
+        { type: 'bar', candle: 'wick', label: 'wick', data: bar(r => [r.low, r.high]), yAxisID: 'y',
+          backgroundColor: colour, barThickness: 1, grouped: false, order: 12, minBarLength: 1 },
+        { type: 'bar', candle: 'price', label: 'price', data: bar(r => [r.open, r.close]), yAxisID: 'y',
+          backgroundColor: colour, barPercentage: 0.9, categoryPercentage: 0.8, maxBarThickness: 12,
+          grouped: false, order: 11, minBarLength: 1.5 },
+        { type: 'bar', candle: 'volume', label: 'volume', data: bar(r => r.volume), yAxisID: 'volume',
+          backgroundColor: () => chartTheme.volume, barPercentage: 0.9, categoryPercentage: 0.8,
+          maxBarThickness: 12, grouped: false, order: 11 },
+    ];
+}
+
+/* The tooltip line of a candle; the wick has none, the body speaks for both. */
+function candleTooltip(rows) {
+    return item => {
+        const r = rows[item.dataIndex];
+        if (item.dataset.candle === 'price') {
+            return `O ${num(r.open)}  H ${num(r.high)}  L ${num(r.low)}  C ${num(r.close)}`;
+        }
+        return `${item.dataset.label}: ${num(item.parsed.y, item.dataset.candle === 'volume' ? 0 : 2)}`;
+    };
+}
+
 function drawBotChart(rows) {
+    botChartRows = rows;
     const ctx = document.getElementById('botChart');
     if (!ctx) return;
     const stamps = rows.map(r => r.market_time);
@@ -866,11 +913,23 @@ function drawBotChart(rows) {
         });
     }
 
-    const priceSpan = spanOf(closes);
+    const canCandle = rows.some(hasBar);
+    const candles = canCandle && botChartKind === 'candles';
+    document.querySelectorAll('#botChartKind button').forEach(b => {
+        b.classList.toggle('on', (b.dataset.kind === 'candles') === candles);
+        b.setAttribute('aria-pressed', (b.dataset.kind === 'candles') === candles);
+        b.disabled = !canCandle;
+    });
+    document.getElementById('botChartNote').textContent = !rows.length ? ''
+        : `Last ${int(rows.length)} one-minute bars, with what the strategy plots`;
+
+    const priceSpan = spanOf(candles ? rows.filter(hasBar).flatMap(r => [r.low, r.high]) : closes);
     const datasets = [];
     let needsRightAxis = false;
 
-    if (havePrice) {
+    if (candles) {
+        datasets.push(...candleDatasets(rows));
+    } else if (havePrice) {
         datasets.push({
             label: 'close', data: closes, yAxisID: 'y',
             borderColor: () => chartTheme.price, backgroundColor: () => chartTheme.priceFill,
@@ -894,7 +953,7 @@ function drawBotChart(rows) {
         if (offScale) needsRightAxis = true;
         datasets.push({
             label: key, data, yAxisID: offScale ? 'y2' : 'y',
-            borderColor: () => plotColour(i),
+            borderColor: () => plotColour(i), backgroundColor: () => plotColour(i),
             borderWidth: 1.5, pointRadius: 0, fill: false, tension: 0,
             borderDash: offScale ? [] : [4, 3],
             spanGaps: true,     // a warm-up gap is a gap, not a drop to zero
@@ -918,6 +977,21 @@ function drawBotChart(rows) {
         scales.y2 = { position: 'right', grid: { display: false },
                       border: { display: false } };
     }
+    if (candles) {
+        // Two stacked panels, bottom first: volume, then price.
+        const under = { stackWeight: 1, weight: 0, grid: { display: false }, border: { display: false } };
+        const main = { stackWeight: 4, weight: 1, beginAtZero: false };
+        Object.assign(scales.y, main, { stack: 'left' });
+        scales.volume = { ...under, position: 'left', stack: 'left', beginAtZero: true,
+                          // No top label: it would sit on the price axis's lowest one.
+                          ticks: { maxTicksLimit: 3, callback: (v, i, all) => i === all.length - 1 ? '' : nf.format(v) } };
+        if (needsRightAxis) {
+            // Chart.js stacks the right side the other way round.
+            Object.assign(scales.y2, main, { stack: 'right', weight: 0 });
+            scales.underRight = { ...under, position: 'right', stack: 'right', weight: 1,
+                                  ticks: { display: false } };
+        }
+    }
 
     if (botChart) { botChart.destroy(); }
     botChart = new Chart(ctx, {
@@ -925,11 +999,15 @@ function drawBotChart(rows) {
         options: {
             responsive: true, maintainAspectRatio: false, animation: false,
             plugins: {
-                legend: { position: 'bottom', align: 'start' },
-                tooltip: { callbacks: {
-                    title: fullStampTooltip(
-                        stamps, i => `bar ${int(rows[i].bar_index)}`),
-                } },
+                legend: { position: 'bottom', align: 'start',
+                          labels: { filter: (item, data) => !data.datasets[item.datasetIndex].candle } },
+                tooltip: {
+                    filter: item => item.dataset.candle !== 'wick',
+                    callbacks: {
+                        title: fullStampTooltip(
+                            stamps, i => `bar ${int(rows[i].bar_index)}`),
+                        ...(candles ? { label: candleTooltip(rows) } : {}),
+                    } },
             },
             scales,
             interaction: { mode: 'index', intersect: false },
@@ -2042,6 +2120,7 @@ function readChartTheme() {
     const css = getComputedStyle(document.documentElement);
     const v = name => css.getPropertyValue(name).trim();
     chartTheme = {
+        gain: v('--gain'), loss: v('--loss'), volume: v('--chart-volume'),
         line: v('--chart-line'), fill: v('--chart-fill'), grid: v('--chart-grid'),
         price: v('--chart-price'), priceFill: v('--chart-price-fill'),
         empty: v('--rule-2'), plots: v('--chart-plots').split(',').map(c => c.trim()),

@@ -591,6 +591,10 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                 # them against is not a chart, and this is the only process
                 # that has the number the strategy actually saw.
                 close=float(bar.close),
+                open=float(bar.open),
+                high=float(bar.high),
+                low=float(bar.low),
+                volume=float(bar.volume or 0),
                 plots=protocol.wire_safe(strategy.plots()),
             )))
 
