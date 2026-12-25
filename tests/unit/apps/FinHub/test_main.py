@@ -175,6 +175,7 @@ class TestPollingLogs:
         ("/api/v1/engine/bots", "bots"),
         ("/api/v1/bots", "bots"),
         ("/api/v1/engine/bots/Bot_A/history", "bot_history"),
+        ("/api/v1/engine/bots/Bot_A/signals", "bot_signals"),
         ("/api/v1/engine/equity", "equity"),
         ("/api/v1/engine/roundtrips", "roundtrips"),
     ])
@@ -1785,6 +1786,43 @@ def test_finalising_a_run_stores_its_bot_results():
     run = main.models.Run(status="running", session_id=sid)
     main._finalise_run(run, {}, {}, 0, "")
     assert json.loads(run.bot_results) == [{"bot_id": "B", "pnl": -3.0}]
+
+
+# ── a run's signals ─────────────────────────────────────────────────────────
+
+def _write_signals_file(session_id, *lines):
+    from cjtrade.pkgs import paths
+    path = paths.reports_dir() / f"engine_{session_id[:8]}.signals.jsonl"
+    head = json.dumps({"session_id": session_id})
+    path.write_text("\n".join([head, *(x if isinstance(x, str) else json.dumps(x) for x in lines)]),
+                    encoding="utf-8")
+
+
+def test_a_runs_signals_show_the_last_state_of_each_and_survive_a_cut_line(client, authed):
+    sid = uuid.uuid4().hex
+    _write_signals_file(sid, {"id": "a", "bot_id": "Bot_S1", "status": "SENT"},
+                        {"id": "b", "bot_id": "Bot_S1", "status": "NOT_SENT"},
+                        {"id": "a", "bot_id": "Bot_S1", "status": "FILLED"}, '{"id": "c", "bo')
+    run_id = _finished_run(client, authed, sid)
+    with _Session() as db:
+        db.add(main.models.BotSlot(run_id=run_id, bot_id="Bot_S1", strategy="My grid", symbol="2330"))
+        db.commit()
+    body = client.get(f"/api/v1/runs/{run_id}/signals", headers=authed).json()
+    assert body["available"] is True and body["total"] == 2
+    assert [(s["id"], s["status"], s["name"]) for s in body["signals"]] == \
+        [("a", "FILLED", "My grid"), ("b", "NOT_SENT", "My grid")]
+    newest = client.get(f"/api/v1/runs/{run_id}/signals?limit=1", headers=authed).json()
+    assert newest["total"] == 2 and [s["id"] for s in newest["signals"]] == ["b"]
+
+
+def test_a_run_without_its_own_signals_file_says_so(client, authed):
+    sid = uuid.uuid4().hex
+    run_id = _finished_run(client, authed, sid)
+    url = f"/api/v1/runs/{run_id}/signals"
+    assert client.get(url, headers=authed).json()["available"] is False
+    _write_signals_file(sid[:8] + "f" * 24, {"id": "x"})       # same 8-char stem
+    assert client.get(url, headers=authed).json()["available"] is False
+    assert client.get("/api/v1/runs/999999/signals", headers=authed).status_code == 404
 
 
 # ── deleting a run ──────────────────────────────────────────────────────────

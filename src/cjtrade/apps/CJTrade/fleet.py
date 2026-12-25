@@ -15,6 +15,7 @@ from cjtrade.apps.CJTrade.execution import ExecutionEngine
 from cjtrade.apps.CJTrade.feed import EventHub
 from cjtrade.apps.CJTrade.protocol import OrderIntent
 from cjtrade.apps.CJTrade.protocol import OrderReport
+from cjtrade.apps.CJTrade.signal_log import SignalLog
 from cjtrade.pkgs.logger import at
 from cjtrade.pkgs.logger import get_logger
 
@@ -22,9 +23,12 @@ from cjtrade.pkgs.logger import get_logger
 log = get_logger("engine")
 log_risk = get_logger("engine.risk")
 
-async def publish_report(pub_socket, report: OrderReport) -> None:
+async def publish_report(pub_socket, report: OrderReport,
+                         signals: SignalLog | None = None) -> None:
     """Send an OrderReport to its bot. Topic is the bot id."""
     ev = report.event
+    if signals is not None:
+        signals.reported(report)
     log.info("%s %s %s x%d/%d px=%s for %s (%s) balance=%.0f",
              ev.new_status.value, ev.action.value,
              ev.symbol, ev.filled_quantity, ev.quantity, ev.price,
@@ -227,7 +231,8 @@ def _intent_is_authentic(msg: OrderIntent, tokens: dict[str, str]) -> bool:
 
 async def handle_bot_messages(pull_socket, pub_socket, engine: ExecutionEngine,
                               registry: BotRegistry, hub: "EventHub",
-                              tokens: dict[str, str] | None = None):
+                              tokens: dict[str, str] | None = None,
+                              signals: SignalLog | None = None):
     """The one reader of the PULL socket. Two message types arrive on it.
 
     Was handle_orders: bots now also report their own state, and it comes up
@@ -240,6 +245,9 @@ async def handle_bot_messages(pull_socket, pub_socket, engine: ExecutionEngine,
             msg = protocol.decode(await pull_socket.recv())
             if isinstance(msg, protocol.BotStatus):
                 registry.record(msg, hub.bars)
+                if signals is not None and (tokens is None or msg.bot_id in tokens):
+                    for signal in msg.not_sent:
+                        signals.not_sent(msg.bot_id, signal, msg.market_time)
                 continue
             if isinstance(msg, OrderIntent):
                 # Only from a bot this run spawned: the socket is loopback but
@@ -250,7 +258,9 @@ async def handle_bot_messages(pull_socket, pub_socket, engine: ExecutionEngine,
                                      "it does not carry that bot's token",
                                      msg.bot_id, extra=at(hub.market_time))
                     continue
-                await publish_report(pub_socket, await engine.execute(msg))
+                if signals is not None:
+                    signals.sent(msg)
+                await publish_report(pub_socket, await engine.execute(msg), signals)
                 continue
             log.warning("ignoring unexpected msg %s on intent socket",
                         type(msg).__name__, extra=at(hub.market_time))

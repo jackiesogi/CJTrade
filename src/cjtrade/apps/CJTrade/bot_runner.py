@@ -243,6 +243,13 @@ def decision_changed(monitors: dict, last: str | None) -> str | None:
     return now
 
 
+def unsent(sig, why: str) -> dict:
+    """BotStatus.not_sent entry: a signal that never became an order."""
+    return protocol.wire_safe({"symbol": sig.symbol, "action": sig.action,
+                               "quantity": sig.quantity, "price": sig.price,
+                               "reason": sig.reason, "why": why})
+
+
 def build_order(bot_id: str, session_id: str, sig, bar: Kbar) -> Order:
     """Turn a strategy Signal into the Order master should place.
 
@@ -542,7 +549,9 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
             )
             bar_index += 1
 
-            for sig in strategy.on_bar(bar, ctx) or []:
+            signals = strategy.on_bar(bar, ctx) or []
+            not_sent = [unsent(sig, why) for sig, why in strategy.refusals()]
+            for sig in signals:
                 if sig.action not in ("BUY", "SELL"):
                     continue
 
@@ -553,6 +562,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                         log.debug("skipping %s %s: order %s in flight",
                                   sig.action, sig.symbol,
                                   held.order_id[:8], extra=at(bar.timestamp))
+                        not_sent.append(unsent(sig, f"waiting for the open {held.action} order"))
                         continue
                     log.warning("no word on order %s after %d bars, assuming "
                                 "it never reached master; trading %s again",
@@ -592,6 +602,7 @@ def run_bot(strategy: BaseStrategy, default_symbol: str,
                 # that has the number the strategy actually saw.
                 close=float(bar.close),
                 plots=protocol.wire_safe(strategy.plots()),
+                not_sent=not_sent,
             )))
 
     except KeyboardInterrupt:

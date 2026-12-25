@@ -76,6 +76,10 @@ interleaved, exactly as they printed it. Tick **Follow** to keep the bottom in
 view while a run is going. When a run fails at start, the reason is here, for
 example `no bots started, aborting` when no bot trades a watched symbol.
 
+Above the log are each bot's result and the run's **signals**: every buy or
+sell a bot asked for, its reason and its outcome. Runs from before this
+history existed do not show it.
+
 ## Bots
 
 Every bot you have, running or not.
@@ -99,7 +103,15 @@ Click a live card for its history:
 
 ![A bot's detail panel](../assets/img/finhub/bot-detail.png)
 
-The panel shows every value the strategy `watch()`es, the price with every
+**Signals** lists every time the strategy asked to buy or sell in this run,
+newest first, with its reason and what became of it: *Resting*, *Part
+filled*, *Filled* with the average price, *Cancelled*, or *Rejected* with
+why. *Not sent* is a signal that never became an order, because its size came
+out 0 or an earlier order was still open; repeats on following bars are
+counted on one row. The list does not depend on the run log, and the Runs
+page shows the same list for a run that is over.
+
+The panel also shows every value the strategy `watch()`es, the price with every
 line it `plot()`s, and one row per bar with its market time, the bot's cash
 and the reason for its decision. This is where you read *why* a bot did, or
 did not, trade on a given bar.

@@ -237,6 +237,18 @@
                     <div id="botDetailMonitors" class="tiles"></div>
                     <div class="chart short"><canvas id="botChart"></canvas></div>
                 </div>
+                <div class="panel-head sub">
+                    <h3 class="panel-title">Signals</h3>
+                    <div class="row g12"><span class="small muted" id="botSignalsNote"></span>
+                        <button onclick="moreSignals(() => loadBotSignals(openBotId))" id="botSignalsMore" class="btn sm hidden">Show older</button></div>
+                </div>
+                <div class="scroll-box">
+                    <table class="tbl tight">
+                        <thead><tr><th>Time</th><th>Side</th><th class="r">Quantity</th><th class="r">Price</th><th>Reason</th><th>Result</th></tr></thead>
+                        <tbody id="botSignalsTable"></tbody>
+                    </table>
+                </div>
+                <div class="panel-head sub"><h3 class="panel-title">Every bar</h3></div>
                 <div class="scroll-x">
                     <table class="tbl tight">
                         <thead><tr><th>Bar</th><th>Market time</th><th class="r">Balance</th><th>Why</th></tr></thead>

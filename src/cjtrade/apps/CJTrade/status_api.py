@@ -141,6 +141,7 @@ class EngineView:
     # stops a bot mid-run. Named on the view like everything else so the whole
     # surface the HTTP layer can reach stays written down in one place.
     stop_bot: Any = None
+    signals: Any = None          # SignalLog -- every signal and its outcome
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -495,6 +496,21 @@ def build_app(view: EngineView, port: int = DEFAULT_STATUS_PORT) -> web.Applicat
             "history": [_jsonable(s) for s in rows],
         })
 
+    async def bot_signals(request):
+        """This bot's signals and what became of them, oldest first."""
+        bot_id = request.match_info["bot_id"]
+        if bot_id not in view.bots:
+            return web.json_response({"error": f"no such bot: {bot_id}"}, status=404)
+        limit = _int_param(request, "limit", 0)
+        rows = view.signals.rows(bot_id) if view.signals is not None else []
+        if limit > 0:
+            rows = rows[-limit:]
+        return web.json_response({
+            "bot_id": bot_id,
+            "total": view.signals.total(bot_id) if view.signals is not None else 0,
+            "signals": [_jsonable(r) for r in rows],
+        })
+
     async def equity(request):
         """The equity curve, tail-truncated by default (limit=0 for all)."""
         limit = _int_param(request, "limit", DEFAULT_EQUITY_LIMIT)
@@ -555,6 +571,7 @@ def build_app(view: EngineView, port: int = DEFAULT_STATUS_PORT) -> web.Applicat
     app.router.add_get("/status", status)
     app.router.add_get("/bots", bots)
     app.router.add_get("/bots/{bot_id}/history", bot_history)
+    app.router.add_get("/bots/{bot_id}/signals", bot_signals)
     app.router.add_get("/equity", equity)
     app.router.add_get("/roundtrips", roundtrips)
     # The control plane. One route, and it only ever makes a strategy do less.

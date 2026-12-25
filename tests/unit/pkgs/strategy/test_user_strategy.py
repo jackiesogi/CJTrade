@@ -242,6 +242,15 @@ class TestSizing:
         assert _drive(s, [100.0]) == []
         assert "size came out 0" in s.monitors()["last_decision"]
 
+    def test_a_declined_signal_is_reported_until_the_next_bar(self):
+        s = _loaded("def on_bar(bar, account):\n"
+                    "    return buy(0, reason='dip') if bar.close < 100 else hold()\n")
+        _drive(s, [99.0])
+        [(signal, why)] = s.refusals()
+        assert (signal.action, signal.reason, why) == ("BUY", "dip", "size came out 0")
+        _drive(s, [100.0])
+        assert s.refusals() == []
+
     def test_a_non_positive_price_is_refused(self):
         s = _loaded("def on_bar(bar, account):\n"
                     "    return buy(1, price=0.0)\n")

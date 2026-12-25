@@ -485,7 +485,7 @@ async function loadBots() {
 
     target.innerHTML = bots.map(b => b.live ? liveBotCard(b) : idleBotCard(b))
                            .join('');
-    if (openBotId) loadBotHistory(openBotId);
+    if (openBotId) { loadBotHistory(openBotId); loadBotSignals(openBotId); }
 }
 
 /* A strategy that exists but is not running. Shown because the page is about
@@ -717,7 +717,9 @@ function openBotDetail(botId) {
     showSection('bots', true);
     document.getElementById('botDetail').classList.remove('hidden');
     document.getElementById('botDetailName').textContent = botId;
+    signalsLimit = SIGNALS_STEP;
     loadBotHistory(botId);
+    loadBotSignals(botId);
 }
 
 function closeBotDetail() {
@@ -755,6 +757,90 @@ async function loadBotHistory(botId) {
         <td class="r num">${num(r.balance, 0)}</td>
         <td class="muted">${esc((r.monitors || {}).last_decision || '')}</td>
     </tr>`).join('');
+}
+
+/* ── signals ──────────────────────────────────────────────────────────────── */
+
+const SIGNALS_STEP = 200;
+let signalsLimit = SIGNALS_STEP;
+const signalsShown = new WeakMap();      // <tbody> -> the rows it was built from
+
+function moreSignals(load) {
+    signalsLimit += SIGNALS_STEP;
+    load();
+}
+
+/* What became of a signal: [status class, word, detail]. */
+function signalResult(s) {
+    const filled = s.filled_quantity
+        ? `${int(s.filled_quantity)} @ ${num(s.filled_price)}` : '';
+    switch (s.status) {
+    case 'FILLED':    return ['live', 'Filled', filled];
+    case 'PARTIAL':   return ['warn', 'Part filled', filled];
+    case 'CANCELLED': return ['idle', 'Cancelled', [filled && `filled ${filled} first`, s.message].filter(Boolean).join('; ')];
+    case 'REJECTED':  return ['bad', 'Rejected', s.message];
+    case 'UNKNOWN':   return ['bad', 'Unknown', s.message];
+    case 'NOT_SENT':  return ['idle', 'Not sent', s.message];
+    case 'SENT':      return ['warn', 'Sent', 'no answer yet'];
+    default:          return ['warn', 'Resting', filled && `${filled} so far`];
+    }
+}
+
+/* The last bar of a repeated signal, without the date when it is the same day. */
+function lastBar(s) {
+    const [from, to] = [String(s.time), String(s.updated_at)];
+    return from.slice(0, 10) === to.slice(0, 10) ? to.slice(11, 16) : shortTime(to);
+}
+
+/* Newest first. Rebuilt only when something changed, so a poll does not
+ * disturb a selection or the scroll position. */
+function renderSignals(prefix, body, withBot) {
+    const tbody = document.getElementById(`${prefix}Table`);
+    const rows = body.signals || [];
+    const key = JSON.stringify(rows);
+    document.getElementById(`${prefix}Note`).textContent = body.total > rows.length
+        ? `latest ${int(rows.length)} of ${int(body.total)}` : `${int(body.total)} entries`;
+    document.getElementById(`${prefix}More`).classList.toggle('hidden', body.total <= rows.length);
+    if (signalsShown.get(tbody) === key) return;
+    signalsShown.set(tbody, key);
+    if (!rows.length) {
+        emptyRow(tbody, withBot ? 7 : 6, 'No signals yet: the strategy has not asked to buy or sell.');
+        return;
+    }
+    tbody.innerHTML = rows.slice().reverse().map(s => {
+        const [cls, word, detail] = signalResult(s);
+        const repeat = s.count > 1
+            ? `<div class="small muted">${int(s.count)} bars, to ${lastBar(s)}</div>` : '';
+        return `<tr>
+        <td class="num nowrap">${shortTime(s.time)}${repeat}</td>
+        ${withBot ? `<td>${esc(s.name)}<div class="small muted mono">${esc(s.symbol)}</div></td>` : ''}
+        <td class="strong">${esc(s.action)}</td>
+        <td class="r num">${s.quantity ? int(s.quantity) : '—'}</td>
+        <td class="r num">${num(s.price)}</td>
+        <td>${esc(s.reason || '—')}</td>
+        <td><span class="status ${cls}">${word}</span>${detail ? `<div class="small muted">${esc(detail)}</div>` : ''}</td>
+    </tr>`;
+    }).join('');
+}
+
+async function loadBotSignals(botId) {
+    let body;
+    try { body = await api(`/api/v1/engine/bots/${encodeURIComponent(botId)}/signals?limit=${signalsLimit}`); }
+    catch (e) { return; }
+    if (body.available && botId === openBotId) renderSignals('botSignals', body, false);
+}
+
+/* From the run's own file, so it is there after the run too. */
+async function loadRunSignals() {
+    const panel = document.getElementById('runSignalsPanel');
+    if (!panel || selectedRunId === null) return;
+    const runId = selectedRunId;
+    let body;
+    try { body = await api(`/api/v1/runs/${runId}/signals?limit=${signalsLimit}`); }
+    catch (e) { return; }
+    if (!panel.isConnected || runId !== selectedRunId) return;
+    panel.classList.toggle('hidden', !body.available);      // a run from before the history existed
+    if (body.available) renderSignals('runSignals', body, true);
 }
 
 /* Colours for whatever a strategy decided to plot. Assigned by position so the
@@ -956,7 +1042,7 @@ async function loadRuns() {
         return;
     }
     renderRuns();
-    if (selectedRunId !== null) { loadRunBots(); loadRunLog(); }
+    if (selectedRunId !== null) { loadRunBots(); loadRunSignals(); loadRunLog(); }
 }
 
 /* Rows by element id, in order: each run, its error, and the open detail. */
@@ -1025,6 +1111,13 @@ function runDetailRowHtml(runId) {
                 <th class="r hide-md">Round trips</th>
             </tr></thead><tbody id="runBotsTable"></tbody></table>
         </section>
+        <section id="runSignalsPanel" class="panel hidden">
+            <div class="panel-head"><h2 class="panel-title">Signals</h2>
+                <div class="row g12"><span class="small muted" id="runSignalsNote"></span>
+                    <button onclick="moreSignals(loadRunSignals)" id="runSignalsMore" class="btn sm hidden">Show older</button></div>
+            </div>
+            <div class="scroll-box"><table class="tbl tight"><thead><tr><th>Time</th><th>Bot</th><th>Side</th><th class="r">Quantity</th><th class="r">Price</th><th>Reason</th><th>Result</th></tr></thead><tbody id="runSignalsTable"></tbody></table></div>
+        </section>
         <section class="panel">
             <div class="panel-head">
                 <h2 class="panel-title" id="logTitle">Run ${runId} log</h2>
@@ -1041,8 +1134,9 @@ function runDetailRowHtml(runId) {
 function selectRun(runId) {
     /* Click the open run again to collapse it. */
     selectedRunId = selectedRunId === runId && document.getElementById('runDetailRow') ? null : runId;
+    signalsLimit = SIGNALS_STEP;
     renderRuns();
-    if (selectedRunId !== null) { loadRunBots(); loadRunLog(); }
+    if (selectedRunId !== null) { loadRunBots(); loadRunSignals(); loadRunLog(); }
 }
 
 async function deleteRun(runId, event) {

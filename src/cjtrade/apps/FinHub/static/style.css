@@ -306,6 +306,10 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 .panel-body { padding: 16px; }
 .panel-body > * + * { margin-top: 12px; }
 .panel.scroll-x { overflow-x: auto; }
+.panel-head.sub { border-top: 1px solid var(--rule); }
+/* A long table scrolls inside its panel, under its own header. */
+.scroll-box { max-height: 360px; overflow: auto; }
+.scroll-box thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 
 /* ── stat strip ──────────────────────────────────────────────────────────── */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); }
@@ -364,6 +368,7 @@ body.app > .real-banner, body.app > .topbar { flex-shrink: 0; }
 /* Take the table's width; a long log line would otherwise widen every column. */
 .run-detail-body, .row-error details { contain: inline-size; }
 .run-detail:hover > td { background: var(--bg); }
+.run-detail .tbl tr:not(:last-child) > td { border-bottom: 1px solid var(--rule); }
 .run-detail-body {
     padding: 12px 16px 16px; background: var(--bg);
     border-left: 3px solid var(--accent);

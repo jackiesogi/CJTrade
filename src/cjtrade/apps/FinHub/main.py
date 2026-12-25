@@ -325,6 +325,32 @@ def _read_bot_results(session_id: str) -> Optional[str]:
     return json.dumps(body["bots"])
 
 
+# Newest signals a page asks for at first; it can ask for more.
+SIGNALS_LIMIT = 200
+
+
+def _read_signals(session_id: str) -> Optional[list[dict]]:
+    """A session's signals from the engine's file, oldest first, or None.
+
+    The file has a line per change, so the last line of an id is its outcome.
+    """
+    path = paths.reports_dir() / f"engine_{session_id[:8]}.signals.jsonl"
+    rows: dict[str, dict] = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            if json.loads(handle.readline()).get("session_id") != session_id:
+                return None
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue            # cut short by a crash
+                rows[row["id"]] = row
+    except (OSError, ValueError):
+        return None
+    return list(rows.values())
+
+
 def _audit(db: Session, user: models.User, action: str, target: str = "",
            details: str = "") -> None:
     db.add(models.AuditLog(user_id=user.id, action=action, target=str(target),
@@ -618,6 +644,20 @@ async def engine_bot_history(bot_id: str, limit: int = 120,
     if history is None:
         raise HTTPException(status_code=404, detail=f"no such bot: {bot_id}")
     return {"available": True, **history}
+
+
+@app.get("/api/v1/engine/bots/{bot_id}/signals", tags=["Engine"])
+async def engine_bot_signals(bot_id: str, limit: int = SIGNALS_LIMIT,
+                             current_user: models.User = Depends(get_current_user)):
+    """A live bot's signals and what became of them, oldest first."""
+    try:
+        signals = await engine_client.bot_signals(bot_id, limit=max(1, limit))
+    except EngineUnavailable as exc:
+        return _engine_absent(exc)
+    _engine_reach.up()
+    if signals is None:
+        raise HTTPException(status_code=404, detail=f"no such bot: {bot_id}")
+    return {"available": True, **signals}
 
 
 @app.get("/api/v1/engine/equity", tags=["Engine"])
@@ -1136,6 +1176,21 @@ def run_bots(run_id: int, db: Session = Depends(get_db),
     for bot in bots:
         bot["name"] = names.get(bot.get("bot_id")) or bot.get("name")
     return {"run_id": run.id, "available": raw is not None, "bots": bots}
+
+
+@app.get("/api/v1/runs/{run_id}/signals", tags=["Runs"])
+def run_signals(run_id: int, limit: int = SIGNALS_LIMIT, db: Session = Depends(get_db),
+                current_user: models.User = Depends(get_current_user)):
+    """Every signal of a run, running or over, and what became of it, oldest first."""
+    run = db.get(models.Run, run_id)
+    if run is None or run.owner_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    rows = _read_signals(run.session_id) if run.session_id else None
+    names = {slot.bot_id: slot.strategy for slot in run.bot_slots if slot.strategy}
+    shown = [dict(r, name=names.get(r.get("bot_id")) or r.get("bot_id"))
+             for r in (rows or [])[-max(1, limit):]]
+    return {"run_id": run.id, "available": rows is not None,
+            "total": len(rows or []), "signals": shown}
 
 
 @app.get("/api/v1/runs/{run_id}/log", response_class=PlainTextResponse,
