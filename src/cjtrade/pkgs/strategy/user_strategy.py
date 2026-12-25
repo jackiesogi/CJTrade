@@ -31,6 +31,7 @@ from typing import Callable
 from typing import Dict
 from typing import List
 from typing import Optional
+from typing import Tuple
 
 from cjtrade.pkgs.logger import get_logger
 from cjtrade.pkgs.models.product import Product
@@ -748,6 +749,8 @@ class UserStrategy(BaseStrategy):
         # accumulating the series here would grow without bound over a long
         # run, and the runner that samples it is the thing that keeps history.
         self.plotted: Dict[str, float] = {}
+        # What the last bar wanted to trade and could not, with why.
+        self._refusals: List[Tuple[Signal, str]] = []
         # symbol -> [date, open, high, low, volume, typical price * volume]
         # of the session so far, for bar.day_*, bar.vwap. Built from the bars.
         self._day: Dict[str, list] = {}
@@ -760,6 +763,10 @@ class UserStrategy(BaseStrategy):
         self._lows: Dict[str, List[float]] = {}
         self._volumes: Dict[str, List[int]] = {}
         self._times: Dict[str, List[datetime]] = {}
+
+    def refusals(self) -> List[Tuple[Signal, str]]:
+        """See BaseStrategy.refusals."""
+        return list(self._refusals)
 
     def plots(self) -> Dict[str, float]:
         """See BaseStrategy.plots -- whatever plot() was called with."""
@@ -903,6 +910,7 @@ class UserStrategy(BaseStrategy):
         )
 
         self._sink.plotted = {}
+        self._refusals = []
         with self._active():
             try:
                 returned = self._on_bar(user_bar, account)
@@ -1040,6 +1048,7 @@ class UserStrategy(BaseStrategy):
             price = float(intent.price if intent.price is not None else bar.close)
             if price <= 0:
                 self._sink.decision = f"refusing a {intent.action} at {price}"
+                self._refuse(intent, bar, 0, price, "the price is not positive")
                 continue
 
             shares = self._size(intent, price, account)
@@ -1047,12 +1056,14 @@ class UserStrategy(BaseStrategy):
                 self._sink.decision = (
                     f"{intent.action} wanted but size came out 0"
                     + (f" ({intent.reason})" if intent.reason else ""))
+                self._refuse(intent, bar, 0, price, "size came out 0")
                 continue
             product = Product(symbol=bar.symbol)
             try:
                 rules_for(product).split(shares, product, intent.lot)    # the engine splits; this says why not
             except ValueError as e:
                 self._sink.decision = f"{intent.action} {shares} refused: {e}"
+                self._refuse(intent, bar, shares, price, str(e))
                 log.warning("[%s] %s", self.name, self._sink.decision)
                 continue
 
@@ -1065,6 +1076,10 @@ class UserStrategy(BaseStrategy):
                               reason=intent.reason or f"custom {intent.action}",
                               meta=dict(intent.meta), lot=intent.lot))
         return out
+
+    def _refuse(self, intent: authoring.Intent, bar, shares: int, price: float, why: str) -> None:
+        self._refusals.append((Signal(action=intent.action, symbol=bar.symbol, quantity=shares,
+                                      price=price, reason=intent.reason or ""), why))
 
     def _size(self, intent: authoring.Intent, price: float,
               account: authoring.Account) -> int:

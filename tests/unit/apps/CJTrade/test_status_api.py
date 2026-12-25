@@ -20,6 +20,7 @@ from cjtrade.apps.CJTrade import config
 from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import protocol
 from cjtrade.apps.CJTrade import status_api
+from cjtrade.apps.CJTrade.signal_log import SignalLog
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs.models.order import Order
@@ -327,6 +328,17 @@ class TestReadRoutes:
     def test_bots_lists_every_spawned_bot(self):
         code, body = call(make_view(), "GET", "/bots")
         assert code == 200 and body["Bot_B"] is None and body["Bot_A"]["bar_index"] == 2
+
+    def test_a_bots_signals_are_its_newest_rows_with_the_total(self):
+        view = make_view()
+        view.signals = SignalLog("sess-1")
+        for why in ("a", "b", "c"):
+            view.signals.not_sent("Bot_A", {"symbol": "2330", "action": "BUY", "why": why}, T0)
+        code, body = call(view, "GET", "/bots/Bot_A/signals?limit=2")
+        assert (code, body["total"]) == (200, 3)
+        assert [s["message"] for s in body["signals"]] == ["b", "c"]
+        assert call(view, "GET", "/bots/Bot_B/signals")[1]["signals"] == []
+        assert call(view, "GET", "/bots/nobody/signals")[0] == 404
 
     def test_a_bots_history_is_its_own_reports_oldest_first(self):
         view = make_view()

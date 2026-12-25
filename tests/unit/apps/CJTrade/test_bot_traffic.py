@@ -10,10 +10,12 @@ from datetime import datetime
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pytest
 from cjtrade.apps.CJTrade import execution
 from cjtrade.apps.CJTrade import feed
 from cjtrade.apps.CJTrade import fleet
 from cjtrade.apps.CJTrade import protocol
+from cjtrade.apps.CJTrade.signal_log import SignalLog
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs.models.kbar import Kbar
@@ -217,6 +219,30 @@ class TestHandleBotMessages:
         assert reg._heard_at_bar == {"Bot_A": 7}
         [(topic, report)] = pub.sent
         assert topic == "Bot_A" and report.event.new_status == OrderStatus.FILLED
+
+    def test_intents_and_unsent_signals_reach_the_signal_history(self):
+        signals = SignalLog("sess-1")
+        unsent = {"symbol": "2330", "action": "SELL", "quantity": 0, "price": 9.0,
+                  "reason": "exit", "why": "size came out 0"}
+        pull = FakePull(status("Bot_A", not_sent=[unsent]), order_intent())
+        eng = execution.ExecutionEngine(FakeBroker(), accounts("Bot_A"))
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(fleet.handle_bot_messages(
+                pull, FakePub(), eng, fleet.BotRegistry(),
+                SimpleNamespace(bars=1, market_time=T0), signals=signals))
+        assert [(r["action"], r["status"]) for r in signals.rows("Bot_A")] == \
+            [("SELL", "NOT_SENT"), ("BUY", "FILLED")]
+
+    def test_a_bot_this_run_did_not_spawn_adds_nothing_to_the_history(self):
+        signals = SignalLog("sess-1")
+        pull = FakePull(status("Bot_X", not_sent=[{"symbol": "2330", "why": "x"}]),
+                        order_intent("Bot_X"))
+        eng = execution.ExecutionEngine(FakeBroker(), accounts("Bot_A"))
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(fleet.handle_bot_messages(
+                pull, FakePub(), eng, fleet.BotRegistry(),
+                SimpleNamespace(bars=1, market_time=T0), {"Bot_A": "t"}, signals))
+        assert signals.rows("Bot_X") == []
 
 
 class TestPublishReport:

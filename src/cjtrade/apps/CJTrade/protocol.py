@@ -270,6 +270,9 @@ class BotStatus:
     # saw. Asking the broker for it afterwards could be a different bar.
     close: float = 0.0
     plots: dict = field(default_factory=dict)
+    # Signals this bar that never became an order: {symbol, action, quantity,
+    # price, reason, why}. For the signal history only.
+    not_sent: list = field(default_factory=list)
 
 
 @dataclass

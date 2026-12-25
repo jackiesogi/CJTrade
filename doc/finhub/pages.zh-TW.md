@@ -69,6 +69,9 @@ watch list 裡沒有 2357 的話，沒有任何 bot 會啟動，run 就會失敗
 勾選 **Follow** 可以在 run 進行時一直停在最底部。run 一啟動就失敗時，原因會在這裡，
 例如沒有任何 bot 交易 watch list 裡的股票時的 `no bots started, aborting`。
 
+log 上方是每個 bot 的結果，以及這個 run 的 **signals**：bot 每次想買或賣的紀錄、理由與結果。
+這項紀錄出現之前的 run 不會顯示。
+
 ## Bots
 
 你所有的 bot，不論是否正在執行。
@@ -91,7 +94,13 @@ watch list 裡沒有 2357 的話，沒有任何 bot 會啟動，run 就會失敗
 
 ![bot 的詳細面板](../assets/img/finhub/bot-detail.png)
 
-面板顯示策略 `watch()` 的每個數值、價格與策略 `plot()` 的每條線，以及每根 K 棒一列的
+**Signals** 列出策略在這個 run 每次想買或賣的紀錄，最新的在最上面，附上理由與結果：
+*Resting*（掛單中）、*Part filled*（部分成交）、*Filled*（成交與均價）、*Cancelled*（已取消），
+或 *Rejected*（被拒與原因）。*Not sent* 是沒有變成委託的 signal，例如算出來是 0 股，
+或前一張單還沒結束；連續幾根 K 棒重複時併成一列並計次。這份清單不受 run log 影響，
+run 結束後可以在 Runs 頁看到同一份。
+
+面板也顯示策略 `watch()` 的每個數值、價格與策略 `plot()` 的每條線，以及每根 K 棒一列的
 市場時間、bot 的現金與決策理由。想知道 bot 在某根 K 棒*為什麼*交易或不交易，就看這裡。
 
 ## Positions

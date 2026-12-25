@@ -80,6 +80,7 @@ from cjtrade.apps.CJTrade.recorder import bot_results
 from cjtrade.apps.CJTrade.recorder import print_run_report
 from cjtrade.apps.CJTrade.recorder import RunRecorder
 from cjtrade.apps.CJTrade.recorder import write_bot_results
+from cjtrade.apps.CJTrade.signal_log import SignalLog
 from cjtrade.apps.CJTrade.sub_account import RunAccounts
 from cjtrade.apps.CJTrade.sub_account import SubAccount
 from cjtrade.pkgs import paths
@@ -344,6 +345,7 @@ async def main(args: argparse.Namespace | None = None):
         session_id=session_id, initial_balance=run_start,
         journal_path=paths.reports_dir() / f"engine_{session_id[:8]}.equity.jsonl",
         accounts=accounts)
+    signals = SignalLog(session_id, paths.reports_dir() / f"engine_{session_id[:8]}.signals.jsonl")
     procs: list[asyncio.subprocess.Process] = []
     # Each bot's secret for this run, checked on every order intent.
     bot_tokens: dict[str, str] = {}
@@ -440,7 +442,7 @@ async def main(args: argparse.Namespace | None = None):
             for report in await engine.cancel_open_orders(
                     hub.market_time, reason=f"{bot_id} stopped: {reason}",
                     only_bot=bot_id):
-                await publish_report(pub_socket, report)
+                await publish_report(pub_socket, report, signals)
                 cancelled.append(report.event.order_id)
         except Exception as e:
             # Said loudly and not raised: the bot is already stopping, and the
@@ -506,7 +508,7 @@ async def main(args: argparse.Namespace | None = None):
         artefact -- a fill cannot be observed before the prices that caused it.
         """
         for report in await engine.poll_open_orders(as_of):
-            await publish_report(pub_socket, report)
+            await publish_report(pub_socket, report, signals)
 
         gate.start_bar(hub.bars)
 
@@ -561,7 +563,7 @@ async def main(args: argparse.Namespace | None = None):
                           f"until it can be seen again")
                 log_risk.error("KILL SWITCH: %s", gate.halt_reason, extra=at(as_of))
                 for report in await engine.cancel_open_orders(as_of, "account unreadable"):
-                    await publish_report(pub_socket, report)
+                    await publish_report(pub_socket, report, signals)
             return
         if account_read_failures:
             log.info("account readable again after %d bar(s)", account_read_failures, extra=at(as_of))
@@ -589,7 +591,7 @@ async def main(args: argparse.Namespace | None = None):
             # them before refusing anything new.
             log_risk.error("KILL SWITCH: %s", tripped, extra=at(as_of))
             for report in await engine.cancel_open_orders(as_of, "risk halt"):
-                await publish_report(pub_socket, report)
+                await publish_report(pub_socket, report, signals)
 
     # Replay only: after each bar, wait for every bot to answer it before the
     # clock moves. A bot sends its orders for a bar and then its BotStatus on
@@ -626,7 +628,7 @@ async def main(args: argparse.Namespace | None = None):
         hub.subscribe_price_feed(s)
 
     asyncio.create_task(handle_bot_messages(pull_socket, pub_socket, engine,
-                                            bot_registry, hub, bot_tokens))
+                                            bot_registry, hub, bot_tokens, signals))
 
     # Read-only HTTP view of the run, loopback only — see status_api's module
     # docstring for why it is HTTP, why nothing here renders, and what the
@@ -650,7 +652,7 @@ async def main(args: argparse.Namespace | None = None):
                 registry=bot_registry, gate=gate, account_client=account_client,
                 bots=bots, accounts=accounts, bot_symbols=bot_symbols,
                 bot_names={s.bot_id: bot_name(s) for s in starting},
-                stop_bot=stop_bot,
+                stop_bot=stop_bot, signals=signals,
             ),
             STATUS_PORT,
         )
@@ -696,7 +698,7 @@ async def main(args: argparse.Namespace | None = None):
                       "live at the broker", extra=at(hub.market_time))
         try:
             for report in await engine.cancel_open_orders(hub.market_time):
-                await publish_report(pub_socket, report)
+                await publish_report(pub_socket, report, signals)
         except Exception as e:
             log.error("shutdown cancel failed, orders may be live at "
                       "broker: %s", e, extra=at(hub.market_time))
@@ -745,6 +747,7 @@ async def main(args: argparse.Namespace | None = None):
         # After the report, so a failure above still leaves the journal intact
         # on disk rather than half-flushed.
         recorder.close()
+        signals.close()
         account_client.disconnect()
 
 

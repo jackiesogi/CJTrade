@@ -39,6 +39,7 @@ from datetime import datetime
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +275,13 @@ class BaseStrategy(ABC):
         re-reporting it would be a second answer that could disagree.
         """
         return {}
+
+    def refusals(self) -> List[Tuple[Signal, str]]:
+        """Signals the last on_bar wanted but could not give, each with why.
+
+        For display only; a runner never sends them. Default is none.
+        """
+        return []
 
     def monitors(self) -> Dict[str, Any]:
         """Named values this strategy wants watched. Read-only and cheap.

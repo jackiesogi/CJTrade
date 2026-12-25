@@ -120,6 +120,10 @@ class EngineClient:
         """
         return await self._get(f"/bots/{segment(bot_id, BOT_ID, 'bot id')}/history", {"limit": limit})
 
+    async def bot_signals(self, bot_id: str, limit: int = 0) -> Optional[dict]:
+        """That bot's signals and their outcomes. None when the id is unknown."""
+        return await self._get(f"/bots/{segment(bot_id, BOT_ID, 'bot id')}/signals", {"limit": limit})
+
     async def equity(self, limit: int = 1000) -> dict:
         """The equity curve, newest `limit` samples. 0 means all of it."""
         return await self._get("/equity", {"limit": limit})
