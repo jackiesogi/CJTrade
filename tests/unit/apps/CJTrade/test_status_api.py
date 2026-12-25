@@ -336,6 +336,14 @@ class TestReadRoutes:
             (200, "Bot_A", 3, 10)
         assert [h["seq"] for h in body["history"]] == [0, 1, 2]
 
+    def test_a_history_row_carries_the_bar_the_bot_saw(self):
+        view = make_view()
+        row = bot_status("Bot_A", 3)
+        row.open, row.high, row.low, row.close, row.volume = 10.0, 12.0, 9.0, 11.0, 5.0
+        view.registry.record(protocol.decode(protocol.encode(row)), 3)
+        [last] = call(view, "GET", "/bots/Bot_A/history?limit=1")[1]["history"]
+        assert [last[k] for k in ("open", "high", "low", "close", "volume")] == [10.0, 12.0, 9.0, 11.0, 5.0]
+
     def test_a_history_limit_keeps_the_newest(self):
         body = call(make_view(), "GET", "/bots/Bot_A/history?limit=2")[1]
         assert [h["seq"] for h in body["history"]] == [1, 2]

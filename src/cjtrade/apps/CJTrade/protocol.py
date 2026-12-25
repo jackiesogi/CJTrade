@@ -270,6 +270,11 @@ class BotStatus:
     # saw. Asking the broker for it afterwards could be a different bar.
     close: float = 0.0
     plots: dict = field(default_factory=dict)
+    # The rest of that bar, for the candle chart (K線). Volume in lots.
+    open: float = 0.0
+    high: float = 0.0
+    low: float = 0.0
+    volume: float = 0.0
 
 
 @dataclass

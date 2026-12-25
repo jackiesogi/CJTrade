@@ -235,7 +235,14 @@
                 </div>
                 <div class="panel-body">
                     <div id="botDetailMonitors" class="tiles"></div>
-                    <div class="chart short"><canvas id="botChart"></canvas></div>
+                    <div class="row between">
+                        <span class="small muted" id="botChartNote"></span>
+                        <div class="segmented" id="botChartKind" role="group" aria-label="Price as">
+                            <button type="button" data-kind="candles" onclick="setBotChartKind('candles')">Candles</button>
+                            <button type="button" data-kind="line" onclick="setBotChartKind('line')">Close line</button>
+                        </div>
+                    </div>
+                    <div class="chart tall"><canvas id="botChart"></canvas></div>
                 </div>
                 <div class="scroll-x">
                     <table class="tbl tight">

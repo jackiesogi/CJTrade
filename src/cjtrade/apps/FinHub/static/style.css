@@ -77,6 +77,7 @@
     --chart-grid:  #e8eaed;
     --chart-price: #9aa3ae;
     --chart-price-fill: rgba(154, 163, 174, 0.10);
+    --chart-volume: rgba(154, 163, 174, 0.45);
     --chart-plots: #0f172a, #0f766e, #b4472f, #a16207, #3b5b7a, #5f7a2e, #6b7280;
     --warn-lamp: #c98a1a;
     --accent:       #0f172a;   /* primary buttons, focus, checks */
@@ -548,6 +549,13 @@ input:focus, select:focus, textarea:focus {
 .log-line.err  .log-tag { color: var(--log-err-tag, var(--bad));  font-weight: 600; }
 .log-line.warn .log-tag { color: var(--log-warn-tag, var(--warn)); font-weight: 600; }
 
+/* Two or three choices side by side, one of them on. */
+.segmented { display: inline-flex; border: 1px solid var(--rule-2); border-radius: var(--radius); overflow: hidden; }
+.segmented button { padding: 4px 12px; border: 0; background: var(--panel); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.segmented button + button { border-left: 1px solid var(--rule-2); }
+.segmented button.on { background: var(--idle-bg); color: var(--ink); font-weight: 600; }
+.segmented button:disabled { cursor: default; opacity: .5; }
+
 /* ── chart frames ────────────────────────────────────────────────────────── */
 .chart { position: relative; height: 320px; }
 .chart.short { height: 260px; }
@@ -640,6 +648,7 @@ input:focus, select:focus, textarea:focus {
     --chart-grid:  #232a33;
     --chart-price: #7a8390;
     --chart-price-fill: rgba(122, 131, 144, 0.12);
+    --chart-volume: rgba(122, 131, 144, 0.45);
     --warn-lamp: #e0a443;
     --real-bg:     var(--bad-bg);
     --log-err-bg:  #4a1f1a;

@@ -99,8 +99,14 @@ Click a live card for its history:
 
 ![A bot's detail panel](../assets/img/finhub/bot-detail.png)
 
-The panel shows every value the strategy `watch()`es, the price with every
-line it `plot()`s, and one row per bar with its market time, the bot's cash
+The chart draws the one-minute bars the bot saw as candles (red up, green
+down) over their volume, with every line the strategy `plot()`s on top; a
+series far from the price, such as an RSI, gets its own axis on the right.
+**Close line** switches to the closing price alone, and the browser remembers
+the choice. The bars are always there: a strategy without `plot()` still has
+a chart.
+
+The panel also shows every value the strategy `watch()`es, and one row per bar with its market time, the bot's cash
 and the reason for its decision. This is where you read *why* a bot did, or
 did not, trade on a given bar.
 
